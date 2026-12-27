@@ -17,6 +17,33 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from aniliberty import (
+    AccessBlockedError as AniLibertyAccessBlockedError,
+)
+from aniliberty import (
+    AniLibertyError,
+)
+from aniliberty import (
+    AuthRequiredError as AniLibertyAuthRequiredError,
+)
+from aniliberty import (
+    NotFoundError as AniLibertyNotFoundError,
+)
+from aniliberty import (
+    RateLimitError as AniLibertyRateLimitError,
+)
+from aniliberty import (
+    ResponseParseError as AniLibertyResponseParseError,
+)
+from aniliberty import (
+    ServerError as AniLibertyServerError,
+)
+from aniliberty import (
+    TransportError as AniLibertyTransportError,
+)
+from aniliberty import (
+    ValidationError as AniLibertyValidationError,
+)
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
@@ -104,10 +131,60 @@ def build_error_response(exc: RanobeLibError) -> ErrorResponse:
     return ErrorResponse(500, {"detail": "Внутренняя ошибка, попробуйте позже"})
 
 
+def build_aniliberty_error_response(exc: AniLibertyError) -> ErrorResponse:
+    """Turn a ``py-aniliberty`` SDK exception into a safe user-facing HTTP response."""
+    if isinstance(exc, AniLibertyNotFoundError):
+        return ErrorResponse(404, {"detail": "Аниме или серия не найдены"})
+
+    if isinstance(exc, AniLibertyValidationError):
+        return ErrorResponse(400, {"detail": "Некорректные параметры запроса"})
+
+    if isinstance(exc, AniLibertyAuthRequiredError):
+        return ErrorResponse(403, {"detail": "Контент недоступен"})
+
+    if isinstance(exc, AniLibertyRateLimitError):
+        return ErrorResponse(
+            429, {"detail": "AniLiberty сейчас ограничивает запросы, попробуйте позже"}
+        )
+
+    if isinstance(exc, AniLibertyAccessBlockedError):
+        return ErrorResponse(
+            503,
+            {"detail": "Источник аниме временно блокирует наши запросы, попробуйте позже"},
+        )
+
+    if isinstance(exc, (AniLibertyServerError, AniLibertyTransportError)):
+        return ErrorResponse(
+            502,
+            {"detail": "Источник аниме временно недоступен, попробуйте позже"},
+        )
+
+    if isinstance(exc, AniLibertyResponseParseError):
+        return ErrorResponse(500, {"detail": "Внутренняя ошибка, попробуйте позже"})
+
+    return ErrorResponse(500, {"detail": "Внутренняя ошибка, попробуйте позже"})
+
+
 def register_exception_handlers(app: FastAPI) -> None:
-    """Attach the RanobeLibError -> HTTP mapping to `app`. Route handlers must not catch
-    RanobeLibError themselves — this is the single place that does."""
+    """Attach the SDK error -> HTTP mappings to `app`. Route handlers must not catch
+    SDK errors themselves — this is the single place that does."""
     app.add_exception_handler(RanobeLibError, _handle_ranobelib_error)
+    app.add_exception_handler(AniLibertyError, _handle_aniliberty_error)
+
+
+async def _handle_aniliberty_error(request: Request, exc: AniLibertyError) -> Response:
+    logger.warning(
+        "%s on %s %s", type(exc).__name__, request.method, request.url.path, exc_info=exc
+    )
+    error = build_aniliberty_error_response(exc)
+    if _wants_html(request):
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"status_code": error.status_code, "detail": error.content["detail"]},
+            status_code=error.status_code,
+        )
+    return JSONResponse(status_code=error.status_code, content=error.content)
 
 
 async def _handle_ranobelib_error(request: Request, exc: RanobeLibError) -> Response:
