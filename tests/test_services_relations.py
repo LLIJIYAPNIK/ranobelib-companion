@@ -62,8 +62,10 @@ def test_novels_manga_and_anime_go_to_their_own_groups_in_the_api_order() -> Non
     assert [r.relation for r in grouped.novels] == ["Продолжение", "Спин-офф"]
     assert [r.href for r in grouped.manga] == [
         "https://slashlib.me/ru/manga/3--manga",
-        "https://mangalib.me/ru/manga/5--manga",
+        "/manga/5--manga",
     ]
+    assert grouped.manga[0].external is True
+    assert grouped.manga[1].external is False and grouped.manga[1].site is None
     assert [(r.format, r.href) for r in grouped.anime] == [
         ("TV Сериал", "https://anilib.me/ru/anime/10--tv"),
         ("OVA", "https://anilib.me/ru/anime/11--ova"),
