@@ -73,6 +73,7 @@ def _build_content_security_policy(*, allow_anime_hls: bool = False) -> str:
         "https://*.cdnlibs.org",
         "https://*.imglib.info",
         "https://*.mangalib.me",
+        "https://mangalib.me",
         *_DEFAULT_ANIME_IMG_HOSTS,
     ]
     configured_origin = anime_site_origin()
