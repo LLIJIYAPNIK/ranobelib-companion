@@ -88,6 +88,12 @@ images - private per-user data, kept outside ``app/static`` and never mounted pu
 ``user_epub_max_size_bytes`` (issue 432) caps the size of an uploaded EPUB file (50 MB by
 default, matching nginx's 60m ``client_max_body_size`` with multipart headroom). Anything
 but a positive whole number is logged and falls back to the default.
+
+``aniliberty_base_url`` (wave 42, PR 371) overrides the AniLiberty API base URL (e.g. a
+mirror such as ``https://anilibria.top/api/v1``); unset uses ``py-aniliberty``'s own
+default (``https://aniliberty.top/api/v1``). ``aniliberty_cache_ttl`` sets the TTL in
+seconds (30 minutes by default) for the temporary in-memory cache of public anime catalog
+references until ``py-aniliberty`` ships built-in response caching.
 """
 
 from __future__ import annotations
@@ -118,6 +124,7 @@ _DEFAULT_ADMIN_TIMEZONE = "UTC"
 _DEFAULT_ADMIN_AUDIT_RETENTION_DAYS = 365
 _DEFAULT_USER_TITLES_DIR = ".ranobelib_user_titles"
 _DEFAULT_USER_EPUB_MAX_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+_DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
 
 
 @dataclass(frozen=True)
@@ -145,6 +152,8 @@ class Settings:
     admin_audit_retention_days: int = _DEFAULT_ADMIN_AUDIT_RETENTION_DAYS
     user_titles_dir: Path = Path(_DEFAULT_USER_TITLES_DIR)
     user_epub_max_size_bytes: int = _DEFAULT_USER_EPUB_MAX_SIZE_BYTES
+    aniliberty_base_url: str | None = None
+    aniliberty_cache_ttl: float = _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS
 
     @property
     def admin_enabled(self) -> bool:
@@ -195,6 +204,24 @@ def _user_epub_max_size_bytes() -> int:
         )
         return _DEFAULT_USER_EPUB_MAX_SIZE_BYTES
     return size
+
+
+def _aniliberty_cache_ttl() -> float:
+    raw = os.environ.get("ANILIBERTY_CACHE_TTL_SECONDS", "").strip()
+    if not raw:
+        return float(_DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS)
+    try:
+        ttl = float(raw)
+    except ValueError:
+        ttl = -1.0
+    if ttl < 0:
+        logger.warning(
+            "ANILIBERTY_CACHE_TTL_SECONDS=%r is not a non-negative number of seconds - using %d.",
+            raw,
+            _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS,
+        )
+        return float(_DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS)
+    return ttl
 
 
 @lru_cache
@@ -257,4 +284,6 @@ def get_settings() -> Settings:
         admin_audit_retention_days=_admin_audit_retention_days(),
         user_titles_dir=Path(os.environ.get("USER_TITLES_DIR", _DEFAULT_USER_TITLES_DIR)),
         user_epub_max_size_bytes=_user_epub_max_size_bytes(),
+        aniliberty_base_url=os.environ.get("ANILIBERTY_BASE_URL", "").strip() or None,
+        aniliberty_cache_ttl=_aniliberty_cache_ttl(),
     )
