@@ -50,6 +50,10 @@
         data-episode-id="{{ current_episode.id }}"
         data-episode-ordinal="{{ current_episode.ordinal_label }}"
         data-episode-duration="{{ current_episode.duration_seconds }}"
+        data-saved-position="{{ current_episode.saved_position }}"
+        data-is-watched="{{ '1' if current_episode.is_watched else '0' }}"
+        data-authenticated="{{ '1' if current_user else '' }}"
+        data-explicit-episode="{{ '1' if explicit_episode else '' }}"
         data-hls-sources="{{ current_episode.hls_sources_json }}"
         {%- if current_episode.master_hls_url %} data-master-url="{{ current_episode.master_hls_url }}"{% endif %}
         {%- if current_episode.opening_start is not none %} data-opening-start="{{ current_episode.opening_start }}"{% endif %}
@@ -248,6 +252,10 @@
       {% endif %}
 
       {% if current_episode %}
+      <div class="an-resume-banner" data-role="anime-guest-resume" hidden>
+        <span data-role="anime-guest-resume-text"></span>
+        <a class="wn-btn wn-btn--primary an-stage__nav-btn" href="#" data-role="anime-guest-resume-link">Продолжить</a>
+      </div>
       <div class="an-stage__bar" data-role="anime-episode-bar">
         <div class="an-stage__now">
           <span class="an-stage__ep-num hm-num">Серия {{ current_episode.ordinal_label }}</span>
@@ -256,6 +264,15 @@
           {% endif %}
         </div>
         <div class="an-stage__nav">
+          <button
+            type="button"
+            class="wn-btn wn-btn--secondary an-stage__nav-btn an-watched-btn{% if current_episode.is_watched %} is-watched{% endif %}"
+            data-role="anime-toggle-watched"
+            aria-pressed="{{ 'true' if current_episode.is_watched else 'false' }}"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+            <span data-role="anime-toggle-watched-label">{% if current_episode.is_watched %}Просмотрено{% else %}Отметить просмотренной{% endif %}</span>
+          </button>
           {% if prev_episode %}
           <a class="wn-btn wn-btn--secondary an-stage__nav-btn" href="{{ prev_episode.href }}" data-role="anime-prev-episode">← Серия {{ prev_episode.ordinal_label }}</a>
           {% endif %}
@@ -270,7 +287,9 @@
     <aside class="an-ep-panel hm-panel" aria-labelledby="anime-episodes-heading" data-role="anime-episodes-panel">
       <div class="an-ep-panel__head">
         <h2 class="an-ep-panel__title" id="anime-episodes-heading">Серии</h2>
-        <span class="an-ep-panel__count hm-num">{{ episodes | length }}</span>
+        <span class="an-ep-panel__count hm-num" data-role="anime-episodes-count">
+          {% if watched_count %}{{ watched_count }} / {% endif %}{{ episodes | length }}
+        </span>
       </div>
       {% if episodes | length > 12 %}
       <div class="an-ep-panel__search">
@@ -287,9 +306,11 @@
       <ol class="an-ep-list" data-role="anime-episodes-list">
         {% for ep in episodes %}
         <li
-          class="an-ep-item{% if ep.is_current %} is-current{% endif %}"
+          class="an-ep-item{% if ep.is_current %} is-current{% endif %}{% if ep.is_watched %} is-watched{% endif %}"
           data-role="anime-episode-item"
           data-episode-id="{{ ep.id }}"
+          data-episode-ordinal="{{ ep.ordinal_label }}"
+          data-episode-href="{{ ep.href }}"
           data-episode-search="{{ ep.ordinal_label }} {{ ep.name or '' }}"
         >
           <a class="an-ep-link" href="{{ ep.href }}"{% if ep.is_current %} aria-current="page"{% endif %}>
@@ -302,9 +323,13 @@
               {% if ep.duration_label %}
               <span class="an-ep-link__dur hm-num">{{ ep.duration_label }}</span>
               {% endif %}
+              <span class="an-ep-link__bar" aria-hidden="true"{% if not ep.progress_percent %} hidden{% endif %}><span style="width: {{ ep.progress_percent }}%" data-role="anime-ep-bar-fill"></span></span>
             </span>
             <span class="an-ep-link__body">
-              <span class="an-ep-link__ord hm-num">Серия {{ ep.ordinal_label }}</span>
+              <span class="an-ep-link__ord-row">
+                <span class="an-ep-link__ord hm-num">Серия {{ ep.ordinal_label }}</span>
+                <span class="an-ep-link__check" data-role="anime-ep-check" aria-label="Просмотрено"{% if not ep.is_watched %} hidden{% endif %}>✓</span>
+              </span>
               {% if ep.name %}<span class="an-ep-link__name">{{ ep.name }}</span>{% endif %}
             </span>
           </a>
@@ -434,5 +459,6 @@
 </main>
 <script src="{{ static_url('js/vendor/hls.min.js') }}" defer></script>
 <script src="{{ static_url('js/anime-player.js') }}" defer></script>
+<script src="{{ static_url('js/anime-progress.js') }}" defer></script>
 <script src="{{ static_url('js/anime-release.js') }}" defer></script>
 {% endblock %}

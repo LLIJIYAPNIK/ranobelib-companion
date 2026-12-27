@@ -35472,3 +35472,72 @@ a.an-franchise__card:hover {
     font-size: 11px;
   }
 }
+
+/* ==========================================================================
+   Wave 42 (PR 375): Anime watch progress UI (episode bars, watched marks)
+   ========================================================================== */
+
+.an-resume-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--wn-radius-md);
+  background: var(--surface-selected);
+  border: 1px solid rgb(61 214 195 / 35%);
+  font-size: 13px;
+  color: var(--wn-text);
+}
+
+.an-resume-banner[hidden] {
+  display: none;
+}
+
+.an-watched-btn.is-watched {
+  color: var(--wn-teal);
+  border-color: rgb(61 214 195 / 40%);
+  background: rgb(61 214 195 / 10%);
+}
+
+.an-ep-link__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgb(255 255 255 / 18%);
+}
+
+.an-ep-link__bar[hidden] {
+  display: none;
+}
+
+.an-ep-link__bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--wn-primary), var(--wn-teal));
+}
+
+.an-ep-link__ord-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.an-ep-link__check {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--wn-teal);
+  flex: none;
+}
+
+.an-ep-link__check[hidden] {
+  display: none;
+}
+
+.an-ep-item.is-watched .an-ep-link__thumb img {
+  opacity: 0.72;
+}
