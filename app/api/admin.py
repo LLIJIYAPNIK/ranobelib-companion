@@ -256,6 +256,12 @@ from app.db.bans import BAN_TERMS, AlreadyBanned, active_ban, ban_history, ban_u
 from app.db.bans import REASON_LIMIT as BAN_REASON_LIMIT
 from app.db.comments import hide_comment, purge_comment, show_comment
 from app.db.connection import get_connection
+from app.db.manga_comments import (
+    get_manga_comment,
+    hide_manga_comment,
+    purge_manga_comment,
+    show_manga_comment,
+)
 from app.db.notifications import notify_user_title_hidden
 from app.db.reports import ACTIONED, DISMISSED, reopen_reports, resolve_reports
 from app.db.user_titles import (
@@ -1164,6 +1170,109 @@ async def admin_anime_comment_delete(
         after=None,
     )
     push_toast(request, f"Комментарий к аниме #{comment_id} удалён")
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/manga-comments/{comment_id}/hide", response_model=None, dependencies=WRITES)
+async def admin_manga_comment_hide(
+    request: Request,
+    comment_id: CommentId,
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+    reason: Annotated[str, Form(max_length=500)] = "",
+    back: Annotated[str, Form(max_length=2000)] = "",
+) -> Response:
+    """Moderator hide for a manga comment (wave 43, PR 387)."""
+    check_csrf(request, csrf)
+    target = comments_safe_back(back)
+    comment = await get_manga_comment(conn, comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404)
+    hidden_at = await hide_manga_comment(conn, comment_id, reason=reason)
+    if hidden_at is None:
+        push_toast(request, f"Комментарий #{comment_id} уже скрыт или удалён", tone="error")
+        return RedirectResponse(target, status_code=303)
+    await admin_audit.record_change(
+        conn,
+        COMMENT_HIDE,
+        ip=client_ip(request),
+        entity="manga_comment",
+        entity_id=comment_id,
+        entity_label=f"Манга #{comment_id} ({comment.slug_url})",
+        before={"hidden_at": None},
+        after={"hidden_at": hidden_at},
+    )
+    push_toast(request, f"Комментарий к манге #{comment_id} скрыт")
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/manga-comments/{comment_id}/show", response_model=None, dependencies=WRITES)
+async def admin_manga_comment_show(
+    request: Request,
+    comment_id: CommentId,
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+    back: Annotated[str, Form(max_length=2000)] = "",
+) -> Response:
+    """Moderator unhide for a manga comment (wave 43, PR 387)."""
+    check_csrf(request, csrf)
+    target = comments_safe_back(back)
+    comment = await get_manga_comment(conn, comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404)
+    prev_hidden = await show_manga_comment(conn, comment_id)
+    if prev_hidden is None:
+        push_toast(request, f"Комментарий #{comment_id} не скрыт", tone="error")
+        return RedirectResponse(target, status_code=303)
+    await admin_audit.record_change(
+        conn,
+        COMMENT_SHOW,
+        ip=client_ip(request),
+        entity="manga_comment",
+        entity_id=comment_id,
+        entity_label=f"Манга #{comment_id} ({comment.slug_url})",
+        before={"hidden_at": prev_hidden},
+        after={"hidden_at": None},
+    )
+    push_toast(request, f"Комментарий к манге #{comment_id} снова виден")
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/manga-comments/{comment_id}/delete", response_model=None, dependencies=WRITES)
+async def admin_manga_comment_delete(
+    request: Request,
+    comment_id: CommentId,
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+    confirm: Annotated[str, Form(max_length=5)] = "",
+    back: Annotated[str, Form(max_length=2000)] = "",
+) -> Response:
+    """Moderator permanent delete for a manga comment (wave 43, PR 387)."""
+    check_csrf(request, csrf)
+    target = comments_safe_back(back)
+    if confirm != "1":
+        push_toast(request, "Не удалено: нужно подтвердить «Я понимаю…»", tone="error")
+        return RedirectResponse(target, status_code=303)
+    comment = await get_manga_comment(conn, comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404)
+    removed_attachment = await purge_manga_comment(conn, comment_id)
+    if removed_attachment:
+        remove_comment_attachment(removed_attachment)
+    await admin_audit.record_change(
+        conn,
+        COMMENT_DELETE,
+        ip=client_ip(request),
+        entity="manga_comment",
+        entity_id=comment_id,
+        entity_label=f"Манга #{comment_id} ({comment.slug_url})",
+        before={"body": comment.body},
+        after=None,
+    )
+    push_toast(request, f"Комментарий к манге #{comment_id} удалён")
     return RedirectResponse(target, status_code=303)
 
 

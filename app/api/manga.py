@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from mangalib import Chapter, ChapterBranch, MangaLibError, Page, Title, Volume
 from psycopg import AsyncConnection
@@ -17,7 +17,20 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from app.auth.dependencies import get_current_user, require_current_user
+from app.comment_attachment import (
+    CommentAttachmentError,
+    remove_comment_attachment,
+    save_comment_attachment,
+)
 from app.db.connection import connection, get_connection
+from app.db.manga_comments import (
+    MangaComment,
+    count_manga_comments_by_page,
+    create_manga_comment,
+    delete_manga_comment,
+    edit_manga_comment,
+    list_manga_comments,
+)
 from app.db.manga_progress import (
     MangaLibraryEntry,
     get_manga_entry,
@@ -33,6 +46,7 @@ from app.jobs.manga_export import (
     get_manga_job,
     start_manga_export_job,
 )
+from app.markdown_render import render_comment_body
 from app.services.exports import temp_export_path
 from app.services.manga import (
     MangaCatalogReferences,
@@ -1131,3 +1145,189 @@ async def manga_download_file(slug_url: str, job_id: str) -> FileResponse:
         filename=f"{slug_url}.{job.fmt}",
         background=BackgroundTask(os.remove, path),
     )
+
+
+class _MangaCommentEditPayload(BaseModel):
+    body: str = Field(max_length=4000)
+
+
+def _require_manga_comment_author(request: Request, user: User | None) -> User:
+    if user is None:
+        if getattr(request.state, "active_ban", None) is not None:
+            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
+        raise HTTPException(status_code=401, detail="Войдите, чтобы оставлять комментарии")
+    if not user.is_email_verified:
+        raise HTTPException(
+            status_code=403, detail="Подтвердите email, чтобы оставлять комментарии"
+        )
+    return user
+
+
+def _serialize_manga_comment(
+    comment: MangaComment, *, viewer_user_id: int | None
+) -> dict[str, object]:
+    is_owner = viewer_user_id is not None and comment.user_id == viewer_user_id
+    return {
+        "id": comment.id,
+        "user_id": comment.user_id,
+        "author": comment.author,
+        "avatar_url": comment.avatar_url,
+        "avatar_initials": comment.avatar_initials,
+        "page_number": comment.page_number,
+        "body": comment.body,
+        "body_html": render_comment_body(comment.body) if comment.body else "",
+        "created_at": comment.created_at,
+        "updated_at": comment.updated_at,
+        "parent_comment_id": comment.parent_comment_id,
+        "attachment_url": comment.attachment_url,
+        "attachment_kind": comment.attachment_kind,
+        "is_deleted": comment.is_deleted,
+        "is_hidden": comment.is_hidden,
+        "is_owner": is_owner,
+        "can_edit": is_owner and not comment.is_deleted and not comment.is_hidden,
+        "can_delete": is_owner and not comment.is_deleted,
+        "can_report": (
+            viewer_user_id is not None
+            and not is_owner
+            and not comment.is_deleted
+            and not comment.is_hidden
+        ),
+        "replies": [
+            _serialize_manga_comment(reply, viewer_user_id=viewer_user_id)
+            for reply in comment.replies
+        ],
+    }
+
+
+@router.get("/{slug_url}/chapters/{volume}/{number}/comments")
+async def get_manga_comments_route(
+    slug_url: str,
+    volume: str,
+    number: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+    page_number: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> JSONResponse:
+    """List threaded comments for a manga chapter (page_number=0) or specific page (>0)."""
+    viewer_id = user.id if user is not None else None
+    comments = await list_manga_comments(
+        conn, slug_url, volume, number, page_number, viewer_user_id=viewer_id
+    )
+    by_page = await count_manga_comments_by_page(conn, slug_url, volume, number)
+    chapter_count = by_page.get(0, 0)
+    page_count = by_page.get(page_number, 0) if page_number > 0 else 0
+    return JSONResponse(
+        {
+            "page_number": page_number,
+            "chapter_count": chapter_count,
+            "page_count": page_count,
+            "page_counts": {str(k): v for k, v in by_page.items()},
+            "comments": [
+                _serialize_manga_comment(c, viewer_user_id=viewer_id) for c in comments
+            ],
+        }
+    )
+
+
+@router.post("/{slug_url}/chapters/{volume}/{number}/comments", status_code=201)
+async def create_manga_comment_route(
+    request: Request,
+    slug_url: str,
+    volume: str,
+    number: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+    page_number: Annotated[int, Form(ge=0, le=10000)] = 0,
+    body: Annotated[str, Form(max_length=4000)] = "",
+    parent_comment_id: Annotated[str, Form(max_length=32)] = "",
+    attachment: Annotated[UploadFile | None, File()] = None,
+) -> JSONResponse:
+    """Post a new comment or reply on a manga chapter (0) or page (>0)."""
+    author = _require_manga_comment_author(request, user)
+    parent_id: int | None = None
+    if parent_comment_id.strip():
+        try:
+            parent_id = int(parent_comment_id.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="Некорректный идентификатор родителя"
+            ) from exc
+
+    attachment_path: str | None = None
+    attachment_kind: str | None = None
+    if attachment is not None and attachment.filename:
+        raw = await attachment.read()
+        if raw:
+            try:
+                saved = await save_comment_attachment(raw, attachment.content_type or "")
+            except CommentAttachmentError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            attachment_path, attachment_kind = saved.filename, saved.kind
+
+    try:
+        created = await create_manga_comment(
+            conn,
+            user_id=author.id,
+            slug_url=slug_url,
+            volume=volume,
+            number=number,
+            page_number=page_number,
+            body=body,
+            parent_comment_id=parent_id,
+            attachment_path=attachment_path,
+            attachment_kind=attachment_kind,
+        )
+    except ValueError as exc:
+        if attachment_path:
+            remove_comment_attachment(attachment_path)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return JSONResponse(
+        {"comment": _serialize_manga_comment(created, viewer_user_id=author.id)},
+        status_code=201,
+    )
+
+
+@router.patch("/{slug_url}/comments/{comment_id}")
+async def edit_manga_comment_route(
+    request: Request,
+    slug_url: str,
+    comment_id: int,
+    payload: _MangaCommentEditPayload,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    author = _require_manga_comment_author(request, user)
+    try:
+        updated = await edit_manga_comment(
+            conn, comment_id=comment_id, user_id=author.id, body=payload.body
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse({"comment": _serialize_manga_comment(updated, viewer_user_id=author.id)})
+
+
+@router.delete("/{slug_url}/comments/{comment_id}")
+async def delete_manga_comment_route(
+    request: Request,
+    slug_url: str,
+    comment_id: int,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    author = _require_manga_comment_author(request, user)
+    try:
+        removed_attachment = await delete_manga_comment(
+            conn, comment_id=comment_id, user_id=author.id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if removed_attachment:
+        remove_comment_attachment(removed_attachment)
+    return JSONResponse({"deleted": True, "id": comment_id})
