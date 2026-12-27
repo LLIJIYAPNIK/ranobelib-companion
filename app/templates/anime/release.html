@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+{% block title %}{{ release.name.main }}{% if current_episode %} — Серия {{ current_episode.ordinal_label }}{% endif %} — Аниме{% endblock %}
+{% block mobile_title %}{{ release.name.main }}{% endblock %}
+{% block content %}
+<main class="hm hm--anime an-page an-release" data-role="anime-release-page" data-release-alias="{{ release.alias }}">
+  {% if ambient_cover %}<img class="hm-ambient" src="{{ ambient_cover }}" alt="" aria-hidden="true">{% endif %}
+
+  <header class="an-rel-head hm-rise">
+    <nav class="an-rel-crumb" aria-label="Навигация">
+      <a class="hm-link" href="/anime">← Каталог аниме</a>
+    </nav>
+    <h1 class="hm-title an-rel-head__title">{{ release.name.main }}</h1>
+    {% if release.name.english %}
+    <p class="an-rel-head__sub">{{ release.name.english }}</p>
+    {% endif %}
+    <div class="an-rel-pills">
+      {% if release.is_ongoing %}<span class="an-pill an-pill--ongoing">Онгоинг</span>{% endif %}
+      {% if release.type %}<span class="an-pill">{{ release.type.description or release.type.value }}</span>{% endif %}
+      {% if release.year %}<span class="an-pill hm-num">{{ release.year }}{% if release.season and release.season.description %} · {{ release.season.description }}{% endif %}</span>{% endif %}
+      {% if release.age_rating and (release.age_rating.label or release.age_rating.description) %}
+      <span class="an-pill hm-num">{{ release.age_rating.label or release.age_rating.description }}</span>
+      {% endif %}
+      {% if release.episodes_total or episodes %}
+      <span class="an-pill hm-num">
+        {% if episodes %}{{ episodes | length }}{% if release.episodes_total %} / {{ release.episodes_total }}{% endif %} эп.{% else %}{{ release.episodes_total }} эп.{% endif %}
+      </span>
+      {% endif %}
+      {% if release.average_duration_of_episode %}
+      <span class="an-pill hm-num">~{{ release.average_duration_of_episode }} мин</span>
+      {% endif %}
+      {% if release.rating and release.rating.average %}
+      <span class="an-pill an-pill--rating hm-num">★ {{ "%.1f" | format(release.rating.average) }}</span>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if release.notification %}
+  <p class="ui-notice an-rel-notice hm-rise" style="--i: 1" role="status">{{ release.notification }}</p>
+  {% endif %}
+
+  <section class="an-stage hm-rise" style="--i: 1" aria-label="Плеер и список серий">
+    <div class="an-stage__player-col">
+      {% if current_episode and current_episode.hls_sources %}
+      <div
+        class="an-player-stage"
+        data-role="anime-player-stage"
+        data-release-alias="{{ release.alias }}"
+        data-release-id="{{ release.id }}"
+        data-episode-id="{{ current_episode.id }}"
+        data-episode-ordinal="{{ current_episode.ordinal_label }}"
+        data-episode-duration="{{ current_episode.duration_seconds }}"
+        data-hls-sources="{{ current_episode.hls_sources_json }}"
+        {%- if current_episode.opening_start is not none %} data-opening-start="{{ current_episode.opening_start }}"{% endif %}
+        {%- if current_episode.opening_stop is not none %} data-opening-stop="{{ current_episode.opening_stop }}"{% endif %}
+        {%- if current_episode.ending_start is not none %} data-ending-start="{{ current_episode.ending_start }}"{% endif %}
+        {%- if current_episode.ending_stop is not none %} data-ending-stop="{{ current_episode.ending_stop }}"{% endif %}
+        {%- if next_episode %} data-next-episode-href="{{ next_episode.href }}" data-next-episode-label="Серия {{ next_episode.ordinal_label }}"{% endif %}
+        {%- if prev_episode %} data-prev-episode-href="{{ prev_episode.href }}"{% endif %}
+      >
+        {% set stage_poster = current_episode.preview_url or ambient_cover or cover_url %}
+        {% if stage_poster %}
+        <img class="an-player-stage__poster" src="{{ stage_poster }}" alt="" aria-hidden="true">
+        {% endif %}
+        <div class="an-player-stage__overlay">
+          <span class="an-pill an-pill--ongoing hm-num">Серия {{ current_episode.ordinal_label }}</span>
+          <h2 class="an-player-stage__title">{{ current_episode.name or ("Серия " ~ current_episode.ordinal_label) }}</h2>
+          <div class="an-player-stage__meta hm-num">
+            {% if current_episode.duration_label %}<span>{{ current_episode.duration_label }}</span>{% endif %}
+            {% for quality, _ in current_episode.hls_sources %}
+            <span class="an-player-stage__q">{{ quality }}</span>
+            {% endfor %}
+          </div>
+          <p class="an-player-stage__hint">HLS-потоки готовы — кастомный плеер подключается в следующем шаге (PR 374).</p>
+        </div>
+      </div>
+      {% else %}
+      <div class="an-player-stage an-player-stage--empty" data-role="anime-player-empty">
+        <div class="an-player-stage__overlay">
+          {% if release.is_blocked_by_copyrights %}
+          <h2 class="an-player-stage__title">Просмотр ограничен правообладателем</h2>
+          <p class="an-player-stage__hint">Потоки для этого релиза сейчас недоступны.</p>
+          {% elif release.is_blocked_by_geo %}
+          <h2 class="an-player-stage__title">Недоступно в этом регионе</h2>
+          <p class="an-player-stage__hint">Видеопотоки для этого релиза ограничены по региону.</p>
+          {% else %}
+          <h2 class="an-player-stage__title">Серии пока не вышли</h2>
+          <p class="an-player-stage__hint">Как только появится первая серия с HLS-потоком, её можно будет смотреть здесь.</p>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if current_episode %}
+      <div class="an-stage__bar" data-role="anime-episode-bar">
+        <div class="an-stage__now">
+          <span class="an-stage__ep-num hm-num">Серия {{ current_episode.ordinal_label }}</span>
+          {% if current_episode.name %}
+          <span class="an-stage__ep-name">{{ current_episode.name }}</span>
+          {% endif %}
+        </div>
+        <div class="an-stage__nav">
+          {% if prev_episode %}
+          <a class="wn-btn wn-btn--secondary an-stage__nav-btn" href="{{ prev_episode.href }}" data-role="anime-prev-episode">← Серия {{ prev_episode.ordinal_label }}</a>
+          {% endif %}
+          {% if next_episode %}
+          <a class="wn-btn wn-btn--primary an-stage__nav-btn" href="{{ next_episode.href }}" data-role="anime-next-episode">Серия {{ next_episode.ordinal_label }} →</a>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <aside class="an-ep-panel hm-panel" aria-labelledby="anime-episodes-heading" data-role="anime-episodes-panel">
+      <div class="an-ep-panel__head">
+        <h2 class="an-ep-panel__title" id="anime-episodes-heading">Серии</h2>
+        <span class="an-ep-panel__count hm-num">{{ episodes | length }}</span>
+      </div>
+      {% if episodes | length > 12 %}
+      <div class="an-ep-panel__search">
+        <input
+          class="ui-input an-ep-panel__input"
+          type="search"
+          placeholder="Найти серию…"
+          aria-label="Фильтр списка серий"
+          data-role="anime-episode-filter"
+        >
+      </div>
+      {% endif %}
+      {% if episodes %}
+      <ol class="an-ep-list" data-role="anime-episodes-list">
+        {% for ep in episodes %}
+        <li
+          class="an-ep-item{% if ep.is_current %} is-current{% endif %}"
+          data-role="anime-episode-item"
+          data-episode-id="{{ ep.id }}"
+          data-episode-search="{{ ep.ordinal_label }} {{ ep.name or '' }}"
+        >
+          <a class="an-ep-link" href="{{ ep.href }}"{% if ep.is_current %} aria-current="page"{% endif %}>
+            <span class="an-ep-link__thumb">
+              {% if ep.preview_url %}
+              <img src="{{ ep.preview_url }}" alt="" loading="lazy">
+              {% else %}
+              <span class="an-ep-link__num-fallback hm-num">{{ ep.ordinal_label }}</span>
+              {% endif %}
+              {% if ep.duration_label %}
+              <span class="an-ep-link__dur hm-num">{{ ep.duration_label }}</span>
+              {% endif %}
+            </span>
+            <span class="an-ep-link__body">
+              <span class="an-ep-link__ord hm-num">Серия {{ ep.ordinal_label }}</span>
+              {% if ep.name %}<span class="an-ep-link__name">{{ ep.name }}</span>{% endif %}
+            </span>
+          </a>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="an-ep-empty">Список серий пуст.</p>
+      {% endif %}
+    </aside>
+  </section>
+
+  <section class="an-rel-details hm-rise" style="--i: 2" aria-label="О релизе">
+    <div class="an-rel-main hm-panel">
+      <h2 class="hm-h2">Описание</h2>
+      {% if release.description %}
+      <p class="an-rel-desc">{{ release.description }}</p>
+      {% else %}
+      <p class="an-rel-desc an-rel-desc--empty">Описание пока не добавлено.</p>
+      {% endif %}
+
+      {% if release.genres %}
+      <div class="an-rel-genres" aria-label="Жанры">
+        {% for genre in release.genres %}
+        <a class="cg-chip" href="/anime?genres={{ genre.id }}">{{ genre.name }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if team_groups %}
+      <div class="an-rel-team" data-role="anime-release-team">
+        <h3 class="an-rel-subhead">Команда релиза</h3>
+        <dl class="an-team-list">
+          {% for group in team_groups %}
+          <div class="an-team-row">
+            <dt>{{ group.role }}</dt>
+            <dd>{{ group.members | join(", ") }}</dd>
+          </div>
+          {% endfor %}
+        </dl>
+      </div>
+      {% endif %}
+    </div>
+
+    <aside class="an-rel-facts hm-panel" aria-label="Сведения о релизе">
+      {% if cover_url %}
+      <div class="an-rel-facts__poster">
+        <img src="{{ cover_url }}" alt="Постер «{{ release.name.main }}»" loading="lazy">
+      </div>
+      {% endif %}
+      <dl class="an-facts-list">
+        {% if release.type %}
+        <div class="an-facts-row"><dt>Тип</dt><dd>{{ release.type.description or release.type.value }}</dd></div>
+        {% endif %}
+        {% if release.year %}
+        <div class="an-facts-row"><dt>Год</dt><dd class="hm-num">{{ release.year }}</dd></div>
+        {% endif %}
+        {% if release.season and release.season.description %}
+        <div class="an-facts-row"><dt>Сезон</dt><dd>{{ release.season.description }}</dd></div>
+        {% endif %}
+        <div class="an-facts-row">
+          <dt>Статус</dt>
+          <dd>{% if release.is_ongoing %}Онгоинг{% elif release.is_in_production %}В озвучке{% else %}Завершён{% endif %}</dd>
+        </div>
+        {% if release.publish_day and release.publish_day.description %}
+        <div class="an-facts-row"><dt>День выхода</dt><dd>{{ release.publish_day.description }}</dd></div>
+        {% endif %}
+        {% if release.age_rating and (release.age_rating.label or release.age_rating.description) %}
+        <div class="an-facts-row"><dt>Возраст</dt><dd class="hm-num">{{ release.age_rating.label or release.age_rating.description }}</dd></div>
+        {% endif %}
+        {% if release.shikimori and release.shikimori.rating %}
+        <div class="an-facts-row"><dt>Shikimori</dt><dd class="hm-num">{{ "%.2f" | format(release.shikimori.rating) }}</dd></div>
+        {% endif %}
+        {% if release.mal and release.mal.rating %}
+        <div class="an-facts-row"><dt>MAL</dt><dd class="hm-num">{{ "%.2f" | format(release.mal.rating) }}</dd></div>
+        {% endif %}
+      </dl>
+    </aside>
+  </section>
+
+  {% if franchises %}
+  <section class="an-franchises hm-rise" style="--i: 3" aria-label="Франшиза и сезоны" data-role="anime-franchises">
+    {% for franchise in franchises %}
+    <div class="an-franchise hm-panel">
+      <header class="an-franchise__head">
+        <div>
+          <h2 class="hm-h2">Франшиза: {{ franchise.name }}</h2>
+          <p class="an-franchise__meta hm-num">
+            {{ franchise.items | length }} {{ plural(franchise.items | length, "релиз", "релиза", "релизов") }}
+            {% if franchise.years_label %} · {{ franchise.years_label }}{% endif %}
+            {% if franchise.total_duration %} · {{ franchise.total_duration }}{% endif %}
+          </p>
+        </div>
+      </header>
+      <ol class="an-franchise__list">
+        {% for entry in franchise.items %}
+        <li class="an-franchise__item{% if entry.is_current %} is-current{% endif %}">
+          {% if entry.is_current %}
+          <div class="an-franchise__card" aria-current="page">
+          {% else %}
+          <a class="an-franchise__card" href="/anime/{{ entry.alias }}">
+          {% endif %}
+            <span class="an-franchise__order hm-num">#{{ entry.sort_order }}</span>
+            <span class="an-franchise__cover">
+              {% if entry.cover_url %}<img src="{{ entry.cover_url }}" alt="" loading="lazy">{% endif %}
+            </span>
+            <span class="an-franchise__body">
+              <span class="an-franchise__name">{{ entry.name }}</span>
+              <span class="an-franchise__facts hm-num">
+                {% if entry.type_label %}{{ entry.type_label }}{% endif %}
+                {% if entry.type_label and entry.year %} · {% endif %}
+                {% if entry.year %}{{ entry.year }}{% endif %}
+                {% if entry.episodes_total %} · {{ entry.episodes_total }} эп.{% endif %}
+              </span>
+              {% if entry.is_current %}<span class="an-pill an-pill--ongoing">Вы смотрите</span>{% endif %}
+            </span>
+          {% if entry.is_current %}</div>{% else %}</a>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section id="anime-comments" class="an-comments-slot" data-role="anime-comments-slot" aria-label="Комментарии"></section>
+</main>
+<script src="{{ static_url('js/anime-release.js') }}" defer></script>
+{% endblock %}
