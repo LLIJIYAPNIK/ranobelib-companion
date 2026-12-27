@@ -35854,3 +35854,27 @@ a.an-franchise__card:hover {
     padding-left: 10px;
   }
 }
+
+/* ==========================================================================
+   Wave 43 (PR 382): Manga catalog mobile filter sheet actions
+   ========================================================================== */
+
+.an-filters__sheet-actions {
+  display: flex;
+  gap: 10px;
+  padding-top: 14px;
+  margin-top: 8px;
+  border-top: 1px solid var(--wn-border);
+  position: sticky;
+  bottom: 0;
+  background: var(--wn-surface);
+}
+
+.an-filters__sheet-actions[hidden] {
+  display: none;
+}
+
+.an-filters__sheet-actions > * {
+  flex: 1 1 0;
+  min-height: 44px;
+}

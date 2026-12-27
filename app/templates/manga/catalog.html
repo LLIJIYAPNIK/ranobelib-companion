@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}Манга — RanobeLib Companion{% endblock %}
+{% block content %}
+{% set first_cover = items[0].cover_url if items else none %}
+{% set filter_count = filters.active_filter_count %}
+<main class="hm hm--anime an-page mg-page" data-role="manga-catalog-page">
+  {% if first_cover %}<img class="hm-ambient" src="{{ first_cover }}" alt="" aria-hidden="true">{% endif %}
+
+  <header class="hm-head cg-head hm-rise">
+    <div class="an-head__title">
+      <h1 class="hm-title" id="manga-catalog-title">Манга</h1>
+    </div>
+    {% if refs.types %}
+    <nav class="an-switch" aria-label="Тип манги" data-role="manga-type-switch">
+      <a class="an-switch__tab{% if not filters.countries %} is-active{% endif %}" href="{{ all_types_href }}"{% if not filters.countries %} aria-current="page"{% endif %}>Все</a>
+      {% for t in refs.types[:4] %}
+      {% set on = filters.countries == [t.id] %}
+      <a class="an-switch__tab{% if on %} is-active{% endif %}" href="{{ type_links[t.id] }}"{% if on %} aria-current="page"{% endif %}>{{ t.name }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+  </header>
+
+  <header class="an-toolbar hm-rise" style="--i: 1">
+    <form class="an-toolbar__form" id="manga-search-form" method="get" action="/manga">
+      <label class="ui-input-group an-toolbar__search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
+        <input
+          class="ui-input"
+          type="text"
+          name="query"
+          placeholder="Поиск манги, манхвы, вебтунов…"
+          aria-label="Поиск манги по названию"
+          value="{{ filters.query }}"
+          enterkeyhint="search"
+          data-role="manga-search-input"
+        >
+        <button
+          class="an-toolbar__clear"
+          type="button"
+          data-role="manga-search-clear"
+          aria-label="Очистить поиск"
+          {%- if not filters.query %} hidden{% endif %}
+        ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+      </label>
+      <span class="ui-select an-toolbar__sort">
+        <select name="sort" class="toc__export-format" aria-label="Сортировка" data-role="manga-sort">
+          {% for value, label in sort_options %}
+          <option value="{{ value }}"{% if value == filters.sort %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </span>
+    </form>
+
+    <button
+      class="ui-btn an-toolbar__filters"
+      type="button"
+      data-role="manga-filters-toggle"
+      aria-expanded="false"
+      aria-controls="manga-filters-panel"
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+      Фильтры
+      {% if filter_count %}<span class="ui-badge ui-badge--accent" aria-label="выбрано: {{ filter_count }}">{{ filter_count }}</span>{% endif %}
+    </button>
+
+    <a class="catalog-toolbar__random an-toolbar__random" href="{{ random_href }}" title="Случайная манга" aria-label="Случайная манга">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/><circle cx="15" cy="9" r="1.2" fill="currentColor"/><circle cx="9" cy="15" r="1.2" fill="currentColor"/></svg>
+      <span>Случайная</span>
+    </a>
+
+    <button class="ui-btn ui-btn--primary an-toolbar__submit" type="submit" form="manga-search-form">Искать</button>
+
+    {% if criteria_chips %}
+    <div class="catalog-criteria an-criteria" data-role="manga-criteria">
+      <span class="catalog-criteria__label" aria-hidden="true">Условия</span>
+      <ul class="catalog-criteria__chips" aria-label="Активные фильтры">
+        {% for chip in criteria_chips %}
+        <li>
+          <a class="catalog-criteria__chip" href="{{ chip.href }}" aria-label="Убрать: {{ chip.label }}">
+            {{ chip.label }}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      <a class="catalog-criteria__reset" href="/manga" data-role="manga-criteria-reset">Сбросить всё</a>
+    </div>
+    {% endif %}
+  </header>
+
+  {% if refs.genres %}
+  <nav class="cg-genres an-genres hm-rise" style="--i: 2" aria-label="Жанры манги" data-role="manga-genre-bar">
+    <div class="cg-genres__row">
+      {% for genre in refs.genres %}
+      {% set on = genre.id in filters.genres %}
+      <a class="cg-chip" href="{{ genre_links[genre.id] }}"{% if on %} aria-current="true"{% endif %} draggable="false">{{ genre.name }}</a>
+      {% endfor %}
+    </div>
+  </nav>
+  {% endif %}
+
+  {% if random_empty %}
+  <p class="ui-notice an-notice" role="status">Не удалось подобрать случайную мангу по выбранным условиям.</p>
+  {% endif %}
+
+  <section class="an-results hm-rise" style="--i: 3" aria-labelledby="manga-catalog-title">
+    {% if items %}
+    <div
+      class="an-grid"
+      data-role="manga-grid"
+      data-query="{{ cards_query }}"
+      data-next-page="{{ page + 1 if has_next_page else '' }}"
+    >
+      {% include "manga/_catalog_cards.html" %}
+    </div>
+
+    <div class="an-more" data-role="manga-more"{% if not has_next_page %} hidden{% endif %}>
+      <button type="button" class="wn-btn wn-btn--secondary an-more__btn" data-role="manga-load-more">
+        Загрузить ещё
+      </button>
+      <p class="an-more__error" data-role="manga-load-error" role="alert" hidden></p>
+      {% if next_href %}
+      <noscript>
+        <a class="wn-btn wn-btn--secondary" href="{{ next_href }}">Следующая страница</a>
+      </noscript>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="catalog-empty an-empty" data-role="manga-empty" role="status">
+      <span class="catalog-empty__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8.5 11h5"/></svg></span>
+      <h2 class="catalog-empty__title">Ничего не нашлось</h2>
+      {% if filters.has_active_criteria %}
+      <p class="catalog-empty__text">По выбранным условиям манги нет. Попробуйте изменить запрос или ослабить фильтры.</p>
+      <a class="catalog-empty__reset" href="/manga">Сбросить поиск и фильтры</a>
+      {% else %}
+      <p class="catalog-empty__text">Каталог временно пуст.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="an-filters-scrim" data-role="manga-filters-scrim" hidden></div>
+  <aside
+    class="an-filters"
+    id="manga-filters-panel"
+    data-role="manga-filters"
+    aria-label="Фильтры каталога манги"
+    hidden
+  >
+    <div class="an-filters__head">
+      <h2 class="an-filters__title">Фильтры</h2>
+      <button
+        class="ui-icon-btn an-filters__close"
+        type="button"
+        data-role="manga-filters-close"
+        aria-label="Закрыть фильтры"
+      ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+
+    <div class="an-filters__body" data-role="manga-filters-content">
+      {% if refs.types %}
+      <section class="an-filters__group">
+        <h3 class="an-filters__label">Тип</h3>
+        <div class="an-filters__options">
+          {% for item in refs.types %}
+          <label class="ui-checkbox an-filters__option">
+            <input type="checkbox" name="countries" value="{{ item.id }}" form="manga-search-form"{% if item.id in filters.countries %} checked{% endif %}>
+            <span>{{ item.name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      {% if refs.statuses %}
+      <section class="an-filters__group">
+        <h3 class="an-filters__label">Статус</h3>
+        <div class="an-filters__options">
+          {% for status in refs.statuses %}
+          <label class="ui-checkbox an-filters__option">
+            <input type="checkbox" name="statuses" value="{{ status.id }}" form="manga-search-form"{% if status.id in filters.statuses %} checked{% endif %}>
+            <span>{{ status.label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      <section class="an-filters__group">
+        <h3 class="an-filters__label">Количество глав</h3>
+        <div class="an-filters__options">
+          <label class="ui-checkbox an-filters__option">
+            <input type="radio" name="min_chapters" value="" form="manga-search-form"{% if not filters.min_chapters %} checked{% endif %}>
+            <span>Любое</span>
+          </label>
+          {% for count in min_chapters_options %}
+          <label class="ui-checkbox an-filters__option">
+            <input type="radio" name="min_chapters" value="{{ count }}" form="manga-search-form"{% if filters.min_chapters == count %} checked{% endif %}>
+            <span>От {{ count }} глав</span>
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+
+      {% if refs.genres %}
+      <section class="an-filters__group">
+        <h3 class="an-filters__label">Жанры <span class="an-filters__hint">(совпадение всех)</span></h3>
+        <div class="an-filters__options an-filters__options--genres">
+          {% for genre in refs.genres %}
+          <label class="ui-checkbox an-filters__option">
+            <input type="checkbox" name="genres" value="{{ genre.id }}" form="manga-search-form"{% if genre.id in filters.genres %} checked{% endif %}>
+            <span>{{ genre.name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      <div class="an-filters__sheet-actions" data-role="manga-sheet-actions" hidden>
+        <a class="wn-btn wn-btn--secondary" href="/manga">Сбросить</a>
+        <button class="wn-btn wn-btn--primary" type="submit" form="manga-search-form">Применить</button>
+      </div>
+    </div>
+
+    <div class="an-filters__foot">
+      <a class="wn-btn wn-btn--secondary" href="/manga">Сбросить</a>
+      <button class="wn-btn wn-btn--primary" type="submit" form="manga-search-form">Применить</button>
+    </div>
+  </aside>
+</main>
+<script src="{{ static_url('js/manga-catalog.js') }}" defer></script>
+{% endblock %}
