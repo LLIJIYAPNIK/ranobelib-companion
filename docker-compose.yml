@@ -26,6 +26,7 @@ services:
         condition: service_healthy
     volumes:
       - cache_data:/app/.ranobelib_cache
+      - manga_cache_data:/app/.mangalib_cache
       - avatar_data:/app/.ranobelib_avatars
       - comment_attachment_data:/app/.ranobelib_comment_attachments
       - user_titles_data:/app/.ranobelib_user_titles
@@ -33,6 +34,7 @@ services:
 volumes:
   db_data:
   cache_data:
+  manga_cache_data:
   avatar_data:
   comment_attachment_data:
   user_titles_data:

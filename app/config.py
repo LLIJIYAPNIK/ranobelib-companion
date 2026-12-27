@@ -94,6 +94,11 @@ mirror such as ``https://anilibria.top/api/v1``); unset uses ``py-aniliberty``'s
 default (``https://aniliberty.top/api/v1``). ``aniliberty_cache_ttl`` sets the TTL in
 seconds (30 minutes by default) for the temporary in-memory cache of public anime catalog
 references until ``py-aniliberty`` ships built-in response caching.
+
+``manga_cache_dir`` and ``manga_cache_ttl`` (wave 43, PR 381) back ``mangalib-python-sdk``'s
+on-disk response cache (title metadata, chapter lists, page lists, image servers) — shared
+across all users just like ``cache_dir``, kept in its own directory/volume so manga and
+ranobe caches stay cleanly separated.
 """
 
 from __future__ import annotations
@@ -125,6 +130,8 @@ _DEFAULT_ADMIN_AUDIT_RETENTION_DAYS = 365
 _DEFAULT_USER_TITLES_DIR = ".ranobelib_user_titles"
 _DEFAULT_USER_EPUB_MAX_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
 _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
+_DEFAULT_MANGA_CACHE_DIR = ".mangalib_cache"
+_DEFAULT_MANGA_CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours
 
 
 @dataclass(frozen=True)
@@ -154,6 +161,8 @@ class Settings:
     user_epub_max_size_bytes: int = _DEFAULT_USER_EPUB_MAX_SIZE_BYTES
     aniliberty_base_url: str | None = None
     aniliberty_cache_ttl: float = _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS
+    manga_cache_dir: Path = Path(_DEFAULT_MANGA_CACHE_DIR)
+    manga_cache_ttl: float = _DEFAULT_MANGA_CACHE_TTL_SECONDS
 
     @property
     def admin_enabled(self) -> bool:
@@ -224,6 +233,24 @@ def _aniliberty_cache_ttl() -> float:
     return ttl
 
 
+def _manga_cache_ttl() -> float:
+    raw = os.environ.get("MANGALIB_CACHE_TTL_SECONDS", "").strip()
+    if not raw:
+        return float(_DEFAULT_MANGA_CACHE_TTL_SECONDS)
+    try:
+        ttl = float(raw)
+    except ValueError:
+        ttl = -1.0
+    if ttl < 0:
+        logger.warning(
+            "MANGALIB_CACHE_TTL_SECONDS=%r is not a non-negative number of seconds - using %d.",
+            raw,
+            _DEFAULT_MANGA_CACHE_TTL_SECONDS,
+        )
+        return float(_DEFAULT_MANGA_CACHE_TTL_SECONDS)
+    return ttl
+
+
 @lru_cache
 def get_settings() -> Settings:
     is_production = os.environ.get("ENVIRONMENT") == "production"
@@ -286,4 +313,6 @@ def get_settings() -> Settings:
         user_epub_max_size_bytes=_user_epub_max_size_bytes(),
         aniliberty_base_url=os.environ.get("ANILIBERTY_BASE_URL", "").strip() or None,
         aniliberty_cache_ttl=_aniliberty_cache_ttl(),
+        manga_cache_dir=Path(os.environ.get("MANGALIB_CACHE_DIR", _DEFAULT_MANGA_CACHE_DIR)),
+        manga_cache_ttl=_manga_cache_ttl(),
     )

@@ -43,6 +43,8 @@ from ever sending the cookie back).
 | `SESSION_SECRET_KEY` | **yes, in production** | random per process | Signs the session cookie. Must stay stable across restarts, or every visitor gets logged out on each deploy. |
 | `CACHE_DIR` | no | `.ranobelib_cache` | SDK's public response cache (title/chapter data), shared across all users. Point at a persistent volume - it's wiped on every container restart otherwise. |
 | `CACHE_TTL_SECONDS` | no | 6 hours | How long a cached API response is trusted before being re-fetched. |
+| `MANGALIB_CACHE_DIR` | no | `.mangalib_cache` | MangaLib SDK's public response cache (manga metadata, chapter lists, page lists, image servers). Point at a persistent volume just like `CACHE_DIR`. |
+| `MANGALIB_CACHE_TTL_SECONDS` | no | 6 hours | How long a cached MangaLib API response is trusted before being re-fetched. |
 | `ANILIBERTY_BASE_URL` | no | `https://aniliberty.top/api/v1` | Optional mirror override for `py-aniliberty` (e.g. `https://anilibria.top/api/v1`). |
 | `ANILIBERTY_CACHE_TTL_SECONDS` | no | `1800` (30 minutes) | TTL in seconds for cached public AniLiberty catalog references (`0` disables caching). |
 | `DATABASE_URL` | no | `postgresql://postgres:postgres@localhost:5432/ranobelib_companion` | This app's own Postgres database (accounts, personal library, activity) - separate from `CACHE_DIR`. A real deploy should point this at a managed/persistent Postgres instance, not a container's own ephemeral storage. |
