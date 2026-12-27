@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from typing import Annotated
 from urllib.parse import urlencode
 
-from aniliberty import Release, ScheduledRelease
+from aniliberty import Episode, Franchise, Release, ScheduledRelease
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -15,7 +16,10 @@ from app.auth.dependencies import get_current_user
 from app.db.users import User
 from app.services.anime import (
     CatalogReferences,
+    episode_hls_sources,
     get_catalog_references,
+    get_release,
+    get_release_franchises,
     get_schedule_now,
     get_schedule_week,
     list_catalog_releases,
@@ -77,6 +81,50 @@ class ScheduleDayGroup:
 class CriteriaChip:
     label: str
     href: str
+
+
+@dataclass(frozen=True)
+class EpisodeViewItem:
+    id: str
+    ordinal_label: str
+    name: str | None
+    duration_seconds: int
+    duration_label: str
+    preview_url: str | None
+    hls_sources: tuple[tuple[str, str], ...]
+    hls_sources_json: str
+    opening_start: int | None
+    opening_stop: int | None
+    ending_start: int | None
+    ending_stop: int | None
+    href: str
+    is_current: bool
+
+
+@dataclass(frozen=True)
+class FranchiseEntryItem:
+    alias: str
+    name: str
+    cover_url: str | None
+    year: int | None
+    type_label: str | None
+    episodes_total: int | None
+    sort_order: int
+    is_current: bool
+
+
+@dataclass(frozen=True)
+class FranchiseGroupView:
+    name: str
+    years_label: str | None
+    total_duration: str | None
+    items: list[FranchiseEntryItem]
+
+
+@dataclass(frozen=True)
+class TeamRoleGroup:
+    role: str
+    members: list[str]
 
 
 @dataclass(frozen=True)
@@ -549,5 +597,175 @@ async def anime_schedule(
             "week_groups": week_groups,
             "today_num": today_num,
             "ambient_cover": ambient_cover,
+        },
+    )
+
+
+def _format_ordinal(ordinal: int | float) -> str:
+    if isinstance(ordinal, float) and ordinal.is_integer():
+        return str(int(ordinal))
+    return str(ordinal)
+
+
+def _format_duration(seconds: int) -> str:
+    if seconds <= 0:
+        return ""
+    total = int(seconds)
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def _pick_current_episode(episodes: list[Episode], requested: str | None) -> Episode | None:
+    if not episodes:
+        return None
+    if requested:
+        needle = requested.strip()
+        for ep in episodes:
+            if ep.id == needle or _format_ordinal(ep.ordinal) == needle:
+                return ep
+    return episodes[0]
+
+
+def _build_episode_items(
+    alias: str, episodes: list[Episode], current_id: str | None
+) -> list[EpisodeViewItem]:
+    items: list[EpisodeViewItem] = []
+    for ep in episodes:
+        ordinal_label = _format_ordinal(ep.ordinal)
+        sources = tuple(episode_hls_sources(ep))
+        hls_payload = [{"label": label, "url": url} for label, url in sources]
+        items.append(
+            EpisodeViewItem(
+                id=ep.id,
+                ordinal_label=ordinal_label,
+                name=ep.name or ep.name_english,
+                duration_seconds=ep.duration,
+                duration_label=_format_duration(ep.duration),
+                preview_url=poster_url(ep.preview),
+                hls_sources=sources,
+                hls_sources_json=json.dumps(hls_payload, ensure_ascii=False),
+                opening_start=ep.opening.start if ep.opening else None,
+                opening_stop=ep.opening.stop if ep.opening else None,
+                ending_start=ep.ending.start if ep.ending else None,
+                ending_stop=ep.ending.stop if ep.ending else None,
+                href=f"/anime/{alias}?episode={ordinal_label}",
+                is_current=(ep.id == current_id),
+            )
+        )
+    return items
+
+
+def _build_franchise_groups(
+    franchises: list[Franchise], current_release_id: int
+) -> list[FranchiseGroupView]:
+    groups: list[FranchiseGroupView] = []
+    for franchise in franchises:
+        entries = sorted(franchise.franchise_releases, key=lambda fr: fr.sort_order)
+        if not entries:
+            continue
+        if franchise.first_year and franchise.last_year:
+            years_label = (
+                str(franchise.first_year)
+                if franchise.first_year == franchise.last_year
+                else f"{franchise.first_year}–{franchise.last_year}"
+            )
+        elif franchise.first_year or franchise.last_year:
+            years_label = str(franchise.first_year or franchise.last_year)
+        else:
+            years_label = None
+        groups.append(
+            FranchiseGroupView(
+                name=franchise.name,
+                years_label=years_label,
+                total_duration=franchise.total_duration,
+                items=[
+                    FranchiseEntryItem(
+                        alias=entry.release.alias,
+                        name=entry.release.name.main,
+                        cover_url=poster_url(entry.release.poster),
+                        year=entry.release.year,
+                        type_label=(
+                            entry.release.type.description if entry.release.type else None
+                        ),
+                        episodes_total=entry.release.episodes_total,
+                        sort_order=entry.sort_order,
+                        is_current=(entry.release.id == current_release_id),
+                    )
+                    for entry in entries
+                ],
+            )
+        )
+    return groups
+
+
+def _group_members(release: Release) -> list[TeamRoleGroup]:
+    by_role: dict[str, list[str]] = {}
+    for member in release.members:
+        role_label = (
+            (member.role.description or member.role.value) if member.role else "Участники"
+        )
+        names = by_role.setdefault(role_label, [])
+        if member.nickname not in names:
+            names.append(member.nickname)
+    return [TeamRoleGroup(role=role, members=names) for role, names in by_role.items()]
+
+
+@router.get("/{alias}")
+async def anime_release_page(
+    request: Request,
+    alias: str,
+    episode: str | None = None,
+) -> HTMLResponse:
+    release = await get_release(alias)
+    franchises_raw = await get_release_franchises(release)
+
+    sorted_episodes = sorted(release.episodes, key=lambda ep: (ep.sort_order, ep.ordinal))
+    selected = _pick_current_episode(sorted_episodes, episode)
+    episodes = _build_episode_items(
+        release.alias, sorted_episodes, selected.id if selected else None
+    )
+
+    current_episode: EpisodeViewItem | None = None
+    prev_episode: EpisodeViewItem | None = None
+    next_episode: EpisodeViewItem | None = None
+    for idx, item in enumerate(episodes):
+        if item.is_current:
+            current_episode = item
+            if idx > 0:
+                prev_episode = episodes[idx - 1]
+            if idx + 1 < len(episodes):
+                next_episode = episodes[idx + 1]
+            break
+
+    cover_url = poster_url(release.poster)
+    bg_cover = next(
+        (
+            bg.preview_url or bg.src_url
+            for bg in release.background_covers
+            if bg.preview_url or bg.src_url
+        ),
+        cover_url,
+    )
+    franchises = _build_franchise_groups(franchises_raw, release.id)
+    team_groups = _group_members(release)
+
+    return templates.TemplateResponse(
+        request,
+        "anime/release.html",
+        {
+            "active_nav": "anime",
+            "strip_back_href": "/anime",
+            "release": release,
+            "cover_url": cover_url,
+            "ambient_cover": bg_cover,
+            "episodes": episodes,
+            "current_episode": current_episode,
+            "prev_episode": prev_episode,
+            "next_episode": next_episode,
+            "franchises": franchises,
+            "team_groups": team_groups,
         },
     )
