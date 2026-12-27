@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Расписание аниме — RanobeLib Companion{% endblock %}
+{% block content %}
+<main class="hm hm--anime an-page an-schedule" data-role="anime-schedule-page">
+  {% if ambient_cover %}<img class="hm-ambient" src="{{ ambient_cover }}" alt="" aria-hidden="true">{% endif %}
+
+  <header class="hm-head cg-head hm-rise">
+    <div class="an-head__title">
+      <h1 class="hm-title" id="anime-schedule-title">Расписание</h1>
+      <span class="an-head__sub">Онгоинги недели</span>
+    </div>
+    {% include "anime/_switch.html" %}
+  </header>
+
+  <section class="an-sched-now hm-panel hm-rise" style="--i: 1" aria-labelledby="anime-sched-now-heading" data-role="anime-schedule-now">
+    <div class="an-sched-now__head">
+      <h2 class="hm-h2" id="anime-sched-now-heading">Ближайшие выходы</h2>
+      <div class="an-seg" role="tablist" aria-label="День выхода">
+        {% for key, label, group_items in now_tabs %}
+        <button
+          type="button"
+          class="an-seg__btn{% if loop.first %} is-active{% endif %}"
+          role="tab"
+          aria-selected="{{ 'true' if loop.first else 'false' }}"
+          data-role="anime-now-tab"
+          data-now-key="{{ key }}"
+        >
+          <span>{{ label }}</span>
+          <span class="an-seg__count hm-num">{{ group_items | length }}</span>
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% for key, label, group_items in now_tabs %}
+    <div
+      class="an-sched-now__panel"
+      data-role="anime-now-panel"
+      data-now-key="{{ key }}"
+      {%- if not loop.first %} hidden{% endif %}
+    >
+      {% if group_items %}
+      <div class="an-sched-list">
+        {% for item in group_items %}
+        <a class="an-sched-row" href="/anime/{{ item.card.alias }}">
+          <span class="an-sched-row__cover">
+            {% if item.card.cover_url %}
+            <img src="{{ item.card.cover_url }}" alt="" loading="lazy">
+            {% endif %}
+          </span>
+          <span class="an-sched-row__info">
+            <span class="an-sched-row__name">{{ item.card.name }}</span>
+            {% if item.card.genres %}
+            <span class="an-sched-row__meta">{{ item.card.genres | join(" · ") }}</span>
+            {% endif %}
+          </span>
+          <span class="an-sched-row__status">
+            {% if item.published_episode_ordinal is not none %}
+            <span class="an-status an-status--out hm-num">Серия {{ item.published_episode_ordinal }} вышла</span>
+            {% elif item.full_season_is_released %}
+            <span class="an-status an-status--done">Сезон завершён</span>
+            {% elif item.next_episode_number is not none %}
+            <span class="an-status an-status--next hm-num">Ожидается серия {{ item.next_episode_number }}</span>
+            {% else %}
+            <span class="an-status an-status--next">По расписанию</span>
+            {% endif %}
+          </span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="an-sched-empty">На день «{{ label }}» выходов не запланировано.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+
+  <section class="an-sched-week hm-rise" style="--i: 2" aria-labelledby="anime-sched-week-heading" data-role="anime-schedule-week">
+    <div class="an-sched-week__head">
+      <h2 class="hm-h2" id="anime-sched-week-heading">На всю неделю</h2>
+      <div class="an-days" role="tablist" aria-label="Дни недели">
+        <button
+          type="button"
+          class="an-days__btn is-active"
+          role="tab"
+          aria-selected="true"
+          data-role="anime-day-tab"
+          data-day="all"
+        >Все дни</button>
+        {% for day in week_groups %}
+        <button
+          type="button"
+          class="an-days__btn{% if day.is_today %} an-days__btn--today{% endif %}"
+          role="tab"
+          aria-selected="false"
+          data-role="anime-day-tab"
+          data-day="{{ day.day_num }}"
+        >
+          <span>{{ day.short_label }}</span>
+          <span class="an-days__count hm-num">{{ day.items | length }}</span>
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="an-week-groups">
+      {% for day in week_groups %}
+      <section
+        class="an-day-group{% if day.is_today %} an-day-group--today{% endif %}"
+        data-role="anime-day-group"
+        data-day="{{ day.day_num }}"
+      >
+        <header class="an-day-group__head">
+          <h3 class="an-day-group__title">
+            {{ day.label }}
+            {% if day.is_today %}<span class="an-pill an-pill--ongoing">Сегодня</span>{% endif %}
+          </h3>
+          <span class="an-day-group__count hm-num">{{ day.items | length }} {{ plural(day.items | length, "релиз", "релиза", "релизов") }}</span>
+        </header>
+
+        {% if day.items %}
+        <div class="an-sched-grid">
+          {% for item in day.items %}
+          <article class="an-sched-card">
+            <a class="an-sched-card__link" href="/anime/{{ item.card.alias }}">
+              <span class="an-sched-card__cover">
+                {% if item.card.cover_url %}
+                <img src="{{ item.card.cover_url }}" alt="" loading="lazy">
+                {% endif %}
+              </span>
+              <span class="an-sched-card__body">
+                <span class="an-sched-card__title">{{ item.card.name }}</span>
+                <span class="an-sched-card__meta">
+                  {% if item.published_episode_ordinal is not none %}
+                  <span class="an-status an-status--out hm-num">Серия {{ item.published_episode_ordinal }} вышла</span>
+                  {% elif item.full_season_is_released %}
+                  <span class="an-status an-status--done">Сезон завершён</span>
+                  {% elif item.next_episode_number is not none %}
+                  <span class="an-status an-status--next hm-num">Серия {{ item.next_episode_number }}</span>
+                  {% endif %}
+                  {% if item.card.type_label %}
+                  <span class="an-sched-card__type">{{ item.card.type_label }}</span>
+                  {% endif %}
+                </span>
+              </span>
+            </a>
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="an-sched-empty">Релизов на этот день нет.</p>
+        {% endif %}
+      </section>
+      {% endfor %}
+    </div>
+  </section>
+</main>
+<script src="{{ static_url('js/anime-catalog.js') }}" defer></script>
+{% endblock %}

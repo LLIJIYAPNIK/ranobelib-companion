@@ -1,0 +1,36 @@
+{% for item in items %}
+<article class="an-card" data-role="anime-card" data-alias="{{ item.alias }}">
+  <a class="an-card__link" href="/anime/{{ item.alias }}" title="{{ item.name }}" draggable="false">
+    <span class="an-card__media">
+      {% if item.cover_url %}
+      <img class="an-card__img" src="{{ item.cover_url }}" alt="" loading="lazy" draggable="false">
+      {% else %}
+      <span class="an-card__placeholder" aria-hidden="true">{{ item.name }}</span>
+      {% endif %}
+      <span class="an-card__badges">
+        {% if item.is_ongoing %}
+        <span class="an-pill an-pill--ongoing">Онгоинг</span>
+        {% endif %}
+        {% if item.type_label %}
+        <span class="an-pill">{{ item.type_label }}</span>
+        {% endif %}
+      </span>
+      {% if item.episodes_total or item.year %}
+      <span class="an-card__foot hm-num">
+        {% if item.episodes_total %}{{ item.episodes_total }} эп.{% endif %}
+        {% if item.episodes_total and item.year %} · {% endif %}
+        {% if item.year %}{{ item.year }}{% endif %}
+      </span>
+      {% endif %}
+    </span>
+    <span class="an-card__body">
+      <span class="an-card__title">{{ item.name }}</span>
+      {% if item.genres %}
+      <span class="an-card__meta">{{ item.genres | join(" · ") }}</span>
+      {% elif item.english_name %}
+      <span class="an-card__meta">{{ item.english_name }}</span>
+      {% endif %}
+    </span>
+  </a>
+</article>
+{% endfor %}

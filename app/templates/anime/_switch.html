@@ -1,0 +1,19 @@
+<div class="wn-lib-switch" role="tablist" aria-label="Разделы аниме" data-role="anime-switch">
+  {%- for id, href, label, icon in [
+    ("catalog", "/anime", "Каталог", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"),
+    ("schedule", "/anime/schedule", "Расписание", "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"),
+  ] %}
+  {%- set is_active = active_tab == id %}
+  <a
+    class="wn-lib-switch__tab library-tabs__link{% if is_active %} library-tabs__link--active{% endif %}"
+    href="{{ href }}"
+    role="tab"
+    aria-selected="{{ 'true' if is_active else 'false' }}"
+    tabindex="{{ '0' if is_active else '-1' }}"
+    {%- if is_active %} aria-current="page"{% endif %}
+  >
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>
+    <span>{{ label }}</span>
+  </a>
+  {%- endfor %}
+</div>
