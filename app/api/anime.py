@@ -9,8 +9,8 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 from aniliberty import Episode, Franchise, Release, ScheduledRelease
-from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from app.auth.dependencies import get_current_user
 from app.db.users import User
@@ -18,6 +18,7 @@ from app.services.anime import (
     CatalogReferences,
     episode_hls_sources,
     get_catalog_references,
+    get_episode,
     get_release,
     get_release_franchises,
     get_schedule_now,
@@ -93,6 +94,7 @@ class EpisodeViewItem:
     preview_url: str | None
     hls_sources: tuple[tuple[str, str], ...]
     hls_sources_json: str
+    master_hls_url: str | None
     opening_start: int | None
     opening_stop: int | None
     ending_start: int | None
@@ -647,6 +649,9 @@ def _build_episode_items(
                 preview_url=poster_url(ep.preview),
                 hls_sources=sources,
                 hls_sources_json=json.dumps(hls_payload, ensure_ascii=False),
+                master_hls_url=(
+                    f"/anime/{alias}/episodes/{ep.id}/master.m3u8" if sources else None
+                ),
                 opening_start=ep.opening.start if ep.opening else None,
                 opening_stop=ep.opening.stop if ep.opening else None,
                 ending_start=ep.ending.start if ep.ending else None,
@@ -711,6 +716,41 @@ def _group_members(release: Release) -> list[TeamRoleGroup]:
         if member.nickname not in names:
             names.append(member.nickname)
     return [TeamRoleGroup(role=role, members=names) for role, names in by_role.items()]
+
+
+_HLS_VARIANT_META: dict[str, tuple[int, str]] = {
+    "1080p": (4_500_000, "1920x1080"),
+    "720p": (2_400_000, "1280x720"),
+    "480p": (1_100_000, "854x480"),
+}
+
+
+def _build_master_m3u8(sources: list[tuple[str, str]]) -> str:
+    """Build a minimal RFC 8216 master playlist uniting AniLiberty's per-quality streams."""
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3"]
+    for label, url in sources:
+        bandwidth, resolution = _HLS_VARIANT_META.get(label, (2_000_000, "1280x720"))
+        lines.append(
+            f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={resolution},NAME="{label}"'
+        )
+        lines.append(url)
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/{alias}/episodes/{episode_id}/master.m3u8")
+async def anime_episode_master_playlist(alias: str, episode_id: str) -> Response:
+    """Virtual master HLS manifest enabling ABR ('Авто') in both hls.js and Safari."""
+    episode = await get_episode(episode_id)
+    if episode.release is not None and episode.release.alias != alias:
+        raise HTTPException(status_code=404, detail="Серия не найдена")
+    sources = episode_hls_sources(episode)
+    if not sources:
+        raise HTTPException(status_code=404, detail="HLS-потоки для серии недоступны")
+    return Response(
+        content=_build_master_m3u8(sources),
+        media_type="application/vnd.apple.mpegurl",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/{alias}")
