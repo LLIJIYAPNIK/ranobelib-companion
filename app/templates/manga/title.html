@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}{{ main_name }} — Манга{% endblock %}
+{% block mobile_title %}{{ main_name }}{% endblock %}
+{% block content %}
+<main class="hm hm--anime an-page mg-title" data-role="manga-title-page" data-slug="{{ title.slug_url }}">
+  {% if cover_url %}<img class="hm-ambient" src="{{ cover_url }}" alt="" aria-hidden="true">{% endif %}
+
+  <nav class="an-rel-crumb hm-rise" aria-label="Навигация">
+    <a class="hm-link" href="/manga">← Каталог манги</a>
+  </nav>
+
+  <section class="mg-hero hm-panel hm-rise" style="--i: 1" aria-label="О манге">
+    <div class="mg-hero__poster">
+      {% if cover_url %}
+      <img src="{{ cover_url }}" alt="Обложка «{{ main_name }}»">
+      {% else %}
+      <span class="an-card__placeholder" aria-hidden="true">{{ main_name }}</span>
+      {% endif %}
+    </div>
+
+    <div class="mg-hero__body">
+      <h1 class="hm-title mg-hero__title">{{ main_name }}</h1>
+      {% if sub_name %}<p class="mg-hero__sub">{{ sub_name }}</p>{% endif %}
+
+      <div class="an-rel-pills">
+        {% if title.country %}<span class="an-pill an-pill--ongoing">{{ title.country.name }}</span>{% endif %}
+        {% if title.status %}<span class="an-pill">{{ title.status.label }}</span>{% endif %}
+        {% if title.release_date %}<span class="an-pill hm-num">{{ title.release_date }}</span>{% endif %}
+        {% if title.age_restriction %}<span class="an-pill hm-num">{{ title.age_restriction.label }}</span>{% endif %}
+        {% if total_chapters %}<span class="an-pill hm-num">{{ total_chapters }} гл.</span>{% endif %}
+        <span class="an-pill">{% if is_webtoon %}Режим: Webtoon{% else %}Режим: Постраничный{% endif %}</span>
+      </div>
+
+      <div class="mg-hero__actions">
+        {% if first_open %}
+        <a class="wn-btn wn-btn--primary mg-hero__cta" href="{{ first_open.href }}" data-role="manga-start-reading">
+          Читать · Глава {{ first_open.number }}
+        </a>
+        {% else %}
+        <span class="wn-btn wn-btn--secondary mg-hero__cta" aria-disabled="true">Нет открытых глав</span>
+        {% endif %}
+        <a class="wn-btn wn-btn--secondary mg-hero__toc-btn" href="#manga-toc">К главам</a>
+      </div>
+
+      {% if title.summary %}
+      <p class="mg-hero__summary">{{ title.summary }}</p>
+      {% endif %}
+
+      {% if title.genres %}
+      <div class="an-rel-genres" aria-label="Жанры">
+        {% for genre in title.genres %}
+        <a class="cg-chip" href="/manga?genres={{ genre.id }}">{{ genre.name }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if title.authors or title.artists or title.teams %}
+      <dl class="an-team-list mg-credits">
+        {% if title.authors %}
+        <div class="an-team-row">
+          <dt>Авторы</dt>
+          <dd>{{ title.authors | map(attribute="name") | join(", ") }}</dd>
+        </div>
+        {% endif %}
+        {% if title.artists %}
+        <div class="an-team-row">
+          <dt>Художники</dt>
+          <dd>{{ title.artists | map(attribute="name") | join(", ") }}</dd>
+        </div>
+        {% endif %}
+        {% if title.teams %}
+        <div class="an-team-row">
+          <dt>Перевод</dt>
+          <dd>{{ title.teams | map(attribute="name") | join(", ") }}</dd>
+        </div>
+        {% endif %}
+      </dl>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if relation_groups %}
+  <section class="mg-relations hm-rise" style="--i: 2" aria-label="Связанные релизы" data-role="manga-relations">
+    {% set groups = relation_groups %}
+    {% include "_title_relations.html" %}
+  </section>
+  {% endif %}
+
+  <section class="mg-toc hm-panel hm-rise" id="manga-toc" style="--i: 3" aria-labelledby="manga-toc-heading" data-role="manga-toc">
+    <header class="mg-toc__head">
+      <div class="mg-toc__title-row">
+        <h2 class="hm-h2" id="manga-toc-heading">Оглавление</h2>
+        <span class="an-ep-panel__count hm-num">
+          {% if open_chapters_count != total_chapters %}{{ open_chapters_count }} / {% endif %}{{ total_chapters }}
+        </span>
+      </div>
+      <div class="mg-toc__tools">
+        {% if total_chapters > 12 %}
+        <input
+          class="ui-input mg-toc__search"
+          type="search"
+          placeholder="Найти главу…"
+          aria-label="Фильтр списка глав"
+          data-role="manga-chapter-filter"
+        >
+        {% endif %}
+        <button
+          type="button"
+          class="wn-btn wn-btn--secondary mg-toc__order"
+          data-role="manga-toc-order"
+          data-order="asc"
+          aria-pressed="false"
+        >Сначала новые</button>
+      </div>
+    </header>
+
+    {% if volumes %}
+    <div class="mg-vols" data-role="manga-volumes">
+      {% for vol in volumes %}
+      <details class="mg-vol" open data-role="manga-volume" data-volume="{{ vol.number }}">
+        <summary class="mg-vol__summary">
+          <span class="mg-vol__label">Том {{ vol.number }}</span>
+          <span class="mg-vol__count hm-num">
+            {{ vol.chapters | length }} гл.{% if vol.closed_count %} · {{ vol.closed_count }} закр.{% endif %}
+          </span>
+        </summary>
+        <ol class="mg-ch-list" data-role="manga-chapter-list">
+          {% for ch in vol.chapters %}
+          <li
+            class="mg-ch-item{% if not ch.is_open %} is-closed{% endif %}"
+            data-role="manga-chapter-item"
+            data-chapter-search="{{ vol.number }} {{ ch.number }} {{ ch.name or '' }}"
+          >
+            {% if ch.is_open %}
+            <div class="mg-ch-row">
+              <a class="mg-ch-link" href="{{ ch.href }}">
+                <span class="mg-ch-link__main">
+                  <span class="mg-ch-link__num hm-num">Глава {{ ch.number }}</span>
+                  {% if ch.name %}<span class="mg-ch-link__name">{{ ch.name }}</span>{% endif %}
+                </span>
+                <span class="mg-ch-link__meta">
+                  {% if ch.open_branches_count > 1 %}
+                  <span class="mg-ch-badge hm-num">{{ ch.open_branches_count }} пер.</span>
+                  {% endif %}
+                  {% if ch.date_label %}<span class="mg-ch-date hm-num">{{ ch.date_label }}</span>{% endif %}
+                </span>
+              </a>
+              {% if ch.open_branches_count > 1 %}
+              <details class="mg-ch-branches">
+                <summary class="mg-ch-branches__toggle">Переводы ({{ ch.open_branches_count }})</summary>
+                <ul class="mg-ch-branches__list">
+                  {% for b in ch.branches %}
+                  <li>
+                    {% if b.is_open %}
+                    <a class="mg-ch-branch" href="{{ b.href }}">
+                      <span>{{ b.label }}</span>
+                      {% if b.date_label %}<span class="hm-num">{{ b.date_label }}</span>{% endif %}
+                    </a>
+                    {% else %}
+                    <span class="mg-ch-branch is-closed" aria-disabled="true">
+                      <span>🔒 {{ b.label }}</span>
+                      <span class="hm-num">{{ b.unlock_label or "Закрыта" }}</span>
+                    </span>
+                    {% endif %}
+                  </li>
+                  {% endfor %}
+                </ul>
+              </details>
+              {% endif %}
+            </div>
+            {% else %}
+            <div class="mg-ch-row mg-ch-row--closed" aria-disabled="true" data-role="manga-chapter-closed">
+              <span class="mg-ch-link__main">
+                <span class="mg-ch-link__num hm-num">🔒 Глава {{ ch.number }}</span>
+                {% if ch.name %}<span class="mg-ch-link__name">{{ ch.name }}</span>{% endif %}
+              </span>
+              <span class="mg-ch-link__meta">
+                <span class="mg-ch-lock-note hm-num">{{ ch.unlock_label or "Закрыта" }}</span>
+              </span>
+            </div>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+      </details>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="an-ep-empty">Глав пока нет.</p>
+    {% endif %}
+  </section>
+</main>
+<script src="{{ static_url('js/manga-title.js') }}" defer></script>
+{% endblock %}

@@ -35878,3 +35878,326 @@ a.an-franchise__card:hover {
   flex: 1 1 0;
   min-height: 44px;
 }
+
+/* ==========================================================================
+   Wave 43 (PR 383): Manga title page (.mg-*)
+   ========================================================================== */
+
+.mg-title {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.mg-hero {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  padding: 22px;
+  align-items: start;
+}
+
+.mg-hero__poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--wn-radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--wn-border-strong);
+  background: var(--wn-surface-2);
+  box-shadow: var(--wn-popover-shadow);
+}
+
+.mg-hero__poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mg-hero__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mg-hero__title {
+  margin: 0;
+}
+
+.mg-hero__sub {
+  margin: -6px 0 0;
+  font-size: 14px;
+  color: var(--wn-text-muted);
+}
+
+.mg-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.mg-hero__cta,
+.mg-hero__toc-btn {
+  min-height: 44px;
+}
+
+.mg-hero__summary {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--wn-text-secondary);
+  white-space: pre-line;
+}
+
+.mg-credits {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--wn-border);
+}
+
+.mg-toc {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mg-toc__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mg-toc__title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mg-toc__tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mg-toc__search {
+  min-width: 180px;
+  min-height: 40px;
+}
+
+.mg-toc__order {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.mg-vols {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mg-vol {
+  border: 1px solid var(--wn-border);
+  border-radius: var(--wn-radius-lg);
+  background: var(--wn-surface-2);
+  overflow: hidden;
+}
+
+.mg-vol__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  min-height: 46px;
+  cursor: pointer;
+  list-style: none;
+  font: var(--wn-weight-bold) 14px/1.3 var(--wn-font-ui);
+  color: var(--wn-text);
+  background: rgb(255 255 255 / 2%);
+}
+
+.mg-vol__summary::-webkit-details-marker {
+  display: none;
+}
+
+.mg-vol__count {
+  font-size: 12px;
+  color: var(--wn-text-muted);
+}
+
+.mg-ch-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--wn-border);
+}
+
+.mg-ch-item + .mg-ch-item {
+  border-top: 1px solid var(--wn-border);
+}
+
+.mg-ch-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.mg-ch-link,
+.mg-ch-row--closed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  min-height: 48px;
+  text-decoration: none;
+  color: var(--wn-text);
+  transition: background var(--dur-base) var(--ease);
+}
+
+.mg-ch-link:hover {
+  background: rgb(255 255 255 / 4%);
+}
+
+.mg-ch-row--closed {
+  color: var(--wn-text-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.mg-ch-link__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.mg-ch-link__num {
+  font-weight: var(--wn-weight-bold);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.mg-ch-link__name {
+  font-size: 13px;
+  color: var(--wn-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mg-ch-link__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.mg-ch-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--wn-teal);
+  background: rgb(61 214 195 / 12%);
+  border: 1px solid rgb(61 214 195 / 26%);
+}
+
+.mg-ch-date,
+.mg-ch-lock-note {
+  font-size: 12px;
+  color: var(--wn-text-muted);
+  white-space: nowrap;
+}
+
+.mg-ch-branches {
+  padding: 0 16px 10px;
+}
+
+.mg-ch-branches__toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--wn-teal);
+  cursor: pointer;
+}
+
+.mg-ch-branches__list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mg-ch-branch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  min-height: 40px;
+  border-radius: var(--wn-radius-md);
+  background: var(--wn-surface);
+  border: 1px solid var(--wn-border);
+  text-decoration: none;
+  color: var(--wn-text);
+  font-size: 13px;
+}
+
+.mg-ch-branch:hover {
+  border-color: var(--wn-teal);
+}
+
+.mg-ch-branch.is-closed {
+  color: var(--wn-text-muted);
+  opacity: 0.7;
+}
+
+.ui-list__row--disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+@media (max-width: 767px) {
+  .mg-hero {
+    grid-template-columns: 1fr;
+    padding: 16px;
+    gap: 16px;
+  }
+
+  .mg-hero__poster {
+    width: min(190px, 56vw);
+    margin: 0 auto;
+  }
+
+  .mg-hero__actions {
+    flex-direction: column;
+  }
+
+  .mg-hero__cta,
+  .mg-hero__toc-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .mg-toc {
+    padding: 14px;
+  }
+
+  .mg-toc__tools {
+    width: 100%;
+  }
+
+  .mg-toc__search {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+}

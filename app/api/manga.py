@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from mangalib import Title
+from mangalib import Chapter, ChapterBranch, Title, Volume
 
 from app.services.manga import (
     MangaCatalogReferences,
     cover_url,
     get_manga_catalog_references,
+    get_manga_info_and_toc,
+    is_webtoon_type,
     list_manga_catalog,
     pick_random_manga,
 )
+from app.services.relations import RelatedRelease, manga_relations
 from app.templating import templates
 
 router = APIRouter(prefix="/manga")
@@ -412,3 +417,172 @@ async def manga_random(
     if title is None:
         return RedirectResponse("/manga?random_empty=1", status_code=303)
     return RedirectResponse(f"/manga/{title.slug_url}", status_code=303)
+
+
+@dataclass(frozen=True)
+class MangaBranchItem:
+    branch_id: int | None
+    label: str
+    date_label: str | None
+    is_open: bool
+    unlock_label: str | None
+    href: str
+
+
+@dataclass(frozen=True)
+class MangaChapterItem:
+    volume: str
+    number: str
+    name: str | None
+    href: str
+    is_open: bool
+    unlock_label: str | None
+    date_label: str | None
+    open_branches_count: int
+    total_branches_count: int
+    branches: list[MangaBranchItem]
+
+
+@dataclass(frozen=True)
+class MangaVolumeItem:
+    number: str
+    chapters: list[MangaChapterItem]
+    open_count: int
+    closed_count: int
+
+
+def _format_unlock(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return f"откроется {dt.strftime('%d.%m.%Y')}"
+
+
+def _branch_label(branch: ChapterBranch) -> str:
+    if branch.teams:
+        return ", ".join(team.name for team in branch.teams)
+    if branch.user and branch.user.username:
+        return branch.user.username
+    return "Перевод"
+
+
+def _chapter_href(slug_url: str, volume: str, number: str, branch_id: int | None = None) -> str:
+    slug_q = quote(slug_url, safe="")
+    vol_q = quote(volume, safe="")
+    num_q = quote(number, safe="")
+    base = f"/manga/{slug_q}/chapters/{vol_q}/{num_q}"
+    if branch_id is not None:
+        return f"{base}?branch_id={branch_id}"
+    return base
+
+
+def _build_manga_chapter_item(slug_url: str, chapter: Chapter) -> MangaChapterItem:
+    branch_items: list[MangaBranchItem] = []
+    for branch in chapter.branches:
+        unlock = (
+            _format_unlock(branch.restricted_view.expired_at)
+            if branch.restricted_view and not branch.is_open
+            else None
+        )
+        branch_items.append(
+            MangaBranchItem(
+                branch_id=branch.branch_id,
+                label=_branch_label(branch),
+                date_label=branch.created_at.strftime("%d.%m.%Y") if branch.created_at else None,
+                is_open=branch.is_open,
+                unlock_label=unlock,
+                href=_chapter_href(slug_url, chapter.volume, chapter.number, branch.branch_id),
+            )
+        )
+
+    open_branches = [b for b in branch_items if b.is_open]
+    is_open = bool(open_branches) if branch_items else True
+
+    unlock_label: str | None = None
+    if not is_open:
+        unlocks = [b.unlock_label for b in branch_items if b.unlock_label]
+        unlock_label = unlocks[0] if unlocks else "Закрыта"
+
+    # Never silently pick a translation when multiple open branches exist (CLAUDE.md rule):
+    # leave branch_id unset so the reader triggers MultipleTranslationsError -> choose_translation.
+    if len(open_branches) == 1 and len(branch_items) > 1:
+        href = open_branches[0].href
+    else:
+        href = _chapter_href(slug_url, chapter.volume, chapter.number)
+
+    dates = [b.created_at for b in chapter.branches if b.created_at is not None]
+    date_label = max(dates).strftime("%d.%m.%Y") if dates else None
+
+    return MangaChapterItem(
+        volume=chapter.volume,
+        number=chapter.number,
+        name=chapter.name,
+        href=href,
+        is_open=is_open,
+        unlock_label=unlock_label,
+        date_label=date_label,
+        open_branches_count=len(open_branches),
+        total_branches_count=len(branch_items),
+        branches=branch_items,
+    )
+
+
+def _build_manga_volumes(slug_url: str, volumes: list[Volume]) -> list[MangaVolumeItem]:
+    result: list[MangaVolumeItem] = []
+    for vol in volumes:
+        items = [_build_manga_chapter_item(slug_url, ch) for ch in vol.chapters]
+        open_count = sum(1 for item in items if item.is_open)
+        result.append(
+            MangaVolumeItem(
+                number=vol.number,
+                chapters=items,
+                open_count=open_count,
+                closed_count=len(items) - open_count,
+            )
+        )
+    return result
+
+
+def _relation_groups_for_manga(
+    relations_obj,
+) -> list[tuple[str, str, list[RelatedRelease]]]:
+    groups = [
+        ("novels", "Новеллы", relations_obj.novels),
+        ("manga", "Манга", relations_obj.manga),
+        ("anime", "Аниме", relations_obj.anime),
+    ]
+    return [(k, lbl, items) for k, lbl, items in groups if items]
+
+
+@router.get("/{slug_url}")
+async def manga_title_page(request: Request, slug_url: str) -> HTMLResponse:
+    """Manga title page: metadata, volumes/chapters with closed markers, related titles."""
+    (title, volumes), related = await asyncio.gather(
+        get_manga_info_and_toc(slug_url),
+        manga_relations(slug_url),
+    )
+    volume_items = _build_manga_volumes(title.slug_url, volumes)
+    all_chapters = [ch for vol in volume_items for ch in vol.chapters]
+    first_open = next((ch for ch in all_chapters if ch.is_open), None)
+    main_name = title.rus_name or title.name
+    sub_name = title.eng_name if title.eng_name and title.eng_name != main_name else None
+    if sub_name is None and title.name != main_name:
+        sub_name = title.name
+
+    return templates.TemplateResponse(
+        request,
+        "manga/title.html",
+        {
+            "active_nav": "manga",
+            "strip_back_href": "/manga",
+            "title": title,
+            "main_name": main_name,
+            "sub_name": sub_name,
+            "cover_url": cover_url(title),
+            "is_webtoon": is_webtoon_type(title),
+            "volumes": volume_items,
+            "total_chapters": len(all_chapters),
+            "open_chapters_count": sum(1 for ch in all_chapters if ch.is_open),
+            "first_open": first_open,
+            "relation_groups": _relation_groups_for_manga(related),
+        },
+    )
