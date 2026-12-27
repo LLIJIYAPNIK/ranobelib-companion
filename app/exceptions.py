@@ -47,6 +47,7 @@ from aniliberty import (
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
+from mangalib import PageDownloadError
 from ranobelib import (
     AccessBlockedError,
     AuthRequiredError,
@@ -127,7 +128,12 @@ def build_error_response(exc: RanobeLibError) -> ErrorResponse:
             429, {"detail": "ranobelib сейчас ограничивает запросы, попробуйте позже"}
         )
 
-    # Any other RanobeLibError subclass the table above doesn't cover.
+    if isinstance(exc, PageDownloadError):
+        return ErrorResponse(
+            502, {"detail": "Не удалось загрузить страницу манги, попробуйте позже"}
+        )
+
+    # Any other RanobeLibError / MangaLibError (LibSocialError) subclass not covered above.
     return ErrorResponse(500, {"detail": "Внутренняя ошибка, попробуйте позже"})
 
 

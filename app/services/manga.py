@@ -1,0 +1,269 @@
+"""Thin async service layer over ``mangalib-python-sdk`` (wave 43, PR 381).
+
+All calls into ``mangalib.MangaLib`` and ``mangalib.Catalog`` go through this module and
+``app/services/manga_client.py``. Route handlers stay thin and never construct SDK clients
+or swallow SDK exceptions directly.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+from mangalib import (
+    CatalogPage,
+    Chapter,
+    ChapterBranch,
+    Country,
+    Genre,
+    ImageServer,
+    Label,
+    MangaLibError,
+    Page,
+    Relation,
+    Title,
+    Volume,
+)
+from mangalib.catalog import DEFAULT_SORT
+from mangalib.exporters import EXPORTERS
+
+from app.services.manga_client import open_manga_catalog, open_manga_client
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class MangaCatalogReferences:
+    genres: list[Genre]
+    types: list[Country]
+    statuses: list[Label]
+
+
+def available_manga_export_formats() -> list[str]:
+    """Export formats currently registered in ``mangalib.exporters.EXPORTERS``."""
+    return sorted(EXPORTERS)
+
+
+def cover_url(title: Title) -> str | None:
+    """Best available cover URL for a MangaLib ``Title``."""
+    return title.cover.default or title.cover.md or title.cover.thumbnail
+
+
+def is_webtoon_type(title: Title) -> bool:
+    """True when the title's format is natively vertical strip (manhwa, manhua, webtoon)."""
+    label = (title.country.name if title.country else "").lower()
+    return any(
+        word in label
+        for word in ("манхва", "маньхуа", "вебтун", "manhwa", "manhua", "webtoon")
+    )
+
+
+async def get_manga_catalog_references() -> MangaCatalogReferences:
+    """Fetch filter references (genres, title types/countries, statuses) from ``Catalog``."""
+    async with open_manga_catalog() as catalog:
+        genres = await catalog.list_genres()
+        types = await catalog.list_countries()
+        statuses = await catalog.list_statuses()
+    return MangaCatalogReferences(genres=genres, types=types, statuses=statuses)
+
+
+async def list_manga_catalog(
+    *,
+    page: int = 1,
+    query: str | None = None,
+    sort: str = DEFAULT_SORT,
+    genres: list[int] | None = None,
+    countries: list[int] | None = None,
+    tags: list[int] | None = None,
+    statuses: list[int] | None = None,
+    min_chapters: int | None = None,
+) -> CatalogPage:
+    """Fetch one page of the mangalib.me catalog."""
+    async with open_manga_catalog() as catalog:
+        return await catalog.list_titles(
+            page=page,
+            query=query or None,
+            sort=sort,
+            genres=genres or None,
+            countries=countries or None,
+            tags=tags or None,
+            statuses=statuses or None,
+            min_chapters=min_chapters,
+        )
+
+
+async def pick_random_manga(
+    *,
+    query: str | None = None,
+    genres: list[int] | None = None,
+    countries: list[int] | None = None,
+    tags: list[int] | None = None,
+    statuses: list[int] | None = None,
+    min_chapters: int | None = None,
+) -> Title | None:
+    """Pick a random manga title from the first few catalog pages matching the filters."""
+    first = await list_manga_catalog(
+        page=1,
+        query=query,
+        genres=genres,
+        countries=countries,
+        tags=tags,
+        statuses=statuses,
+        min_chapters=min_chapters,
+    )
+    if not first.items:
+        return None
+    if not first.has_next_page:
+        return random.choice(first.items)
+    target_page = random.randint(1, 5)
+    if target_page == 1:
+        return random.choice(first.items)
+    chosen = await list_manga_catalog(
+        page=target_page,
+        query=query,
+        genres=genres,
+        countries=countries,
+        tags=tags,
+        statuses=statuses,
+        min_chapters=min_chapters,
+    )
+    pool = chosen.items or first.items
+    return random.choice(pool)
+
+
+async def get_manga_info(slug_url: str, *, refresh: bool = False) -> Title:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.get_info(refresh=refresh)
+
+
+async def get_manga_toc(slug_url: str, *, refresh: bool = False) -> list[Chapter]:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.get_table_of_contents(refresh=refresh)
+
+
+async def get_manga_info_and_toc(
+    slug_url: str, *, refresh: bool = False
+) -> tuple[Title, list[Chapter]]:
+    """Fetch both title info and table of contents within one SDK session."""
+    async with open_manga_client(slug_url) as lib:
+        info = await lib.get_info(refresh=refresh)
+        toc = await lib.get_table_of_contents(refresh=refresh)
+    return info, toc
+
+
+async def get_manga_translations(slug_url: str, volume: int, number: str) -> list[ChapterBranch]:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.get_translations(volume=volume, number=number)
+
+
+async def get_manga_chapter(
+    slug_url: str,
+    volume: int,
+    number: str,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+    refresh: bool = False,
+) -> Chapter:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.get_chapter(
+            volume=volume,
+            number=number,
+            branch_id=branch_id,
+            translation_index=translation_index,
+            refresh=refresh,
+        )
+
+
+async def get_manga_chapter_with_context(
+    slug_url: str,
+    volume: int,
+    number: str,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+) -> tuple[Title, list[Chapter], Chapter]:
+    """Fetch title info, TOC and chapter pages inside a single ``MangaLib`` session."""
+    async with open_manga_client(slug_url) as lib:
+        info = await lib.get_info()
+        toc = await lib.get_table_of_contents()
+        chapter = await lib.get_chapter(
+            volume=volume,
+            number=number,
+            branch_id=branch_id,
+            translation_index=translation_index,
+        )
+    return info, toc, chapter
+
+
+async def list_manga_image_servers(slug_url: str) -> list[ImageServer]:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.list_image_servers()
+
+
+async def download_manga_page(
+    slug_url: str,
+    page: Page,
+    *,
+    server: str | None = None,
+) -> bytes:
+    """Download one manga page image via the SDK's paced, fallback-enabled fetcher."""
+    async with open_manga_client(slug_url) as lib:
+        return await lib.download_page(page, server=server)
+
+
+async def manga_chapter_size(
+    slug_url: str,
+    volume: int,
+    number: str,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+) -> int:
+    async with open_manga_client(slug_url) as lib:
+        chapter = await lib.get_chapter(
+            volume=volume,
+            number=number,
+            branch_id=branch_id,
+            translation_index=translation_index,
+        )
+        return await lib.chapter_size(chapter)
+
+
+async def estimate_manga_title_size(
+    slug_url: str,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+) -> int:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.estimate_title_size(
+            branch_id=branch_id,
+            translation_index=translation_index,
+        )
+
+
+async def export_manga_chapters(
+    slug_url: str,
+    chapters: Chapter | Volume | Sequence[Chapter | Volume],
+    *,
+    fmt: str,
+    path: Path,
+    on_chapter: Callable[[int, int], None] | None = None,
+) -> Path:
+    async with open_manga_client(slug_url) as lib:
+        return await lib.export(chapters, fmt=fmt, path=path, on_chapter=on_chapter)
+
+
+async def get_manga_relations(slug_url: str) -> list[Relation]:
+    """Fetch a manga title's related releases; degrades to ``[]`` on SDK/network failure."""
+    try:
+        async with open_manga_client(slug_url) as lib:
+            return await lib.get_relations()
+    except (MangaLibError, httpx.TransportError):
+        logger.warning("couldn't fetch related releases for manga %s", slug_url, exc_info=True)
+        return []
