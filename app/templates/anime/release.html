@@ -41,8 +41,9 @@
   <section class="an-stage hm-rise" style="--i: 1" aria-label="Плеер и список серий">
     <div class="an-stage__player-col">
       {% if current_episode and current_episode.hls_sources %}
+      {% set stage_poster = current_episode.preview_url or ambient_cover or cover_url %}
       <div
-        class="an-player-stage"
+        class="an-player-stage an-player"
         data-role="anime-player-stage"
         data-release-alias="{{ release.alias }}"
         data-release-id="{{ release.id }}"
@@ -50,27 +51,183 @@
         data-episode-ordinal="{{ current_episode.ordinal_label }}"
         data-episode-duration="{{ current_episode.duration_seconds }}"
         data-hls-sources="{{ current_episode.hls_sources_json }}"
+        {%- if current_episode.master_hls_url %} data-master-url="{{ current_episode.master_hls_url }}"{% endif %}
         {%- if current_episode.opening_start is not none %} data-opening-start="{{ current_episode.opening_start }}"{% endif %}
         {%- if current_episode.opening_stop is not none %} data-opening-stop="{{ current_episode.opening_stop }}"{% endif %}
         {%- if current_episode.ending_start is not none %} data-ending-start="{{ current_episode.ending_start }}"{% endif %}
         {%- if current_episode.ending_stop is not none %} data-ending-stop="{{ current_episode.ending_stop }}"{% endif %}
         {%- if next_episode %} data-next-episode-href="{{ next_episode.href }}" data-next-episode-label="Серия {{ next_episode.ordinal_label }}"{% endif %}
         {%- if prev_episode %} data-prev-episode-href="{{ prev_episode.href }}"{% endif %}
+        tabindex="0"
+        aria-label="Видеоплеер: {{ release.name.main }}, серия {{ current_episode.ordinal_label }}"
       >
-        {% set stage_poster = current_episode.preview_url or ambient_cover or cover_url %}
-        {% if stage_poster %}
-        <img class="an-player-stage__poster" src="{{ stage_poster }}" alt="" aria-hidden="true">
-        {% endif %}
-        <div class="an-player-stage__overlay">
-          <span class="an-pill an-pill--ongoing hm-num">Серия {{ current_episode.ordinal_label }}</span>
-          <h2 class="an-player-stage__title">{{ current_episode.name or ("Серия " ~ current_episode.ordinal_label) }}</h2>
-          <div class="an-player-stage__meta hm-num">
-            {% if current_episode.duration_label %}<span>{{ current_episode.duration_label }}</span>{% endif %}
-            {% for quality, _ in current_episode.hls_sources %}
-            <span class="an-player-stage__q">{{ quality }}</span>
-            {% endfor %}
+        <video
+          class="an-player__video"
+          data-role="ap-video"
+          playsinline
+          preload="metadata"
+          {%- if stage_poster %} poster="{{ stage_poster }}"{% endif %}
+        ></video>
+
+        <div class="an-player__spinner" data-role="ap-spinner" hidden aria-hidden="true">
+          <span class="an-player__spinner-ring"></span>
+        </div>
+
+        <button
+          type="button"
+          class="an-player__center-play"
+          data-role="ap-center-play"
+          aria-label="Воспроизвести"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
+        </button>
+
+        <div class="an-player__seek-flash an-player__seek-flash--left hm-num" data-role="ap-flash-left" hidden aria-hidden="true">−10с</div>
+        <div class="an-player__seek-flash an-player__seek-flash--right hm-num" data-role="ap-flash-right" hidden aria-hidden="true">+10с</div>
+        <div class="an-player__toast" data-role="ap-toast" role="status" aria-live="polite" hidden></div>
+
+        <button
+          type="button"
+          class="an-player__skip"
+          data-role="ap-skip"
+          hidden
+        >
+          <span class="an-player__skip-text" data-role="ap-skip-label">Пропустить опенинг</span>
+          <span class="an-player__skip-bar" data-role="ap-skip-bar" aria-hidden="true"></span>
+        </button>
+
+        {% if next_episode %}
+        <div class="an-player__autonext" data-role="ap-autonext" role="dialog" aria-label="Следующая серия" hidden>
+          <p class="an-player__autonext-kicker">Далее</p>
+          <p class="an-player__autonext-title">Серия {{ next_episode.ordinal_label }}{% if next_episode.name %} · {{ next_episode.name }}{% endif %}</p>
+          <p class="an-player__autonext-count hm-num" data-role="ap-autonext-count">Через 5 сек.</p>
+          <div class="an-player__autonext-actions">
+            <a class="wn-btn wn-btn--primary an-player__autonext-btn" href="{{ next_episode.href }}" data-role="ap-autonext-go">Смотреть</a>
+            <button type="button" class="wn-btn wn-btn--secondary an-player__autonext-btn" data-role="ap-autonext-cancel">Отмена</button>
           </div>
-          <p class="an-player-stage__hint">HLS-потоки готовы — кастомный плеер подключается в следующем шаге (PR 374).</p>
+        </div>
+        {% endif %}
+
+        <div class="an-player__error" data-role="ap-error" role="alert" hidden>
+          <p class="an-player__error-text" data-role="ap-error-text">Не удалось загрузить видеопоток.</p>
+          <button type="button" class="wn-btn wn-btn--primary" data-role="ap-retry">Повторить</button>
+        </div>
+
+        <div class="an-player__hud" data-role="ap-hud">
+          <div class="an-player__top">
+            <span class="an-player__top-title">
+              <span class="hm-num">Серия {{ current_episode.ordinal_label }}</span>
+              {% if current_episode.name %} · {{ current_episode.name }}{% endif %}
+            </span>
+            <span class="an-player__top-quality hm-num" data-role="ap-quality-badge">Авто</span>
+          </div>
+
+          <div class="an-player__bottom">
+            <div
+              class="an-player__timeline"
+              data-role="ap-progress"
+              role="slider"
+              tabindex="0"
+              aria-label="Позиция воспроизведения"
+              aria-valuemin="0"
+              aria-valuemax="{{ current_episode.duration_seconds }}"
+              aria-valuenow="0"
+            >
+              <div class="an-player__track">
+                <div class="an-player__buffered" data-role="ap-buffered"></div>
+                <div class="an-player__marker an-player__marker--op" data-role="ap-seg-op" hidden></div>
+                <div class="an-player__marker an-player__marker--ed" data-role="ap-seg-ed" hidden></div>
+                <div class="an-player__played" data-role="ap-played"></div>
+                <span class="an-player__thumb" data-role="ap-thumb"></span>
+              </div>
+              <span class="an-player__tooltip hm-num" data-role="ap-tooltip" hidden>0:00</span>
+            </div>
+
+            <div class="an-player__controls">
+              <div class="an-player__group">
+                <button type="button" class="an-player__btn" data-role="ap-play" aria-label="Воспроизвести (Пробел)">
+                  <svg class="an-player__ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
+                  <svg class="an-player__ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                </button>
+                {% if prev_episode %}
+                <a class="an-player__btn an-player__btn--desktop" href="{{ prev_episode.href }}" data-role="ap-prev" aria-label="Предыдущая серия (Shift+P)" title="Предыдущая серия">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zm3.5 7 9.5 6V6z"/></svg>
+                </a>
+                {% endif %}
+                {% if next_episode %}
+                <a class="an-player__btn an-player__btn--desktop" href="{{ next_episode.href }}" data-role="ap-next" aria-label="Следующая серия (Shift+N)" title="Следующая серия">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM5 18l9.5-6L5 6z"/></svg>
+                </a>
+                {% endif %}
+
+                <div class="an-player__volume">
+                  <button type="button" class="an-player__btn" data-role="ap-mute" aria-label="Выключить звук (M)">
+                    <svg class="an-player__ico-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                    <svg class="an-player__ico-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg>
+                  </button>
+                  <input
+                    type="range"
+                    class="an-player__vol-range"
+                    data-role="ap-volume"
+                    min="0"
+                    max="1"
+                    step="0.02"
+                    value="1"
+                    aria-label="Громкость"
+                  >
+                </div>
+
+                <span class="an-player__time hm-num" data-role="ap-time">0:00 / {{ current_episode.duration_label or "0:00" }}</span>
+              </div>
+
+              <div class="an-player__group">
+                <button
+                  type="button"
+                  class="an-player__btn an-player__btn--pill"
+                  data-role="ap-settings-btn"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  aria-label="Настройки плеера"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+                  <span class="an-player__btn-tag hm-num" data-role="ap-settings-tag">Авто</span>
+                </button>
+                <button type="button" class="an-player__btn an-player__btn--desktop" data-role="ap-pip" aria-label="Картинка в картинке" title="Картинка в картинке" hidden>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><rect x="12" y="10" width="7" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
+                </button>
+                <button type="button" class="an-player__btn an-player__btn--theater" data-role="ap-theater" aria-label="Режим кинотеатра (T)" title="Режим кинотеатра (T)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/></svg>
+                </button>
+                <button type="button" class="an-player__btn" data-role="ap-fullscreen" aria-label="На весь экран (F)" title="На весь экран (F)">
+                  <svg class="an-player__ico-fs-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                  <svg class="an-player__ico-fs-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="an-player__popover" data-role="ap-popover" hidden>
+          <div class="an-player__settings" data-role="ap-settings-content">
+            <div class="an-player__set-group">
+              <p class="an-player__set-label">Качество</p>
+              <div class="an-player__chips" data-role="ap-quality-list"></div>
+            </div>
+            <div class="an-player__set-group">
+              <p class="an-player__set-label">Скорость</p>
+              <div class="an-player__chips" data-role="ap-rate-list"></div>
+            </div>
+            <div class="an-player__set-group an-player__set-switches">
+              <label class="an-player__switch">
+                <span>Автопропуск опенинга и эндинга</span>
+                <input type="checkbox" data-role="ap-autoskip">
+              </label>
+              <label class="an-player__switch">
+                <span>Автопереход на следующую серию</span>
+                <input type="checkbox" data-role="ap-autonext-toggle">
+              </label>
+            </div>
+          </div>
         </div>
       </div>
       {% else %}
@@ -275,5 +432,7 @@
 
   <section id="anime-comments" class="an-comments-slot" data-role="anime-comments-slot" aria-label="Комментарии"></section>
 </main>
+<script src="{{ static_url('js/vendor/hls.min.js') }}" defer></script>
+<script src="{{ static_url('js/anime-player.js') }}" defer></script>
 <script src="{{ static_url('js/anime-release.js') }}" defer></script>
 {% endblock %}
