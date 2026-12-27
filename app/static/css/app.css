@@ -35541,3 +35541,309 @@ a.an-franchise__card:hover {
 .an-ep-item.is-watched .an-ep-link__thumb img {
   opacity: 0.72;
 }
+
+/* ==========================================================================
+   Wave 42 (PR 376): Anime release & episode comments (.an-comments / .an-c-*)
+   ========================================================================== */
+
+.an-comments {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.an-comments__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.an-c-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.an-c-replying {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--wn-radius-sm);
+  background: var(--surface-selected);
+  border: 1px solid rgb(61 214 195 / 32%);
+  font-size: 13px;
+  color: var(--wn-text);
+}
+
+.an-c-replying[hidden] {
+  display: none;
+}
+
+.an-c-textarea {
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.an-c-composer__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.an-c-attach-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.an-c-submit {
+  min-height: 38px;
+  padding: 0 18px;
+  font-size: 13px;
+}
+
+.an-c-attach-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--wn-radius-sm);
+  background: var(--wn-canvas);
+  border: 1px solid var(--wn-border);
+  font-size: 13px;
+}
+
+.an-c-attach-preview[hidden] {
+  display: none;
+}
+
+.an-c-attach-preview img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.an-c-attach-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--wn-text-secondary);
+}
+
+.an-c-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--wn-danger);
+}
+
+.an-c-error[hidden] {
+  display: none;
+}
+
+.an-c-gate,
+.an-c-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--wn-text-muted);
+}
+
+.an-c-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.an-c-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--wn-radius-md);
+  background: var(--wn-canvas);
+  border: 1px solid var(--wn-border);
+}
+
+.an-c-item--reply {
+  background: var(--wn-surface);
+}
+
+.an-c-item__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.an-c-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--wn-surface-raised);
+  border: 1px solid var(--wn-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: var(--wn-weight-bold) 12px/1 var(--wn-font-ui);
+  color: var(--wn-text-secondary);
+  flex: none;
+}
+
+.an-c-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.an-c-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.an-c-author {
+  font: var(--wn-weight-bold) 14px/1.2 var(--wn-font-ui);
+  color: var(--wn-text);
+  text-decoration: none;
+}
+
+.an-c-author:hover {
+  color: var(--wn-teal);
+}
+
+.an-c-time,
+.an-c-edited {
+  font-size: 12px;
+  color: var(--wn-text-muted);
+}
+
+.an-c-hidden-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--warning);
+  background: rgb(246 185 74 / 14%);
+  border: 1px solid rgb(246 185 74 / 30%);
+}
+
+.an-c-body {
+  font-size: var(--comment-font-size, 14px);
+  line-height: 1.55;
+  color: var(--wn-text-secondary);
+  word-break: break-word;
+}
+
+.an-c-body p {
+  margin: 0 0 6px;
+}
+
+.an-c-body p:last-child {
+  margin-bottom: 0;
+}
+
+.an-c-body blockquote {
+  margin: 6px 0;
+  padding: 4px 12px;
+  border-left: 2px solid var(--wn-teal);
+  color: var(--wn-text-muted);
+}
+
+.an-c-placeholder {
+  font-style: italic;
+  color: var(--wn-text-muted);
+}
+
+.an-c-media {
+  margin-top: 8px;
+}
+
+.an-c-media img,
+.an-c-media video {
+  max-width: min(360px, 100%);
+  max-height: 300px;
+  border-radius: var(--wn-radius-sm);
+  border: 1px solid var(--wn-border);
+  display: block;
+}
+
+.an-c-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.an-c-action {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  font: var(--wn-weight-bold) 12px/1 var(--wn-font-ui);
+  color: var(--wn-text-muted);
+  cursor: pointer;
+}
+
+.an-c-action:hover {
+  color: var(--wn-teal);
+}
+
+.an-c-action--danger:hover {
+  color: var(--wn-danger);
+}
+
+.an-c-replies {
+  margin-top: 6px;
+  padding-left: 16px;
+  border-left: 2px solid var(--wn-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.an-c-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.an-c-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 767px) {
+  .an-comments {
+    padding: 16px;
+  }
+
+  .an-c-attach-btn,
+  .an-c-submit {
+    min-height: 44px;
+  }
+
+  .an-c-action {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .an-c-replies {
+    padding-left: 10px;
+  }
+}

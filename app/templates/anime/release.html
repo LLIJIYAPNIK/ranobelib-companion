@@ -455,10 +455,100 @@
   </section>
   {% endif %}
 
-  <section id="anime-comments" class="an-comments-slot" data-role="anime-comments-slot" aria-label="Комментарии"></section>
+  <section
+    id="anime-comments"
+    class="an-comments hm-panel hm-rise"
+    style="--i: 4"
+    data-role="anime-comments"
+    data-release-alias="{{ release.alias }}"
+    data-episode-id="{{ current_episode.id if current_episode else '' }}"
+    data-episode-ordinal="{{ current_episode.ordinal_label if current_episode else '' }}"
+    data-authenticated="{{ '1' if current_user else '' }}"
+    data-email-verified="{{ '1' if (current_user and current_user.is_email_verified) else '' }}"
+    aria-labelledby="anime-comments-heading"
+  >
+    <header class="an-comments__head">
+      <h2 class="hm-h2" id="anime-comments-heading">Комментарии</h2>
+      <div class="an-seg" role="tablist" aria-label="Раздел комментариев">
+        {% if current_episode %}
+        <button
+          type="button"
+          class="an-seg__btn is-active"
+          role="tab"
+          aria-selected="true"
+          data-role="ac-scope-tab"
+          data-scope="episode"
+        >
+          <span>К серии {{ current_episode.ordinal_label }}</span>
+          <span class="an-seg__count hm-num" data-role="ac-count-episode">0</span>
+        </button>
+        {% endif %}
+        <button
+          type="button"
+          class="an-seg__btn{% if not current_episode %} is-active{% endif %}"
+          role="tab"
+          aria-selected="{{ 'false' if current_episode else 'true' }}"
+          data-role="ac-scope-tab"
+          data-scope="release"
+        >
+          <span>К релизу</span>
+          <span class="an-seg__count hm-num" data-role="ac-count-release">0</span>
+        </button>
+      </div>
+    </header>
+
+    {% if current_user and current_user.is_email_verified %}
+    <form class="an-c-composer" data-role="ac-form" novalidate>
+      <div class="an-c-replying" data-role="ac-replying" hidden>
+        <span data-role="ac-replying-label"></span>
+        <button type="button" class="an-c-action" data-role="ac-reply-cancel">Отмена</button>
+      </div>
+      <textarea
+        class="ui-input an-c-textarea"
+        name="body"
+        rows="3"
+        maxlength="2000"
+        placeholder="Напишите комментарий… (поддерживается **жирный**, *курсив*, ~~зачёркнутый~~, > цитата)"
+        aria-label="Текст комментария"
+        data-role="ac-input"
+      ></textarea>
+      <div class="an-c-attach-preview" data-role="ac-attach-preview" hidden>
+        <span data-role="ac-attach-thumb"></span>
+        <span class="an-c-attach-name" data-role="ac-attach-name"></span>
+        <button type="button" class="an-c-action" data-role="ac-attach-clear">Убрать</button>
+      </div>
+      <p class="an-c-error" data-role="ac-error" role="alert" hidden></p>
+      <div class="an-c-composer__foot">
+        <label class="wn-btn wn-btn--secondary an-c-attach-btn">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+          <span>Медиа / GIF</span>
+          <input
+            type="file"
+            name="attachment"
+            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+            hidden
+            data-role="ac-file"
+          >
+        </label>
+        <button type="submit" class="wn-btn wn-btn--primary an-c-submit" data-role="ac-submit">Отправить</button>
+      </div>
+    </form>
+    {% elif current_user %}
+    <p class="an-c-gate">Подтвердите email в <a class="hm-link" href="/settings/account">настройках аккаунта</a>, чтобы оставлять комментарии.</p>
+    {% else %}
+    <p class="an-c-gate">
+      <a class="hm-link" href="/login" data-role="auth-modal-trigger">Войдите</a> или <a class="hm-link" href="/register" data-role="auth-modal-trigger">создайте аккаунт</a>, чтобы обсуждать серии и релизы.
+    </p>
+    {% endif %}
+
+    <div class="an-c-list" data-role="ac-list" aria-live="polite">
+      <p class="an-c-status">Загрузка комментариев…</p>
+    </div>
+  </section>
 </main>
 <script src="{{ static_url('js/vendor/hls.min.js') }}" defer></script>
 <script src="{{ static_url('js/anime-player.js') }}" defer></script>
 <script src="{{ static_url('js/anime-progress.js') }}" defer></script>
+<script src="{{ static_url('js/anime-comments.js') }}" defer></script>
 <script src="{{ static_url('js/anime-release.js') }}" defer></script>
 {% endblock %}
