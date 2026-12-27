@@ -5,16 +5,29 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlencode
 
 from aniliberty import Episode, Franchise, Release, ScheduledRelease
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import AsyncConnection
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user, require_current_user
+from app.comment_attachment import (
+    CommentAttachmentError,
+    remove_comment_attachment,
+    save_comment_attachment,
+)
+from app.db.anime_comments import (
+    AnimeComment,
+    count_anime_comments,
+    create_anime_comment,
+    delete_anime_comment,
+    edit_anime_comment,
+    list_anime_comments,
+)
 from app.db.anime_progress import (
     AnimeEpisodeProgress,
     list_release_progress,
@@ -23,6 +36,7 @@ from app.db.anime_progress import (
 )
 from app.db.connection import connection, get_connection
 from app.db.users import User
+from app.markdown_render import render_comment_body
 from app.services.anime import (
     CatalogReferences,
     episode_hls_sources,
@@ -127,6 +141,47 @@ class _WatchedPayload(BaseModel):
     episode_ordinal: str = Field(min_length=1, max_length=32)
     watched: bool
     duration_seconds: int = Field(default=0, ge=0, le=86400)
+
+
+class _CommentEditPayload(BaseModel):
+    body: str = Field(max_length=4000)
+
+
+def _serialize_anime_comment(
+    comment: AnimeComment, *, viewer_user_id: int | None
+) -> dict[str, object]:
+    is_owner = viewer_user_id is not None and comment.user_id == viewer_user_id
+    return {
+        "id": comment.id,
+        "user_id": comment.user_id,
+        "author": comment.author,
+        "avatar_url": comment.avatar_url,
+        "avatar_initials": comment.avatar_initials,
+        "body_html": render_comment_body(comment.body) if comment.body else "",
+        "body_raw": comment.body if (is_owner and not comment.is_deleted) else None,
+        "created_at": comment.created_at,
+        "updated_at": comment.updated_at,
+        "parent_comment_id": comment.parent_comment_id,
+        "attachment_url": comment.attachment_url,
+        "attachment_kind": comment.attachment_kind,
+        "is_deleted": comment.is_deleted,
+        "is_hidden": comment.is_hidden,
+        "is_owner": is_owner,
+        "replies": [
+            _serialize_anime_comment(reply, viewer_user_id=viewer_user_id)
+            for reply in comment.replies
+        ],
+    }
+
+
+def _require_comment_author(request: Request, user: User | None) -> User:
+    if user is None:
+        if getattr(request.state, "active_ban", None) is not None:
+            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
+        raise HTTPException(status_code=401, detail="Войдите, чтобы комментировать")
+    if not user.is_email_verified:
+        raise HTTPException(status_code=403, detail="Подтвердите email, чтобы комментировать")
+    return user
 
 
 @dataclass(frozen=True)
@@ -841,6 +896,141 @@ async def toggle_anime_episode_watched(
             "progress_percent": entry.progress_percent,
         }
     )
+
+
+@router.get("/{alias}/comments")
+async def get_anime_comments_route(
+    alias: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+    scope: Literal["episode", "release"] = "episode",
+    episode_id: str = "",
+) -> JSONResponse:
+    """List threaded comments for an anime release or a specific episode."""
+    clean_ep = episode_id.strip()
+    if scope == "episode" and not clean_ep:
+        raise HTTPException(status_code=400, detail="Укажите episode_id для комментариев к серии")
+    target_episode_id = clean_ep if scope == "episode" else ""
+    viewer_id = user.id if user is not None else None
+    comments = await list_anime_comments(
+        conn, alias, target_episode_id, viewer_user_id=viewer_id
+    )
+    release_count = await count_anime_comments(conn, alias, "")
+    episode_count = await count_anime_comments(conn, alias, clean_ep) if clean_ep else 0
+    return JSONResponse(
+        {
+            "scope": scope,
+            "episode_id": target_episode_id,
+            "release_count": release_count,
+            "episode_count": episode_count,
+            "comments": [
+                _serialize_anime_comment(c, viewer_user_id=viewer_id) for c in comments
+            ],
+        }
+    )
+
+
+@router.post("/{alias}/comments", status_code=201)
+async def create_anime_comment_route(
+    request: Request,
+    alias: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+    scope: Annotated[Literal["episode", "release"], Form()] = "episode",
+    episode_id: Annotated[str, Form(max_length=128)] = "",
+    body: Annotated[str, Form(max_length=4000)] = "",
+    parent_comment_id: Annotated[str, Form(max_length=32)] = "",
+    attachment: Annotated[UploadFile | None, File()] = None,
+) -> JSONResponse:
+    """Post a new comment or reply on an anime release or episode."""
+    author = _require_comment_author(request, user)
+    clean_ep = episode_id.strip()
+    if scope == "episode" and not clean_ep:
+        raise HTTPException(status_code=400, detail="Укажите episode_id для комментариев к серии")
+    target_episode_id = clean_ep if scope == "episode" else ""
+
+    parsed_parent: int | None = None
+    if parent_comment_id.strip():
+        try:
+            parsed_parent = int(parent_comment_id.strip())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Некорректный parent_comment_id") from None
+
+    attachment_path: str | None = None
+    attachment_kind: str | None = None
+    if attachment is not None and attachment.filename:
+        try:
+            attachment_path, attachment_kind = await save_comment_attachment(attachment)
+        except CommentAttachmentError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    try:
+        created = await create_anime_comment(
+            conn,
+            user_id=author.id,
+            release_alias=alias,
+            episode_id=target_episode_id,
+            body=body,
+            parent_comment_id=parsed_parent,
+            attachment_path=attachment_path,
+            attachment_kind=attachment_kind,
+        )
+    except ValueError as exc:
+        if attachment_path:
+            remove_comment_attachment(attachment_path)
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    return JSONResponse(
+        _serialize_anime_comment(created, viewer_user_id=author.id),
+        status_code=201,
+    )
+
+
+@router.patch("/{alias}/comments/{comment_id}")
+async def edit_anime_comment_route(
+    request: Request,
+    alias: str,
+    comment_id: int,
+    payload: _CommentEditPayload,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Owner-only edit of an anime comment."""
+    author = _require_comment_author(request, user)
+    try:
+        updated = await edit_anime_comment(
+            conn, comment_id=comment_id, user_id=author.id, body=payload.body
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return JSONResponse(_serialize_anime_comment(updated, viewer_user_id=author.id))
+
+
+@router.delete("/{alias}/comments/{comment_id}")
+async def delete_anime_comment_route(
+    request: Request,
+    alias: str,
+    comment_id: int,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Owner-only soft delete of an anime comment."""
+    author = _require_comment_author(request, user)
+    try:
+        removed_attachment = await delete_anime_comment(
+            conn, comment_id=comment_id, user_id=author.id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    if removed_attachment:
+        remove_comment_attachment(removed_attachment)
+    return JSONResponse({"id": comment_id, "is_deleted": True})
 
 
 @router.get("/{alias}")

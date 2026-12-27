@@ -246,6 +246,12 @@ from app.db.admin_users import DEFAULT_SORT as USER_DEFAULT_SORT
 from app.db.admin_users import PAGE_SIZE as USERS_PAGE_SIZE
 from app.db.admin_users import SORTS as USER_SORTS
 from app.db.admin_users import list_users, user_summary
+from app.db.anime_comments import (
+    get_anime_comment,
+    hide_anime_comment,
+    purge_anime_comment,
+    show_anime_comment,
+)
 from app.db.bans import BAN_TERMS, AlreadyBanned, active_ban, ban_history, ban_user, lift_ban
 from app.db.bans import REASON_LIMIT as BAN_REASON_LIMIT
 from app.db.comments import hide_comment, purge_comment, show_comment
@@ -1056,6 +1062,109 @@ async def _target_comment(conn: AsyncConnection, comment_id: int) -> CommentRow:
     if detail is None:
         raise HTTPException(status_code=404)
     return detail.comment
+
+
+@router.post("/anime-comments/{comment_id}/hide", response_model=None, dependencies=WRITES)
+async def admin_anime_comment_hide(
+    request: Request,
+    comment_id: CommentId,
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+    reason: Annotated[str, Form(max_length=500)] = "",
+    back: Annotated[str, Form(max_length=2000)] = "",
+) -> Response:
+    """Moderator hide for an anime comment (wave 42, PR 376)."""
+    check_csrf(request, csrf)
+    target = comments_safe_back(back)
+    comment = await get_anime_comment(conn, comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404)
+    hidden_at = await hide_anime_comment(conn, comment_id, reason=reason)
+    if hidden_at is None:
+        push_toast(request, f"Комментарий #{comment_id} уже скрыт или удалён", tone="error")
+        return RedirectResponse(target, status_code=303)
+    await admin_audit.record_change(
+        conn,
+        COMMENT_HIDE,
+        ip=client_ip(request),
+        entity="anime_comment",
+        entity_id=comment_id,
+        entity_label=f"Аниме #{comment_id} ({comment.release_alias})",
+        before={"hidden_at": None},
+        after={"hidden_at": hidden_at},
+    )
+    push_toast(request, f"Комментарий к аниме #{comment_id} скрыт")
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/anime-comments/{comment_id}/show", response_model=None, dependencies=WRITES)
+async def admin_anime_comment_show(
+    request: Request,
+    comment_id: CommentId,
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+    back: Annotated[str, Form(max_length=2000)] = "",
+) -> Response:
+    """Moderator unhide for an anime comment (wave 42, PR 376)."""
+    check_csrf(request, csrf)
+    target = comments_safe_back(back)
+    comment = await get_anime_comment(conn, comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404)
+    prev_hidden = await show_anime_comment(conn, comment_id)
+    if prev_hidden is None:
+        push_toast(request, f"Комментарий #{comment_id} не скрыт", tone="error")
+        return RedirectResponse(target, status_code=303)
+    await admin_audit.record_change(
+        conn,
+        COMMENT_SHOW,
+        ip=client_ip(request),
+        entity="anime_comment",
+        entity_id=comment_id,
+        entity_label=f"Аниме #{comment_id} ({comment.release_alias})",
+        before={"hidden_at": prev_hidden},
+        after={"hidden_at": None},
+    )
+    push_toast(request, f"Комментарий к аниме #{comment_id} снова виден")
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/anime-comments/{comment_id}/delete", response_model=None, dependencies=WRITES)
+async def admin_anime_comment_delete(
+    request: Request,
+    comment_id: CommentId,
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+    confirm: Annotated[str, Form(max_length=5)] = "",
+    back: Annotated[str, Form(max_length=2000)] = "",
+) -> Response:
+    """Moderator permanent delete for an anime comment (wave 42, PR 376)."""
+    check_csrf(request, csrf)
+    target = comments_safe_back(back)
+    if confirm != "1":
+        push_toast(request, "Не удалено: нужно подтвердить «Я понимаю…»", tone="error")
+        return RedirectResponse(target, status_code=303)
+    comment = await get_anime_comment(conn, comment_id)
+    if comment is None:
+        raise HTTPException(status_code=404)
+    removed_attachment = await purge_anime_comment(conn, comment_id)
+    if removed_attachment:
+        remove_comment_attachment(removed_attachment)
+    await admin_audit.record_change(
+        conn,
+        COMMENT_DELETE,
+        ip=client_ip(request),
+        entity="anime_comment",
+        entity_id=comment_id,
+        entity_label=f"Аниме #{comment_id} ({comment.release_alias})",
+        before={"body": comment.body},
+        after=None,
+    )
+    push_toast(request, f"Комментарий к аниме #{comment_id} удалён")
+    return RedirectResponse(target, status_code=303)
 
 
 # --- «Модерация»: the queue of reports (PR 358) --------------------------------------------

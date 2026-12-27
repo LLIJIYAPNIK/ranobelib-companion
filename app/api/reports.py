@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from app.auth.dependencies import get_current_user
 from app.db.connection import connection
 from app.db.reports import (
+    anime_comment_target,
     comment_target,
     file_report,
     open_report,
@@ -57,7 +58,7 @@ def _parse_target_id(target_type: str, raw: str) -> int | uuid.UUID:
 async def post_report(
     request: Request,
     user: Annotated[User | None, Depends(get_current_user)],
-    target_type: Annotated[Literal["comment", "profile", "user_title"], Form()],
+    target_type: Annotated[Literal["comment", "profile", "user_title", "anime_comment"], Form()],
     target_id: Annotated[str, Form(min_length=1, max_length=64)],
     reason: Annotated[str, Form(max_length=32)],
     details: Annotated[str, Form(max_length=DETAILS_LIMIT * 4)] = "",
@@ -85,6 +86,17 @@ async def post_report(
         if target_type == "comment":
             assert isinstance(parsed_target, int)
             comment = await comment_target(conn, parsed_target)
+            if comment is None or comment.deleted:
+                raise HTTPException(status_code=404, detail="Комментарий не найден")
+            if comment.user_id == user.id:
+                raise HTTPException(
+                    status_code=400, detail="Нельзя пожаловаться на свой комментарий"
+                )
+            if comment.hidden:
+                raise HTTPException(status_code=409, detail="Комментарий уже скрыт")
+        elif target_type == "anime_comment":
+            assert isinstance(parsed_target, int)
+            comment = await anime_comment_target(conn, parsed_target)
             if comment is None or comment.deleted:
                 raise HTTPException(status_code=404, detail="Комментарий не найден")
             if comment.user_id == user.id:
