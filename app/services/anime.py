@@ -48,8 +48,9 @@ class CatalogReferences:
     sorting: list[SortingOption]
 
 
-# TODO(py-aniliberty): remove this lightweight in-memory TTL cache once py-aniliberty
-# adds built-in response caching (cache_dir / cache_ttl) like ranobelib-python-sdk.
+# TODO(py-aniliberty#42): remove this lightweight in-memory TTL cache once py-aniliberty
+# adds built-in response caching (cache_dir / cache_ttl) like ranobelib-python-sdk:
+# https://github.com/LLIJIYAPNIK/py-aniliberty/issues/42
 # The SDK's own CatalogReferencesResource docstring notes these 8 small reference lists
 # change rarely and shouldn't be refetched on every page render.
 _references_cache: tuple[float, CatalogReferences] | None = None
