@@ -51,6 +51,25 @@ def test_csp_allows_hotlinked_cover_and_chapter_image_hosts() -> None:
     )
 
 
+def test_csp_allows_aniliberty_poster_hosts_and_custom_mirror(monkeypatch) -> None:
+    monkeypatch.delenv("ANILIBERTY_BASE_URL", raising=False)
+    get_settings.cache_clear()
+
+    csp = client.get("/health").headers["Content-Security-Policy"]
+    img_src = csp.split("img-src", 1)[1].split(";", 1)[0]
+    assert "https://aniliberty.top" in img_src
+    assert "https://anilibria.top" in img_src
+
+    monkeypatch.setenv("ANILIBERTY_BASE_URL", "https://mirror.example.org/api/v1")
+    get_settings.cache_clear()
+    mirror_csp = client.get("/health").headers["Content-Security-Policy"]
+    mirror_img_src = mirror_csp.split("img-src", 1)[1].split(";", 1)[0]
+    assert "https://mirror.example.org" in mirror_img_src
+
+    monkeypatch.delenv("ANILIBERTY_BASE_URL", raising=False)
+    get_settings.cache_clear()
+
+
 def test_csp_allows_blob_previews_but_not_data_images() -> None:
     # A picked file's local preview (comment attachment chip, avatar upload) is a blob:
     # object URL; data: stays blocked - injected markup/CSS could inline images with it.
