@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 from mangalib import (
@@ -13,6 +13,7 @@ from mangalib import (
     Country,
     Genre,
     Label,
+    MangaLib,
     Page,
     Title,
     TitleNotFoundError,
@@ -111,10 +112,10 @@ async def test_get_manga_chapter_with_context_uses_single_session() -> None:
         name="Пёс и бензопила",
         pages=[Page(id=1, slug=1, image="01.jpg", url="//manga/x/01.jpg", width=800, height=1200)],
     )
-    fake_lib = MagicMock()
-    fake_lib.get_info = AsyncMock(return_value=t)
-    fake_lib.get_table_of_contents = AsyncMock(return_value=[ch])
-    fake_lib.get_chapter = AsyncMock(return_value=ch)
+    fake_lib = create_autospec(MangaLib, instance=True)
+    fake_lib.get_info.return_value = t
+    fake_lib.get_table_of_contents.return_value = [ch]
+    fake_lib.get_chapter.return_value = ch
     opens = 0
 
     @asynccontextmanager

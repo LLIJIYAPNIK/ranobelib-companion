@@ -166,7 +166,6 @@ async def get_manga_chapter(
     number: str,
     *,
     branch_id: int | None = None,
-    translation_index: int | None = None,
     refresh: bool = False,
 ) -> Chapter:
     async with open_manga_client(slug_url) as lib:
@@ -174,7 +173,6 @@ async def get_manga_chapter(
             volume=volume,
             number=number,
             branch_id=branch_id,
-            translation_index=translation_index,
             refresh=refresh,
         )
 
@@ -185,7 +183,6 @@ async def get_manga_chapter_with_context(
     number: str,
     *,
     branch_id: int | None = None,
-    translation_index: int | None = None,
 ) -> tuple[Title, list[Volume], Chapter]:
     """Fetch title info, TOC and chapter pages inside a single ``MangaLib`` session."""
     async with open_manga_client(slug_url) as lib:
@@ -195,7 +192,6 @@ async def get_manga_chapter_with_context(
             volume=volume,
             number=number,
             branch_id=branch_id,
-            translation_index=translation_index,
         )
     return info, toc, chapter
 
@@ -222,14 +218,12 @@ async def manga_chapter_size(
     number: str,
     *,
     branch_id: int | None = None,
-    translation_index: int | None = None,
 ) -> int:
     async with open_manga_client(slug_url) as lib:
         chapter = await lib.get_chapter(
             volume=volume,
             number=number,
             branch_id=branch_id,
-            translation_index=translation_index,
         )
         return await lib.chapter_size(chapter)
 

@@ -1256,13 +1256,10 @@ async def create_manga_comment_route(
     attachment_path: str | None = None
     attachment_kind: str | None = None
     if attachment is not None and attachment.filename:
-        raw = await attachment.read()
-        if raw:
-            try:
-                saved = await save_comment_attachment(raw, attachment.content_type or "")
-            except CommentAttachmentError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            attachment_path, attachment_kind = saved.filename, saved.kind
+        try:
+            attachment_path, attachment_kind = await save_comment_attachment(attachment)
+        except CommentAttachmentError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         created = await create_manga_comment(
