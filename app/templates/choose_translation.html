@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {# Back to the title from the mobile strip. #}
-{% set strip_back_href = "/titles/" ~ slug_url %}
+{% set _title_href = title_href if title_href is defined and title_href else "/titles/" ~ slug_url %}
+{% set strip_back_href = _title_href %}
 {% block title %}Выбор перевода — RanobeLib Companion{% endblock %}
 {% block content %}
 {#
@@ -15,7 +16,7 @@
   <section class="ui-dialog translation-choice" aria-labelledby="translation-choice-title">
     <div class="ui-dialog__head">
       <h1 class="ui-dialog__title" id="translation-choice-title">Несколько переводов главы {{ number }}</h1>
-      <a class="ui-icon-btn" href="/titles/{{ slug_url }}" aria-label="К оглавлению" title="К оглавлению"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
+      <a class="ui-icon-btn" href="{{ _title_href }}" aria-label="К оглавлению" title="К оглавлению"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
     </div>
     <div class="ui-dialog__body translation-choice__body">
       <p class="translation-choice__hint">
@@ -23,7 +24,17 @@
       </p>
       <ul class="ui-list">
         {% for branch in branches %}
+        {% set is_closed = branch.is_open is defined and not branch.is_open %}
         <li class="ui-list__item">
+          {% if is_closed %}
+          <div class="ui-list__row ui-list__row--disabled" aria-disabled="true">
+            <span class="ui-list__main">
+              <span>{% if branch.teams %}{{ branch.teams | map(attribute="name") | join(", ") }}{% else %}{{ branch.user.username }}{% endif %}</span>
+              <span class="ui-list__meta">Закрыта{% if branch.restricted_view and branch.restricted_view.expired_at %} · откроется {{ branch.restricted_view.expired_at.strftime("%d.%m.%Y") }}{% endif %}</span>
+            </span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          </div>
+          {% else %}
           <a class="ui-list__row" href="{{ target_path }}?branch_id={{ branch.branch_id }}">
             <span class="ui-list__main">
               <span>{% if branch.teams %}{{ branch.teams | map(attribute="name") | join(", ") }}{% else %}{{ branch.user.username }}{% endif %}</span>
@@ -31,6 +42,7 @@
             </span>
             <svg class="translation-choice__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
           </a>
+          {% endif %}
         </li>
         {% endfor %}
       </ul>

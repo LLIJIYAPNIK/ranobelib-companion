@@ -140,14 +140,14 @@ async def get_manga_info(slug_url: str, *, refresh: bool = False) -> Title:
         return await lib.get_info(refresh=refresh)
 
 
-async def get_manga_toc(slug_url: str, *, refresh: bool = False) -> list[Chapter]:
+async def get_manga_toc(slug_url: str, *, refresh: bool = False) -> list[Volume]:
     async with open_manga_client(slug_url) as lib:
         return await lib.get_table_of_contents(refresh=refresh)
 
 
 async def get_manga_info_and_toc(
     slug_url: str, *, refresh: bool = False
-) -> tuple[Title, list[Chapter]]:
+) -> tuple[Title, list[Volume]]:
     """Fetch both title info and table of contents within one SDK session."""
     async with open_manga_client(slug_url) as lib:
         info = await lib.get_info(refresh=refresh)
@@ -186,7 +186,7 @@ async def get_manga_chapter_with_context(
     *,
     branch_id: int | None = None,
     translation_index: int | None = None,
-) -> tuple[Title, list[Chapter], Chapter]:
+) -> tuple[Title, list[Volume], Chapter]:
     """Fetch title info, TOC and chapter pages inside a single ``MangaLib`` session."""
     async with open_manga_client(slug_url) as lib:
         info = await lib.get_info()

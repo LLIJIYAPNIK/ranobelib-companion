@@ -200,6 +200,8 @@ async def _handle_ranobelib_error(request: Request, exc: RanobeLibError) -> Resp
     error = build_error_response(exc)
     if _wants_html(request):
         if isinstance(exc, MultipleTranslationsError):
+            is_manga = request.url.path.startswith("/manga/")
+            title_href = f"/manga/{exc.slug_url}" if is_manga else f"/titles/{exc.slug_url}"
             return templates.TemplateResponse(
                 request,
                 "choose_translation.html",
@@ -211,6 +213,8 @@ async def _handle_ranobelib_error(request: Request, exc: RanobeLibError) -> Resp
                     # branch_id isn't in the request that failed - the same route with it
                     # added as a query param is exactly what should be retried.
                     "target_path": request.url.path,
+                    "title_href": title_href,
+                    "active_nav": "manga" if is_manga else None,
                 },
                 status_code=error.status_code,
             )

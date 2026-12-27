@@ -13,9 +13,11 @@ import logging
 from dataclasses import dataclass, field
 
 import httpx
+from mangalib import MangaLib
 from ranobelib import RanobeLib, RanobeLibError, RelatedMedia, Relation
 
 from app.services.client import open_client
+from app.services.manga_client import open_manga_client
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +25,8 @@ logger = logging.getLogger(__name__)
 # (https://github.com/LLIJIYAPNIK/libsocial-sdk/issues/132) - until it ships, the page of a
 # related title on another lib.social site is built here from its site id. A site missing
 # from this table gets a card without a link rather than a guessed URL.
+# Note: site 1 (mangalib.me) now opens internally at /manga/{slug_url} (wave 43, PR 383).
 _EXTERNAL_PAGES = {
-    1: ("mangalib.me", "https://mangalib.me/ru/manga/"),
     2: ("slashlib.me", "https://slashlib.me/ru/manga/"),
     5: ("anilib.me", "https://anilib.me/ru/anime/"),
 }
@@ -77,6 +79,17 @@ async def title_relations(slug_url: str) -> TitleRelations:
     return group_relations(relations)
 
 
+async def manga_relations(slug_url: str) -> TitleRelations:
+    """Related releases for a manga title, grouped identically to ``title_relations()``."""
+    try:
+        async with open_manga_client(slug_url) as lib:
+            relations = await lib.get_relations()
+    except (RanobeLibError, httpx.TransportError):
+        logger.warning("couldn't fetch the related titles of manga %s", slug_url, exc_info=True)
+        return TitleRelations()
+    return group_relations(relations)
+
+
 def group_relations(relations: list[Relation]) -> TitleRelations:
     grouped = TitleRelations()
     for relation in relations:
@@ -95,6 +108,8 @@ def _release(relation: Relation) -> RelatedRelease:
     media = relation.media
     if media.site_id == RanobeLib.site.id:
         site, href = None, f"/titles/{media.slug_url}"
+    elif media.site_id == MangaLib.site.id:
+        site, href = None, f"/manga/{media.slug_url}"
     elif media.site_id in _EXTERNAL_PAGES:
         site, base = _EXTERNAL_PAGES[media.site_id]
         href = base + media.slug_url
