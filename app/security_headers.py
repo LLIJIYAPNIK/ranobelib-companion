@@ -59,25 +59,39 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.config import get_settings
+from app.services.anime_client import anime_site_origin
 
-_CONTENT_SECURITY_POLICY = (
-    "default-src 'self'; "
-    "script-src 'self'; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com; "
-    "img-src 'self' blob: https://ranobelib.me https://*.cdnlibs.org https://*.imglib.info "
-    "https://*.mangalib.me; "
-    "object-src 'none'; "
-    "base-uri 'self'; "
-    "form-action 'self'; "
-    "frame-ancestors 'none'"
-)
+_DEFAULT_ANIME_IMG_HOSTS = ("https://aniliberty.top", "https://anilibria.top")
+
+
+def _build_content_security_policy() -> str:
+    img_hosts = [
+        "'self'",
+        "blob:",
+        "https://ranobelib.me",
+        "https://*.cdnlibs.org",
+        "https://*.imglib.info",
+        "https://*.mangalib.me",
+        *_DEFAULT_ANIME_IMG_HOSTS,
+    ]
+    configured_origin = anime_site_origin()
+    if configured_origin not in img_hosts:
+        img_hosts.append(configured_origin)
+    return (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        f"img-src {' '.join(img_hosts)}; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+
 
 _SERVICE_WORKER_PATH = "/service-worker.js"
-_SERVICE_WORKER_CONTENT_SECURITY_POLICY = (
-    _CONTENT_SECURITY_POLICY
-    + "; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com"
-)
+_SERVICE_WORKER_EXTRA = "; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com"
 
 _HSTS_VALUE = "max-age=63072000; includeSubDomains"
 
@@ -93,10 +107,9 @@ def install_security_headers(app: FastAPI) -> None:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-Frame-Options"] = "DENY"
+        csp = _build_content_security_policy()
         response.headers["Content-Security-Policy"] = (
-            _SERVICE_WORKER_CONTENT_SECURITY_POLICY
-            if request.url.path == _SERVICE_WORKER_PATH
-            else _CONTENT_SECURITY_POLICY
+            csp + _SERVICE_WORKER_EXTRA if request.url.path == _SERVICE_WORKER_PATH else csp
         )
         if get_settings().is_production:
             response.headers["Strict-Transport-Security"] = _HSTS_VALUE
