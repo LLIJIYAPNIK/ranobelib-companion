@@ -1,0 +1,120 @@
+"""In-memory background jobs for whole-title manga export (wave 43, PR 386)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import uuid4
+
+from mangalib import MangaLibError
+
+from app.config import get_settings
+from app.exceptions import build_error_response
+from app.services.exports import temp_export_path
+from app.services.manga_client import open_manga_client
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class MangaExportJob:
+    id: str
+    slug_url: str
+    fmt: str
+    status: str = "queued"  # queued | downloading | exporting | done | error
+    completed: int = 0
+    total: int = 0
+    error: str | None = None
+    result_path: Path | None = None
+    finished_at: float | None = None
+    created_at: float = field(default_factory=time.monotonic)
+
+
+_jobs: dict[str, MangaExportJob] = {}
+_tasks: dict[str, asyncio.Task[None]] = {}
+
+
+def get_manga_job(job_id: str) -> MangaExportJob | None:
+    sweep_expired_manga_files()
+    return _jobs.get(job_id)
+
+
+def sweep_expired_manga_files() -> None:
+    ttl = get_settings().download_file_ttl
+    now = time.monotonic()
+    for job in _jobs.values():
+        if job.result_path is not None and job.finished_at is not None:
+            if now - job.finished_at >= ttl:
+                job.result_path.unlink(missing_ok=True)
+                job.result_path = None
+
+
+def consume_manga_job_file(job: MangaExportJob) -> Path | None:
+    """Detach and return the exported file path so it can be served once and deleted."""
+    path = job.result_path
+    if path is None or not path.exists():
+        job.result_path = None
+        return None
+    job.result_path = None
+    return path
+
+
+def start_manga_export_job(
+    slug_url: str,
+    fmt: str,
+    *,
+    translation_index: int | None = None,
+) -> MangaExportJob:
+    sweep_expired_manga_files()
+    job = MangaExportJob(id=str(uuid4()), slug_url=slug_url, fmt=fmt)
+    _jobs[job.id] = job
+    task = asyncio.create_task(_run_manga_export(job, translation_index=translation_index))
+    _tasks[job.id] = task
+    task.add_done_callback(lambda _t, jid=job.id: _tasks.pop(jid, None))
+    return job
+
+
+async def _run_manga_export(
+    job: MangaExportJob, *, translation_index: int | None = None
+) -> None:
+    def _on_download(completed: int, total: int) -> None:
+        job.status = "downloading"
+        job.completed = completed
+        job.total = total
+
+    def _on_export(completed: int, total: int) -> None:
+        job.status = "exporting"
+        job.completed = completed
+        job.total = total
+
+    job.status = "downloading"
+    try:
+        with temp_export_path(job.fmt) as out_path:
+            async with open_manga_client(job.slug_url) as lib:
+                volumes = await lib.download_title(
+                    translation_index=translation_index,
+                    on_chapter=_on_download,
+                )
+                chapters = [ch for vol in volumes for ch in vol.chapters]
+                if not chapters:
+                    job.status = "error"
+                    job.error = "Нет доступных открытых глав для скачивания"
+                    return
+                job.status = "exporting"
+                job.completed = 0
+                job.total = len(chapters)
+                await lib.export(chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export)
+            job.result_path = Path(out_path)
+            job.finished_at = time.monotonic()
+            job.status = "done"
+    except MangaLibError as exc:
+        logger.warning("Manga export job %s failed: %s", job.id, type(exc).__name__, exc_info=exc)
+        job.status = "error"
+        job.error = build_error_response(exc).content["detail"]
+    except Exception:
+        logger.exception("Unexpected error in manga export job %s", job.id)
+        job.status = "error"
+        job.error = "Не удалось собрать файл, попробуйте позже"

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from mangalib import Chapter, ChapterBranch, MangaLibError, Page, Title, Volume
 from psycopg import AsyncConnection
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from app.auth.dependencies import get_current_user, require_current_user
 from app.db.connection import connection, get_connection
@@ -26,10 +28,18 @@ from app.db.manga_progress import (
     set_in_library,
 )
 from app.db.users import User
+from app.jobs.manga_export import (
+    consume_manga_job_file,
+    get_manga_job,
+    start_manga_export_job,
+)
+from app.services.exports import temp_export_path
 from app.services.manga import (
     MangaCatalogReferences,
+    available_manga_export_formats,
     cover_url,
     download_manga_page,
+    estimate_manga_title_size,
     get_manga_catalog_references,
     get_manga_chapter,
     get_manga_chapter_with_context,
@@ -39,6 +49,7 @@ from app.services.manga import (
     list_manga_catalog,
     pick_random_manga,
 )
+from app.services.manga_client import open_manga_client
 from app.services.relations import RelatedRelease, manga_relations
 from app.templating import templates
 
@@ -754,6 +765,7 @@ async def manga_title_page(
             ),
             "continue_href": continue_href,
             "continue_label": continue_label,
+            "export_formats": available_manga_export_formats(),
         },
     )
 
@@ -917,6 +929,7 @@ async def manga_chapter_reader(
             "initial_page": initial_page,
             "explicit_page": page is not None,
             "title_href": f"/manga/{quote(title.slug_url, safe='')}",
+            "export_formats": available_manga_export_formats(),
         },
     )
 
@@ -994,4 +1007,127 @@ async def manga_chapter_page_image(
         content=image_bytes,
         media_type=media_type,
         headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+def _require_manga_export_format(fmt: str) -> str:
+    cleaned = fmt.strip().lower()
+    if cleaned not in available_manga_export_formats():
+        raise HTTPException(status_code=400, detail="Неподдерживаемый формат экспорта")
+    return cleaned
+
+
+def _format_bytes(size: int) -> str:
+    if size <= 0:
+        return "0 Б"
+    units = ("Б", "КБ", "МБ", "ГБ")
+    val = float(size)
+    idx = 0
+    while val >= 1024 and idx < len(units) - 1:
+        val /= 1024
+        idx += 1
+    return f"{val:.1f} {units[idx]}" if idx >= 2 else f"{round(val)} {units[idx]}"
+
+
+@router.get("/{slug_url}/estimate-size")
+async def manga_estimate_size(slug_url: str) -> JSONResponse:
+    """Estimate total manga download size via SDK HEAD sampling (no image traffic)."""
+    estimated = await estimate_manga_title_size(slug_url)
+    return JSONResponse({"bytes": estimated, "formatted": _format_bytes(estimated)})
+
+
+@router.get("/{slug_url}/chapters/{volume}/{number}/export")
+async def export_manga_chapter(
+    slug_url: str,
+    volume: int,
+    number: str,
+    fmt: str = "cbz",
+    branch_id: int | None = None,
+) -> FileResponse:
+    """Synchronous single-chapter export to CBZ or PDF (deletes temp file after sending)."""
+    chosen_fmt = _require_manga_export_format(fmt)
+    with temp_export_path(chosen_fmt) as path:
+        async with open_manga_client(slug_url) as lib:
+            chapter = await lib.get_chapter(volume=volume, number=number, branch_id=branch_id)
+            await lib.export([chapter], fmt=chosen_fmt, path=path)
+    return FileResponse(
+        path,
+        filename=f"{slug_url}--{volume}-{number}.{chosen_fmt}",
+        background=BackgroundTask(os.remove, path),
+    )
+
+
+@router.get("/{slug_url}/volumes/{volume}/export")
+async def export_manga_volume(slug_url: str, volume: int, fmt: str = "cbz") -> FileResponse:
+    """Synchronous single-volume export to CBZ or PDF."""
+    chosen_fmt = _require_manga_export_format(fmt)
+    with temp_export_path(chosen_fmt) as path:
+        async with open_manga_client(slug_url) as lib:
+            fetched = await lib.get_volume(volume)
+            await lib.export(fetched.chapters, fmt=chosen_fmt, path=path)
+    return FileResponse(
+        path,
+        filename=f"{slug_url}--volume-{volume}.{chosen_fmt}",
+        background=BackgroundTask(os.remove, path),
+    )
+
+
+class _MangaDownloadPayload(BaseModel):
+    fmt: str = "cbz"
+    translation_index: int | None = Field(default=None, ge=0)
+
+
+@router.post("/{slug_url}/download")
+async def start_manga_title_download(
+    slug_url: str,
+    payload: _MangaDownloadPayload,
+) -> JSONResponse:
+    """Start a background job exporting all open chapters of a manga to CBZ or PDF."""
+    chosen_fmt = _require_manga_export_format(payload.fmt)
+    job = start_manga_export_job(
+        slug_url, chosen_fmt, translation_index=payload.translation_index
+    )
+    slug_q = quote(slug_url, safe="")
+    return JSONResponse(
+        {
+            "job_id": job.id,
+            "status": job.status,
+            "status_url": f"/manga/{slug_q}/download/{job.id}/status",
+            "file_url": f"/manga/{slug_q}/download/{job.id}/file",
+        },
+        status_code=202,
+    )
+
+
+@router.get("/{slug_url}/download/{job_id}/status")
+async def manga_download_status(slug_url: str, job_id: str) -> JSONResponse:
+    job = get_manga_job(job_id)
+    if job is None or job.slug_url != slug_url:
+        raise HTTPException(status_code=404, detail="Задача скачивания не найдена")
+    slug_q = quote(slug_url, safe="")
+    return JSONResponse(
+        {
+            "job_id": job.id,
+            "status": job.status,
+            "completed": job.completed,
+            "total": job.total,
+            "error": job.error,
+            "ready": job.status == "done" and job.result_path is not None,
+            "file_url": f"/manga/{slug_q}/download/{job.id}/file",
+        }
+    )
+
+
+@router.get("/{slug_url}/download/{job_id}/file")
+async def manga_download_file(slug_url: str, job_id: str) -> FileResponse:
+    job = get_manga_job(job_id)
+    if job is None or job.slug_url != slug_url:
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    path = consume_manga_job_file(job)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Файл ещё не готов или уже скачан")
+    return FileResponse(
+        path,
+        filename=f"{slug_url}.{job.fmt}",
+        background=BackgroundTask(os.remove, path),
     )
