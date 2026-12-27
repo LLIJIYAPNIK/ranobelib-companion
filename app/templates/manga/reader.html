@@ -228,6 +228,20 @@
           <input type="checkbox" data-role="mr-gap-toggle">
         </label>
       </div>
+
+      {% if export_formats %}
+      <div class="mg-set-group">
+        <p class="an-player__set-label">Скачать эту главу</p>
+        <div class="an-player__chips">
+          {% for fmt in export_formats %}
+          <a
+            class="an-player__chip hm-num"
+            href="/manga/{{ title.slug_url }}/chapters/{{ chapter.volume }}/{{ chapter.number }}/export?fmt={{ fmt }}{% if branch_id is not none %}&branch_id={{ branch_id }}{% endif %}"
+          >↓ {{ fmt | upper }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </div>
   </div>
 

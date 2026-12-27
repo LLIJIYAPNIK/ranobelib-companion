@@ -56,6 +56,25 @@
         <a class="wn-btn wn-btn--secondary mg-hero__toc-btn" href="#manga-toc">К главам</a>
       </div>
 
+      {% if export_formats and open_chapters_count %}
+      <div class="mg-export-bar" data-role="manga-export-panel" data-slug="{{ title.slug_url }}">
+        <span class="ui-select mg-export-bar__select">
+          <select class="toc__export-format" aria-label="Формат экспорта" data-role="manga-export-format">
+            {% for fmt in export_formats %}
+            <option value="{{ fmt }}">{{ fmt | upper }}</option>
+            {% endfor %}
+          </select>
+        </span>
+        <button type="button" class="wn-btn wn-btn--secondary mg-export-bar__btn" data-role="manga-download-all">
+          Скачать тайтл
+        </button>
+        <button type="button" class="wn-btn wn-btn--secondary mg-export-bar__btn" data-role="manga-estimate-size">
+          Оценить вес
+        </button>
+        <span class="mg-export-bar__status hm-num" data-role="manga-export-status" role="status" aria-live="polite" hidden></span>
+      </div>
+      {% endif %}
+
       {% if title.summary %}
       <p class="mg-hero__summary">{{ title.summary }}</p>
       {% endif %}
@@ -134,8 +153,19 @@
       <details class="mg-vol" open data-role="manga-volume" data-volume="{{ vol.number }}">
         <summary class="mg-vol__summary">
           <span class="mg-vol__label">Том {{ vol.number }}</span>
-          <span class="mg-vol__count hm-num">
-            {{ vol.chapters | length }} гл.{% if vol.closed_count %} · {{ vol.closed_count }} закр.{% endif %}
+          <span class="mg-vol__right">
+            {% if export_formats and vol.open_count %}
+            <a
+              class="mg-vol__dl hm-num"
+              href="/manga/{{ title.slug_url }}/volumes/{{ vol.number }}/export?fmt={{ export_formats[0] }}"
+              data-role="manga-volume-export"
+              data-volume="{{ vol.number }}"
+              title="Скачать том {{ vol.number }}"
+            >↓ {{ export_formats[0] | upper }}</a>
+            {% endif %}
+            <span class="mg-vol__count hm-num">
+              {{ vol.chapters | length }} гл.{% if vol.closed_count %} · {{ vol.closed_count }} закр.{% endif %}
+            </span>
           </span>
         </summary>
         <ol class="mg-ch-list" data-role="manga-chapter-list">
@@ -212,4 +242,5 @@
 </main>
 <script src="{{ static_url('js/manga-title.js') }}" defer></script>
 <script src="{{ static_url('js/manga-progress.js') }}" defer></script>
+<script src="{{ static_url('js/manga-export.js') }}" defer></script>
 {% endblock %}

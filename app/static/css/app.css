@@ -36875,3 +36875,54 @@ a.an-franchise__card:hover {
   padding: 0 14px;
   font-size: 13px;
 }
+
+/* ==========================================================================
+   Wave 43 (PR 386): Manga export bar & volume download trigger
+   ========================================================================== */
+
+.mg-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.mg-export-bar__select {
+  min-width: 84px;
+}
+
+.mg-export-bar__btn {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.mg-export-bar__status {
+  font-size: 12px;
+  color: var(--wn-teal);
+}
+
+.mg-export-bar__status.is-error {
+  color: var(--wn-danger);
+}
+
+.mg-vol__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mg-vol__dl {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--wn-teal);
+  background: rgb(61 214 195 / 12%);
+  border: 1px solid rgb(61 214 195 / 26%);
+}
+
+.mg-vol__dl:hover {
+  background: rgb(61 214 195 / 22%);
+}
