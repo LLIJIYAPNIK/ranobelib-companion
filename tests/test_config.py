@@ -161,3 +161,44 @@ def test_aniliberty_cache_ttl_invalid_falls_back_to_default(monkeypatch, raw: st
     assert settings.aniliberty_cache_ttl == 30 * 60
 
     get_settings.cache_clear()
+
+
+# --- Wave 43, PR 381: MangaLib settings -----------------------------------------------
+
+
+def test_mangalib_settings_defaults(monkeypatch) -> None:
+    monkeypatch.delenv("MANGALIB_CACHE_DIR", raising=False)
+    monkeypatch.delenv("MANGALIB_CACHE_TTL_SECONDS", raising=False)
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.manga_cache_dir == Path(".mangalib_cache")
+    assert settings.manga_cache_ttl == 6 * 60 * 60
+
+    get_settings.cache_clear()
+
+
+def test_mangalib_settings_reads_env(monkeypatch) -> None:
+    monkeypatch.setenv("MANGALIB_CACHE_DIR", "/data/mangalib-cache")
+    monkeypatch.setenv("MANGALIB_CACHE_TTL_SECONDS", "300")
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.manga_cache_dir == Path("/data/mangalib-cache")
+    assert settings.manga_cache_ttl == 300.0
+
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("raw", ["invalid", "-10"])
+def test_mangalib_cache_ttl_invalid_falls_back_to_default(monkeypatch, raw: str) -> None:
+    monkeypatch.setenv("MANGALIB_CACHE_TTL_SECONDS", raw)
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.manga_cache_ttl == 6 * 60 * 60
+
+    get_settings.cache_clear()

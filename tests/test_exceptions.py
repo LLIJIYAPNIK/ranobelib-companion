@@ -294,3 +294,31 @@ def test_aniliberty_error_renders_html_for_browser_requests() -> None:
     assert response.status_code == 404
     assert "text/html" in response.headers["content-type"]
     assert "Аниме или серия не найдены" in response.text
+
+
+# --- Wave 43, PR 381: mangalib-python-sdk exception mapping ---------------------------
+
+
+def test_mangalib_page_download_error_maps_to_502_without_leaking_urls() -> None:
+    from mangalib import PageDownloadError
+
+    exc = PageDownloadError(
+        [("https://img33.imgslib.link/manga/foo/01.jpg", "HTTP 403 (text/html)")]
+    )
+    response = _client_raising(exc).get("/raise")
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "Не удалось загрузить страницу манги, попробуйте позже"
+    }
+    assert "imgslib.link" not in response.text
+    assert "403" not in response.text
+
+
+def test_mangalib_error_shares_libsocial_handler() -> None:
+    from mangalib import TitleNotFoundError as MangaTitleNotFoundError
+
+    response = _client_raising(MangaTitleNotFoundError("7965--chainsaw-man")).get("/raise")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Тайтл не найден, проверьте ссылку"}
