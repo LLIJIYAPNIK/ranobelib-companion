@@ -96,6 +96,21 @@ async def comment_target(conn: AsyncConnection, comment_id: int) -> CommentTarge
     )
 
 
+async def anime_comment_target(conn: AsyncConnection, comment_id: int) -> CommentTarget | None:
+    """What ``POST /reports`` needs to know about a reported anime comment (PR 376)."""
+    cursor = await conn.execute(
+        "SELECT user_id, hidden_at, is_deleted FROM anime_comments WHERE id = %s", (comment_id,)
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return None
+    return CommentTarget(
+        user_id=row["user_id"],
+        hidden=row["hidden_at"] is not None,
+        deleted=bool(row["is_deleted"]),
+    )
+
+
 async def user_title_target(
     conn: AsyncConnection, title_id: uuid.UUID
 ) -> UserTitleTarget | None:
