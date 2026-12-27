@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.141.1",
     "itsdangerous>=2.2.0",
     "jinja2>=3.1.6",
+    "mangalib-python-sdk[pdf]>=1.0.0",
     "markdown-it-py>=4.2.0",
     "nh3>=0.3.6",
     "psycopg[binary,pool]>=3.2.0",
