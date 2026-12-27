@@ -18,6 +18,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 import app.api.admin as admin_api
+import app.auth.rate_limit as rate_limit
 from app.access_log import AccessLogRedactor, redact
 from app.auth.admin import (
     ADMIN_EXPORTS_PER_MINUTE,
@@ -120,6 +121,9 @@ def test_every_post_refuses_a_missing_or_wrong_csrf_token(admin: TestClient) -> 
     posts = [route for route in _admin_routes() if "POST" in route.methods]
     assert len(posts) >= 10
     for route in posts:
+        # Reset the per-minute write limiter between routes so adding new admin POST
+        # endpoints doesn't make later routes in this loop trip 429 before CSRF runs.
+        rate_limit._attempts.clear()
         for token in ("", "not-the-token"):
             response = admin.post(_url(route.path), data={"csrf": token}, follow_redirects=False)
             assert response.status_code == 403, (route.path, token)
