@@ -1,0 +1,4 @@
+<nav class="an-switch" aria-label="Разделы манги">
+  <a class="an-switch__tab{% if active_tab == 'catalog' %} is-active{% endif %}" href="/manga"{% if active_tab == 'catalog' %} aria-current="page"{% endif %}>Каталог</a>
+  <a class="an-switch__tab{% if active_tab == 'library' %} is-active{% endif %}" href="/manga/library"{% if active_tab == 'library' %} aria-current="page"{% endif %}>Моя манга{% if library_count %} <span class="hm-num">({{ library_count }})</span>{% endif %}</a>
+</nav>

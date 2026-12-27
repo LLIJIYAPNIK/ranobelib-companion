@@ -8,10 +8,24 @@ from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from mangalib import Chapter, ChapterBranch, Page, Title, Volume
+from mangalib import Chapter, ChapterBranch, MangaLibError, Page, Title, Volume
+from psycopg import AsyncConnection
+from pydantic import BaseModel, Field
 
+from app.auth.dependencies import get_current_user, require_current_user
+from app.db.connection import connection, get_connection
+from app.db.manga_progress import (
+    MangaLibraryEntry,
+    get_manga_entry,
+    list_manga_library,
+    list_read_chapters,
+    manga_library_slugs,
+    record_manga_progress,
+    set_in_library,
+)
+from app.db.users import User
 from app.services.manga import (
     MangaCatalogReferences,
     cover_url,
@@ -19,6 +33,7 @@ from app.services.manga import (
     get_manga_catalog_references,
     get_manga_chapter,
     get_manga_chapter_with_context,
+    get_manga_info,
     get_manga_info_and_toc,
     is_webtoon_type,
     list_manga_catalog,
@@ -277,6 +292,7 @@ def _cards_query_string(filters: _NormalizedFilters) -> str:
 @router.get("")
 async def manga_catalog(
     request: Request,
+    user: Annotated[User | None, Depends(get_current_user)],
     query: str | None = None,
     sort: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
@@ -305,6 +321,10 @@ async def manga_catalog(
         statuses=filters.statuses,
         min_chapters=filters.min_chapters,
     )
+    library_count = 0
+    if user is not None:
+        async with connection() as conn:
+            library_count = len(await manga_library_slugs(conn, user.id))
     items = [_to_card(t) for t in page_data.items]
     genre_links = {
         g.id: (
@@ -332,6 +352,8 @@ async def manga_catalog(
         "manga/catalog.html",
         {
             "active_nav": "manga",
+            "active_tab": "catalog",
+            "library_count": library_count,
             "refs": refs,
             "filters": filters,
             "sort_options": MANGA_SORT_OPTIONS,
@@ -390,6 +412,81 @@ async def manga_catalog_cards(
     if page_data.has_next_page:
         response.headers["X-Next-Page"] = str(page_data.page + 1)
     return response
+
+
+@dataclass(frozen=True)
+class MangaLibraryViewItem:
+    slug_url: str
+    name: str
+    cover_url: str | None
+    type_label: str | None
+    status_label: str | None
+    last_read_volume: str | None
+    last_read_number: str | None
+    last_read_page: int
+    last_read_page_total: int
+    continue_href: str | None
+
+
+class _MangaProgressPayload(BaseModel):
+    volume: str = Field(min_length=1, max_length=32)
+    number: str = Field(min_length=1, max_length=32)
+    page: int = Field(ge=1, le=10000)
+    total_pages: int = Field(default=0, ge=0, le=10000)
+
+
+@router.get("/library")
+async def manga_library_page(
+    request: Request,
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> HTMLResponse:
+    """Personal manga library tab («Моя манга»)."""
+    items: list[MangaLibraryViewItem] = []
+    if user is not None:
+        async with connection() as conn:
+            entries = await list_manga_library(conn, user.id)
+        for entry in entries:
+            try:
+                title = await get_manga_info(entry.slug_url)
+                name = title.rus_name or title.name
+                cov = cover_url(title)
+                type_label = title.country.name if title.country else None
+                status_label = title.status.label if title.status else None
+            except MangaLibError:
+                name = entry.slug_url
+                cov = None
+                type_label = None
+                status_label = None
+            continue_href: str | None = None
+            if entry.last_read_volume and entry.last_read_number:
+                base = _chapter_href(entry.slug_url, entry.last_read_volume, entry.last_read_number)
+                continue_href = (
+                    f"{base}?page={entry.last_read_page}" if entry.last_read_page > 1 else base
+                )
+            items.append(
+                MangaLibraryViewItem(
+                    slug_url=entry.slug_url,
+                    name=name,
+                    cover_url=cov,
+                    type_label=type_label,
+                    status_label=status_label,
+                    last_read_volume=entry.last_read_volume,
+                    last_read_number=entry.last_read_number,
+                    last_read_page=entry.last_read_page,
+                    last_read_page_total=entry.last_read_page_total,
+                    continue_href=continue_href,
+                )
+            )
+    return templates.TemplateResponse(
+        request,
+        "manga/library.html",
+        {
+            "active_nav": "manga",
+            "active_tab": "library",
+            "library_count": len(items),
+            "items": items,
+        },
+    )
 
 
 @router.get("/random")
@@ -556,13 +653,66 @@ def _relation_groups_for_manga(
     return [(k, lbl, items) for k, lbl, items in groups if items]
 
 
+@router.post("/{slug_url}/library/toggle")
+async def toggle_manga_library(
+    slug_url: str,
+    user: Annotated[User, Depends(require_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Add or remove a manga from the signed-in user's personal manga library."""
+    existing = await get_manga_entry(conn, user.id, slug_url)
+    next_state = not (existing is not None and existing.in_library)
+    entry = await set_in_library(conn, user.id, slug_url, in_library=next_state)
+    return JSONResponse({"slug_url": entry.slug_url, "in_library": entry.in_library})
+
+
+@router.post("/{slug_url}/progress")
+async def save_manga_progress(
+    slug_url: str,
+    payload: _MangaProgressPayload,
+    user: Annotated[User, Depends(require_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Persist page-level manga reading position (supports fetch and sendBeacon)."""
+    entry, is_read = await record_manga_progress(
+        conn,
+        user_id=user.id,
+        slug_url=slug_url,
+        volume=payload.volume,
+        number=payload.number,
+        page=payload.page,
+        total_pages=payload.total_pages,
+    )
+    return JSONResponse(
+        {
+            "slug_url": entry.slug_url,
+            "volume": entry.last_read_volume,
+            "number": entry.last_read_number,
+            "page": entry.last_read_page,
+            "total_pages": entry.last_read_page_total,
+            "is_read": is_read,
+        }
+    )
+
+
 @router.get("/{slug_url}")
-async def manga_title_page(request: Request, slug_url: str) -> HTMLResponse:
+async def manga_title_page(
+    request: Request,
+    slug_url: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> HTMLResponse:
     """Manga title page: metadata, volumes/chapters with closed markers, related titles."""
     (title, volumes), related = await asyncio.gather(
         get_manga_info_and_toc(slug_url),
         manga_relations(slug_url),
     )
+    entry: MangaLibraryEntry | None = None
+    read_chapters: set[tuple[str, str]] = set()
+    if user is not None:
+        async with connection() as conn:
+            entry = await get_manga_entry(conn, user.id, title.slug_url)
+            read_chapters = await list_read_chapters(conn, user.id, title.slug_url)
+
     volume_items = _build_manga_volumes(title.slug_url, volumes)
     all_chapters = [ch for vol in volume_items for ch in vol.chapters]
     first_open = next((ch for ch in all_chapters if ch.is_open), None)
@@ -570,6 +720,14 @@ async def manga_title_page(request: Request, slug_url: str) -> HTMLResponse:
     sub_name = title.eng_name if title.eng_name and title.eng_name != main_name else None
     if sub_name is None and title.name != main_name:
         sub_name = title.name
+
+    continue_href: str | None = None
+    continue_label: str | None = None
+    if entry is not None and entry.last_read_volume and entry.last_read_number:
+        base = _chapter_href(title.slug_url, entry.last_read_volume, entry.last_read_number)
+        continue_href = f"{base}?page={entry.last_read_page}" if entry.last_read_page > 1 else base
+        page_hint = f" · стр. {entry.last_read_page}" if entry.last_read_page > 1 else ""
+        continue_label = f"Продолжить · Глава {entry.last_read_number}{page_hint}"
 
     return templates.TemplateResponse(
         request,
@@ -587,6 +745,15 @@ async def manga_title_page(request: Request, slug_url: str) -> HTMLResponse:
             "open_chapters_count": sum(1 for ch in all_chapters if ch.is_open),
             "first_open": first_open,
             "relation_groups": _relation_groups_for_manga(related),
+            "in_library": bool(entry is not None and entry.in_library),
+            "read_chapters": read_chapters,
+            "last_read_key": (
+                (entry.last_read_volume, entry.last_read_number)
+                if entry is not None and entry.last_read_volume and entry.last_read_number
+                else None
+            ),
+            "continue_href": continue_href,
+            "continue_label": continue_label,
         },
     )
 
@@ -693,6 +860,7 @@ async def manga_chapter_reader(
     slug_url: str,
     volume: int,
     number: str,
+    user: Annotated[User | None, Depends(get_current_user)],
     branch_id: int | None = None,
     page: Annotated[int | None, Query(ge=1)] = None,
 ) -> HTMLResponse:
@@ -713,7 +881,21 @@ async def manga_chapter_reader(
         if next_ch is not None
         else ""
     )
-    initial_page = min(page, len(pages)) if (page and pages) else 1
+
+    saved_page: int | None = None
+    if page is None and user is not None:
+        async with connection() as conn:
+            entry = await get_manga_entry(conn, user.id, title.slug_url)
+        if (
+            entry is not None
+            and entry.last_read_volume == chapter.volume
+            and entry.last_read_number == chapter.number
+            and entry.last_read_page > 1
+        ):
+            saved_page = entry.last_read_page
+
+    start_page = page if page is not None else (saved_page or 1)
+    initial_page = min(start_page, len(pages)) if pages else 1
 
     return templates.TemplateResponse(
         request,
@@ -733,6 +915,7 @@ async def manga_chapter_reader(
             "default_mode": "webtoon" if webtoon else "paged",
             "default_direction": "ltr" if webtoon else "rtl",
             "initial_page": initial_page,
+            "explicit_page": page is not None,
             "title_href": f"/manga/{quote(title.slug_url, safe='')}",
         },
     )

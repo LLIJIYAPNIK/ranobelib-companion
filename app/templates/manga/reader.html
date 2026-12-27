@@ -14,6 +14,8 @@
   data-default-mode="{{ default_mode }}"
   data-default-direction="{{ default_direction }}"
   data-initial-page="{{ initial_page }}"
+  data-explicit-page="{{ '1' if explicit_page else '' }}"
+  data-authenticated="{{ '1' if current_user else '' }}"
   data-prev-url="{{ prev_chapter.href if prev_chapter else '' }}"
   data-next-url="{{ next_chapter.href if next_chapter else '' }}"
   data-next-label="{% if next_chapter %}Том {{ next_chapter.volume }} · Глава {{ next_chapter.number }}{% endif %}"
@@ -247,4 +249,5 @@
   </div>
 </div>
 <script src="{{ static_url('js/manga-reader.js') }}" defer></script>
+<script src="{{ static_url('js/manga-progress.js') }}" defer></script>
 {% endblock %}

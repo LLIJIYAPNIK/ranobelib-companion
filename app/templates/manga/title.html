@@ -2,7 +2,7 @@
 {% block title %}{{ main_name }} — Манга{% endblock %}
 {% block mobile_title %}{{ main_name }}{% endblock %}
 {% block content %}
-<main class="hm hm--anime an-page mg-title" data-role="manga-title-page" data-slug="{{ title.slug_url }}">
+<main class="hm hm--anime an-page mg-title" data-role="manga-title-page" data-slug="{{ title.slug_url }}" data-authenticated="{{ '1' if current_user else '' }}">
   {% if cover_url %}<img class="hm-ambient" src="{{ cover_url }}" alt="" aria-hidden="true">{% endif %}
 
   <nav class="an-rel-crumb hm-rise" aria-label="Навигация">
@@ -32,12 +32,26 @@
       </div>
 
       <div class="mg-hero__actions">
-        {% if first_open %}
+        {% if continue_href %}
+        <a class="wn-btn wn-btn--primary mg-hero__cta" href="{{ continue_href }}" data-role="manga-start-reading">
+          {{ continue_label }}
+        </a>
+        {% elif first_open %}
         <a class="wn-btn wn-btn--primary mg-hero__cta" href="{{ first_open.href }}" data-role="manga-start-reading">
           Читать · Глава {{ first_open.number }}
         </a>
         {% else %}
         <span class="wn-btn wn-btn--secondary mg-hero__cta" aria-disabled="true">Нет открытых глав</span>
+        {% endif %}
+        {% if current_user %}
+        <button
+          type="button"
+          class="wn-btn wn-btn--secondary mg-hero__toc-btn an-watched-btn{% if in_library %} is-watched{% endif %}"
+          data-role="manga-library-toggle"
+          aria-pressed="{{ 'true' if in_library else 'false' }}"
+        >
+          <span data-role="manga-library-label">{% if in_library %}В библиотеке{% else %}В библиотеку{% endif %}</span>
+        </button>
         {% endif %}
         <a class="wn-btn wn-btn--secondary mg-hero__toc-btn" href="#manga-toc">К главам</a>
       </div>
@@ -126,9 +140,13 @@
         </summary>
         <ol class="mg-ch-list" data-role="manga-chapter-list">
           {% for ch in vol.chapters %}
+          {% set is_read = (vol.number, ch.number) in read_chapters %}
+          {% set is_here = last_read_key == (vol.number, ch.number) %}
           <li
-            class="mg-ch-item{% if not ch.is_open %} is-closed{% endif %}"
+            class="mg-ch-item{% if not ch.is_open %} is-closed{% endif %}{% if is_read %} is-read{% endif %}{% if is_here %} is-here{% endif %}"
             data-role="manga-chapter-item"
+            data-volume="{{ vol.number }}"
+            data-number="{{ ch.number }}"
             data-chapter-search="{{ vol.number }} {{ ch.number }} {{ ch.name or '' }}"
           >
             {% if ch.is_open %}
@@ -139,6 +157,8 @@
                   {% if ch.name %}<span class="mg-ch-link__name">{{ ch.name }}</span>{% endif %}
                 </span>
                 <span class="mg-ch-link__meta">
+                  {% if is_here %}<span class="mg-ch-badge">Читаете</span>{% endif %}
+                  <span class="an-ep-link__check" data-role="manga-ch-read-check" aria-label="Прочитано"{% if not is_read %} hidden{% endif %}>✓</span>
                   {% if ch.open_branches_count > 1 %}
                   <span class="mg-ch-badge hm-num">{{ ch.open_branches_count }} пер.</span>
                   {% endif %}
@@ -191,4 +211,5 @@
   </section>
 </main>
 <script src="{{ static_url('js/manga-title.js') }}" defer></script>
+<script src="{{ static_url('js/manga-progress.js') }}" defer></script>
 {% endblock %}

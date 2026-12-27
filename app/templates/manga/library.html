@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Моя манга — RanobeLib Companion{% endblock %}
+{% block mobile_title %}Моя манга{% endblock %}
+{% block content %}
+{% set first_cover = items[0].cover_url if items else none %}
+<main class="hm hm--anime an-page mg-lib-page" data-role="manga-library-page">
+  {% if first_cover %}<img class="hm-ambient" src="{{ first_cover }}" alt="" aria-hidden="true">{% endif %}
+
+  <header class="hm-head cg-head hm-rise">
+    <div class="an-head__title">
+      <h1 class="hm-title">Моя манга</h1>
+      {% if items %}
+      <span class="an-head__count hm-num">{{ items | length }}</span>
+      {% endif %}
+    </div>
+    {% include "manga/_switch.html" %}
+  </header>
+
+  {% if not current_user %}
+  <section class="catalog-empty hm-panel hm-rise" style="--i: 1">
+    <h2 class="catalog-empty__title">Личная библиотека манги</h2>
+    <p class="catalog-empty__text">
+      <a class="hm-link" href="/login" data-role="auth-modal-trigger">Войдите</a> или
+      <a class="hm-link" href="/register" data-role="auth-modal-trigger">создайте аккаунт</a>,
+      чтобы сохранять мангу в библиотеку и синхронизировать страницу чтения между устройствами.
+    </p>
+    <a class="wn-btn wn-btn--primary" href="/manga">Перейти в каталог</a>
+  </section>
+  {% elif items %}
+  <section class="mg-lib-grid hm-rise" style="--i: 1" aria-label="Сохранённая манга">
+    {% for item in items %}
+    <article class="mg-lib-card hm-panel" data-role="manga-library-item" data-slug="{{ item.slug_url }}">
+      <a class="mg-lib-card__cover" href="/manga/{{ item.slug_url }}">
+        {% if item.cover_url %}
+        <img src="{{ item.cover_url }}" alt="" loading="lazy">
+        {% else %}
+        <span class="an-card__placeholder" aria-hidden="true">{{ item.name }}</span>
+        {% endif %}
+      </a>
+      <div class="mg-lib-card__body">
+        <a class="mg-lib-card__title" href="/manga/{{ item.slug_url }}">{{ item.name }}</a>
+        {% if item.type_label or item.status_label %}
+        <p class="mg-lib-card__meta">
+          {% if item.type_label %}{{ item.type_label }}{% endif %}
+          {% if item.type_label and item.status_label %} · {% endif %}
+          {% if item.status_label %}{{ item.status_label }}{% endif %}
+        </p>
+        {% endif %}
+        {% if item.last_read_number %}
+        <p class="mg-lib-card__progress hm-num">
+          Том {{ item.last_read_volume }} · Глава {{ item.last_read_number }}
+          {% if item.last_read_page %} · стр. {{ item.last_read_page }}{% if item.last_read_page_total %} / {{ item.last_read_page_total }}{% endif %}{% endif %}
+        </p>
+        {% else %}
+        <p class="mg-lib-card__progress">Ещё не начата</p>
+        {% endif %}
+        <div class="mg-lib-card__actions">
+          {% if item.continue_href %}
+          <a class="wn-btn wn-btn--primary" href="{{ item.continue_href }}">Продолжить</a>
+          {% else %}
+          <a class="wn-btn wn-btn--primary" href="/manga/{{ item.slug_url }}">Открыть</a>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </section>
+  {% else %}
+  <section class="catalog-empty hm-panel hm-rise" style="--i: 1">
+    <h2 class="catalog-empty__title">Пока пусто</h2>
+    <p class="catalog-empty__text">Нажмите «В библиотеку» на странице любой манги, чтобы она появилась здесь.</p>
+    <a class="wn-btn wn-btn--primary" href="/manga">Открыть каталог манги</a>
+  </section>
+  {% endif %}
+</main>
+{% endblock %}

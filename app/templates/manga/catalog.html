@@ -10,16 +10,20 @@
     <div class="an-head__title">
       <h1 class="hm-title" id="manga-catalog-title">Манга</h1>
     </div>
-    {% if refs.types %}
-    <nav class="an-switch" aria-label="Тип манги" data-role="manga-type-switch">
-      <a class="an-switch__tab{% if not filters.countries %} is-active{% endif %}" href="{{ all_types_href }}"{% if not filters.countries %} aria-current="page"{% endif %}>Все</a>
-      {% for t in refs.types[:4] %}
-      {% set on = filters.countries == [t.id] %}
-      <a class="an-switch__tab{% if on %} is-active{% endif %}" href="{{ type_links[t.id] }}"{% if on %} aria-current="page"{% endif %}>{{ t.name }}</a>
-      {% endfor %}
-    </nav>
-    {% endif %}
+    {% include "manga/_switch.html" %}
   </header>
+
+  {% if refs.types %}
+  <nav class="cg-genres an-genres hm-rise" style="--i: 1" aria-label="Тип манги" data-role="manga-type-switch">
+    <div class="cg-genres__row">
+      <a class="cg-chip" href="{{ all_types_href }}"{% if not filters.countries %} aria-current="true"{% endif %}>Все типы</a>
+      {% for t in refs.types %}
+      {% set on = filters.countries == [t.id] %}
+      <a class="cg-chip" href="{{ type_links[t.id] }}"{% if on %} aria-current="true"{% endif %}>{{ t.name }}</a>
+      {% endfor %}
+    </div>
+  </nav>
+  {% endif %}
 
   <header class="an-toolbar hm-rise" style="--i: 1">
     <form class="an-toolbar__form" id="manga-search-form" method="get" action="/manga">
