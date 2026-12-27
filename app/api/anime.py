@@ -10,9 +10,18 @@ from urllib.parse import urlencode
 
 from aniliberty import Episode, Franchise, Release, ScheduledRelease
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from psycopg import AsyncConnection
+from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_current_user
+from app.db.anime_progress import (
+    AnimeEpisodeProgress,
+    list_release_progress,
+    set_episode_watched,
+    upsert_progress,
+)
+from app.db.connection import connection, get_connection
 from app.db.users import User
 from app.services.anime import (
     CatalogReferences,
@@ -101,6 +110,23 @@ class EpisodeViewItem:
     ending_stop: int | None
     href: str
     is_current: bool
+    saved_position: int = 0
+    is_watched: bool = False
+    progress_percent: int = 0
+
+
+class _ProgressPayload(BaseModel):
+    episode_id: str = Field(min_length=1, max_length=128)
+    episode_ordinal: str = Field(min_length=1, max_length=32)
+    position_seconds: int = Field(ge=0, le=86400)
+    duration_seconds: int = Field(default=0, ge=0, le=86400)
+    is_watched: bool = False
+
+
+class _WatchedPayload(BaseModel):
+    episode_ordinal: str = Field(min_length=1, max_length=32)
+    watched: bool
+    duration_seconds: int = Field(default=0, ge=0, le=86400)
 
 
 @dataclass(frozen=True)
@@ -632,13 +658,18 @@ def _pick_current_episode(episodes: list[Episode], requested: str | None) -> Epi
 
 
 def _build_episode_items(
-    alias: str, episodes: list[Episode], current_id: str | None
+    alias: str,
+    episodes: list[Episode],
+    current_id: str | None,
+    progress_by_episode: dict[str, AnimeEpisodeProgress] | None = None,
 ) -> list[EpisodeViewItem]:
+    progress_map = progress_by_episode or {}
     items: list[EpisodeViewItem] = []
     for ep in episodes:
         ordinal_label = _format_ordinal(ep.ordinal)
         sources = tuple(episode_hls_sources(ep))
         hls_payload = [{"label": label, "url": url} for label, url in sources]
+        prog = progress_map.get(ep.id)
         items.append(
             EpisodeViewItem(
                 id=ep.id,
@@ -658,6 +689,9 @@ def _build_episode_items(
                 ending_stop=ep.ending.stop if ep.ending else None,
                 href=f"/anime/{alias}?episode={ordinal_label}",
                 is_current=(ep.id == current_id),
+                saved_position=prog.position_seconds if prog else 0,
+                is_watched=prog.is_watched if prog else False,
+                progress_percent=prog.progress_percent if prog else 0,
             )
         )
     return items
@@ -753,19 +787,86 @@ async def anime_episode_master_playlist(alias: str, episode_id: str) -> Response
     )
 
 
+@router.post("/{alias}/progress")
+async def save_anime_progress(
+    alias: str,
+    payload: _ProgressPayload,
+    user: Annotated[User, Depends(require_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Save the signed-in visitor's playback position for an episode (fetch or sendBeacon)."""
+    entry = await upsert_progress(
+        conn,
+        user_id=user.id,
+        release_alias=alias,
+        episode_id=payload.episode_id,
+        episode_ordinal=payload.episode_ordinal,
+        position_seconds=payload.position_seconds,
+        duration_seconds=payload.duration_seconds,
+        is_watched=payload.is_watched,
+    )
+    return JSONResponse(
+        {
+            "episode_id": entry.episode_id,
+            "position_seconds": entry.position_seconds,
+            "duration_seconds": entry.duration_seconds,
+            "is_watched": entry.is_watched,
+            "progress_percent": entry.progress_percent,
+        }
+    )
+
+
+@router.post("/{alias}/episodes/{episode_id}/watched")
+async def toggle_anime_episode_watched(
+    alias: str,
+    episode_id: str,
+    payload: _WatchedPayload,
+    user: Annotated[User, Depends(require_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Explicitly mark or unmark an episode as watched."""
+    entry = await set_episode_watched(
+        conn,
+        user_id=user.id,
+        release_alias=alias,
+        episode_id=episode_id,
+        episode_ordinal=payload.episode_ordinal,
+        watched=payload.watched,
+        duration_seconds=payload.duration_seconds,
+    )
+    return JSONResponse(
+        {
+            "episode_id": entry.episode_id,
+            "is_watched": entry.is_watched,
+            "progress_percent": entry.progress_percent,
+        }
+    )
+
+
 @router.get("/{alias}")
 async def anime_release_page(
     request: Request,
     alias: str,
+    user: Annotated[User | None, Depends(get_current_user)],
     episode: str | None = None,
 ) -> HTMLResponse:
     release = await get_release(alias)
     franchises_raw = await get_release_franchises(release)
 
+    progress_rows: list[AnimeEpisodeProgress] = []
+    if user is not None:
+        async with connection() as conn:
+            progress_rows = await list_release_progress(conn, user.id, release.alias)
+    progress_by_episode = {row.episode_id: row for row in progress_rows}
+
     sorted_episodes = sorted(release.episodes, key=lambda ep: (ep.sort_order, ep.ordinal))
-    selected = _pick_current_episode(sorted_episodes, episode)
+    requested_episode = episode or (progress_rows[0].episode_id if progress_rows else None)
+    selected = _pick_current_episode(sorted_episodes, requested_episode)
     episodes = _build_episode_items(
-        release.alias, sorted_episodes, selected.id if selected else None
+        release.alias,
+        sorted_episodes,
+        selected.id if selected else None,
+        progress_by_episode,
     )
 
     current_episode: EpisodeViewItem | None = None
@@ -791,6 +892,7 @@ async def anime_release_page(
     )
     franchises = _build_franchise_groups(franchises_raw, release.id)
     team_groups = _group_members(release)
+    watched_count = sum(1 for item in episodes if item.is_watched)
 
     return templates.TemplateResponse(
         request,
@@ -807,5 +909,7 @@ async def anime_release_page(
             "next_episode": next_episode,
             "franchises": franchises,
             "team_groups": team_groups,
+            "watched_count": watched_count,
+            "explicit_episode": bool(episode),
         },
     )
