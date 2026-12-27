@@ -11,6 +11,7 @@ from app.access_log import install_access_log_redaction
 from app.api import (
     activity,
     admin,
+    anime,
     auth,
     chapters,
     cookies,
@@ -113,6 +114,7 @@ app.mount(
 app.include_router(health.router)
 app.include_router(admin.router)
 app.include_router(activity.router)
+app.include_router(anime.router)
 app.include_router(home.router)
 app.include_router(auth.router)
 app.include_router(chapters.router)
