@@ -70,6 +70,32 @@ def test_csp_allows_aniliberty_poster_hosts_and_custom_mirror(monkeypatch) -> No
     get_settings.cache_clear()
 
 
+def test_csp_allows_aniliberty_hls_streaming_and_worker_blobs_only_on_anime() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from aniliberty import NotFoundError
+
+    health_csp = client.get("/health").headers["Content-Security-Policy"]
+    assert "connect-src" not in health_csp
+    assert "worker-src" not in health_csp
+
+    exc = NotFoundError(
+        "Not found", status_code=404, method="GET", url="https://aniliberty.top/api/v1/x"
+    )
+    with patch("app.api.anime.get_episode", AsyncMock(side_effect=exc)):
+        anime_csp = client.get("/anime/nonexistent/episodes/x/master.m3u8").headers[
+            "Content-Security-Policy"
+        ]
+    assert "media-src 'self' blob: https://*.libria.fun" in anime_csp
+    assert "connect-src 'self' https://*.libria.fun" in anime_csp
+    assert "worker-src 'self' blob:" in anime_csp
+
+    sw_csp = client.get("/service-worker.js").headers["Content-Security-Policy"]
+    assert sw_csp.count("connect-src") == 1
+    assert "https://fonts.googleapis.com" in sw_csp
+    assert "https://fonts.gstatic.com" in sw_csp
+
+
 def test_csp_allows_blob_previews_but_not_data_images() -> None:
     # A picked file's local preview (comment attachment chip, avatar upload) is a blob:
     # object URL; data: stays blocked - injected markup/CSS could inline images with it.
