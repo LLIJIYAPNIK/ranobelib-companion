@@ -36926,3 +36926,17 @@ a.an-franchise__card:hover {
 .mg-vol__dl:hover {
   background: rgb(61 214 195 / 22%);
 }
+
+/* ==========================================================================
+   Wave 43 (PR 387): Manga reader comments sheet
+   ========================================================================== */
+
+.mg-comments-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mg-comments__seg {
+  align-self: flex-start;
+}

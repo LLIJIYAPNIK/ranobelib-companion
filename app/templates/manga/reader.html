@@ -68,6 +68,17 @@
       </button>
       <button
         type="button"
+        class="mg-hud__btn mg-hud__btn--pill"
+        data-role="mr-comments-btn"
+        aria-haspopup="dialog"
+        aria-label="Комментарии"
+        title="Комментарии к странице и главе (C)"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        <span class="hm-num" data-role="mr-comments-badge">0</span>
+      </button>
+      <button
+        type="button"
         class="mg-hud__btn"
         data-role="mr-settings-btn"
         aria-haspopup="true"
@@ -261,7 +272,85 @@
       {% endfor %}
     </ol>
   </div>
+  {# --- Comments sheet content (chapter & per-page comments) -------------------------- #}
+  <div
+    class="mg-comments-sheet"
+    data-role="mr-comments-content"
+    data-authenticated="{{ '1' if current_user else '' }}"
+    data-email-verified="{{ '1' if (current_user and current_user.is_email_verified) else '' }}"
+    hidden
+  >
+    <div class="an-seg mg-comments__seg" role="tablist" aria-label="Раздел комментариев">
+      <button
+        type="button"
+        class="an-seg__btn is-active"
+        role="tab"
+        aria-selected="true"
+        data-role="mc-scope-tab"
+        data-scope="page"
+      >
+        <span data-role="mc-page-tab-label">К стр. {{ initial_page }}</span>
+        <span class="an-seg__count hm-num" data-role="mc-count-page">0</span>
+      </button>
+      <button
+        type="button"
+        class="an-seg__btn"
+        role="tab"
+        aria-selected="false"
+        data-role="mc-scope-tab"
+        data-scope="chapter"
+      >
+        <span>К главе</span>
+        <span class="an-seg__count hm-num" data-role="mc-count-chapter">0</span>
+      </button>
+    </div>
+
+    {% if current_user and current_user.is_email_verified %}
+    <form class="an-c-composer" data-role="mc-form" novalidate>
+      <div class="an-c-replying" data-role="mc-replying" hidden>
+        <span data-role="mc-replying-label"></span>
+        <button type="button" class="an-c-action" data-role="mc-reply-cancel">Отмена</button>
+      </div>
+      <textarea
+        class="ui-input an-c-textarea"
+        name="body"
+        rows="3"
+        maxlength="2000"
+        placeholder="Напишите комментарий…"
+        aria-label="Текст комментария"
+        data-role="mc-input"
+      ></textarea>
+      <div class="an-c-attach-preview" data-role="mc-attach-preview" hidden>
+        <span data-role="mc-attach-name"></span>
+        <button type="button" class="an-c-action" data-role="mc-attach-clear">Убрать</button>
+      </div>
+      <p class="an-c-error" data-role="mc-error" role="alert" hidden></p>
+      <div class="an-c-composer__foot">
+        <label class="wn-btn wn-btn--secondary an-c-attach-btn">
+          <span>Медиа / GIF</span>
+          <input
+            type="file"
+            name="attachment"
+            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+            hidden
+            data-role="mc-file"
+          >
+        </label>
+        <button type="submit" class="wn-btn wn-btn--primary an-c-submit" data-role="mc-submit">Отправить</button>
+      </div>
+    </form>
+    {% elif current_user %}
+    <p class="an-c-gate">Подтвердите email в <a class="hm-link" href="/settings/account">настройках аккаунта</a>, чтобы оставлять комментарии.</p>
+    {% else %}
+    <p class="an-c-gate"><a class="hm-link" href="/login">Войдите</a>, чтобы обсуждать главы и страницы.</p>
+    {% endif %}
+
+    <div class="an-c-list" data-role="mc-list" aria-live="polite">
+      <p class="an-c-status">Загрузка комментариев…</p>
+    </div>
+  </div>
 </div>
 <script src="{{ static_url('js/manga-reader.js') }}" defer></script>
 <script src="{{ static_url('js/manga-progress.js') }}" defer></script>
+<script src="{{ static_url('js/manga-comments.js') }}" defer></script>
 {% endblock %}
