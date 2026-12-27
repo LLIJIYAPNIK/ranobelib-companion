@@ -62,9 +62,10 @@ from app.config import get_settings
 from app.services.anime_client import anime_site_origin
 
 _DEFAULT_ANIME_IMG_HOSTS = ("https://aniliberty.top", "https://anilibria.top")
+_ANIME_HLS_HOSTS = ("https://*.libria.fun",)
 
 
-def _build_content_security_policy() -> str:
+def _build_content_security_policy(*, allow_anime_hls: bool = False) -> str:
     img_hosts = [
         "'self'",
         "blob:",
@@ -77,17 +78,31 @@ def _build_content_security_policy() -> str:
     configured_origin = anime_site_origin()
     if configured_origin not in img_hosts:
         img_hosts.append(configured_origin)
-    return (
-        "default-src 'self'; "
-        "script-src 'self'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
-        f"img-src {' '.join(img_hosts)}; "
-        "object-src 'none'; "
-        "base-uri 'self'; "
-        "form-action 'self'; "
-        "frame-ancestors 'none'"
+    directives = [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com",
+        f"img-src {' '.join(img_hosts)}",
+    ]
+    if allow_anime_hls:
+        hls_hosts = " ".join(_ANIME_HLS_HOSTS)
+        directives.extend(
+            [
+                f"media-src 'self' blob: {hls_hosts}",
+                f"connect-src 'self' {hls_hosts}",
+                "worker-src 'self' blob:",
+            ]
+        )
+    directives.extend(
+        [
+            "object-src 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+        ]
     )
+    return "; ".join(directives)
 
 
 _SERVICE_WORKER_PATH = "/service-worker.js"
@@ -107,10 +122,14 @@ def install_security_headers(app: FastAPI) -> None:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-Frame-Options"] = "DENY"
-        csp = _build_content_security_policy()
-        response.headers["Content-Security-Policy"] = (
-            csp + _SERVICE_WORKER_EXTRA if request.url.path == _SERVICE_WORKER_PATH else csp
-        )
+        path = request.url.path
+        if path == _SERVICE_WORKER_PATH:
+            csp = _build_content_security_policy() + _SERVICE_WORKER_EXTRA
+        elif path == "/anime" or path.startswith("/anime/"):
+            csp = _build_content_security_policy(allow_anime_hls=True)
+        else:
+            csp = _build_content_security_policy()
+        response.headers["Content-Security-Policy"] = csp
         if get_settings().is_production:
             response.headers["Strict-Transport-Security"] = _HSTS_VALUE
         return response
