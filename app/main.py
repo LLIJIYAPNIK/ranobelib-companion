@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     with contextlib.suppress(asyncio.CancelledError):
         await retention
     await app.state.hls_http_client.aclose()
+    app.state.hls_http_client = None
     await db_connection.close_pool()
 
 

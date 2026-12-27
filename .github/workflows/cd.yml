@@ -43,7 +43,8 @@ jobs:
           script: |
             set -e
             cd ~/ranobelib-companion
-            docker compose pull
+            git pull --ff-only
+            docker compose pull app
             docker compose up -d
             docker image prune -af
             docker builder prune -af

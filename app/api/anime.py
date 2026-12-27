@@ -763,7 +763,7 @@ async def anime_hls_proxy(
         raise HTTPException(status_code=403, detail="Недействительная подпись HLS-потока")
 
     pooled_client: httpx.AsyncClient | None = getattr(request.app.state, "hls_http_client", None)
-    owns_client = pooled_client is None
+    owns_client = pooled_client is None or pooled_client.is_closed
     client = build_hls_proxy_http_client() if owns_client else pooled_client
     assert client is not None
 

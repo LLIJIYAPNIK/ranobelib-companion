@@ -232,3 +232,30 @@ def test_hls_proxy_blocks_redirect_to_disallowed_host() -> None:
     with patch("app.api.anime.build_hls_proxy_http_client", return_value=mock_client):
         resp = client.get(_hls_proxy_href(seg_url))
     assert resp.status_code == 502
+
+
+def test_hls_proxy_recovers_when_pooled_client_is_closed() -> None:
+    import asyncio
+
+    seg_url = "https://cache.libria.fun/videos/media/ts/1/1/1080/ok.ts"
+
+    closed_client = httpx.AsyncClient()
+    asyncio.run(closed_client.aclose())
+    previous = getattr(app.state, "hls_http_client", None)
+    app.state.hls_http_client = closed_client
+    try:
+        mock_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200,
+                    content=b"\x47\x40\x11\x10",
+                    headers={"content-type": "video/mp2t"},
+                )
+            )
+        )
+        with patch("app.api.anime.build_hls_proxy_http_client", return_value=mock_client):
+            resp = client.get(_hls_proxy_href(seg_url))
+        assert resp.status_code == 200
+        assert resp.content == b"\x47\x40\x11\x10"
+    finally:
+        app.state.hls_http_client = previous

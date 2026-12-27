@@ -19,7 +19,7 @@ from app.db.manga_comments import (
     show_manga_comment,
 )
 from app.db.migrate import run_migrations
-from app.db.users import create_user, mark_email_verified
+from app.db.users import create_user
 from app.main import app
 from tests.auth_helpers import register
 from tests.db_reset import fresh_connection, reset_app_database
@@ -92,41 +92,28 @@ async def test_db_manga_comments_chapter_and_page_scopes_and_moderation() -> Non
 
 
 @pytest.fixture
-def verified_clients(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, TestClient]]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret")
     reset_app_database(monkeypatch)
     get_settings.cache_clear()
 
-    with TestClient(app) as c1, TestClient(app) as c2:
-        register(c1, "author@example.com")
-        register(c2, "reporter@example.com")
-        import asyncio
-
-        async def _verify() -> None:
-            conn = await fresh_connection()
-            try:
-                cur = await conn.execute("SELECT id FROM users")
-                for row in await cur.fetchall():
-                    await mark_email_verified(conn, row["id"])
-            finally:
-                await conn.close()
-
-        asyncio.run(_verify())
-        yield c1, c2
+    with TestClient(app) as test_client:
+        yield test_client
 
     get_settings.cache_clear()
 
 
-def test_manga_comment_report_roundtrip(verified_clients: tuple[TestClient, TestClient]) -> None:
-    c1, c2 = verified_clients
-    created = c1.post(
+def test_manga_comment_report_roundtrip(client: TestClient) -> None:
+    register(client, "author@example.com")
+    created = client.post(
         "/manga/7965--chainsaw-man/chapters/1/1/comments",
         data={"page_number": "2", "body": "Спойлер!"},
     )
     assert created.status_code == 201
     cid = created.json()["comment"]["id"]
 
-    report = c2.post(
+    register(client, "reporter@example.com")
+    report = client.post(
         "/reports",
         data={"target_type": "manga_comment", "target_id": str(cid), "reason": "spoiler"},
     )
