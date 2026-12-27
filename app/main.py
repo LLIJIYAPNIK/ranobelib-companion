@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await db_connection.open_pool()
     async with db_connection.connection() as conn:
         await run_migrations(conn)
+    app.state.hls_http_client = anime.build_hls_proxy_http_client()
     # PR 343: the admin action log's retention - a cleanup now, then daily.
     retention = asyncio.create_task(
         admin_audit.retention_loop(get_settings().admin_audit_retention_days)
@@ -67,6 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     retention.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await retention
+    await app.state.hls_http_client.aclose()
     await db_connection.close_pool()
 
 

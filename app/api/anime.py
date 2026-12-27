@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
+import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated, Literal
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
+import httpx
 from aniliberty import Episode, Franchise, Release, ScheduledRelease
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from psycopg import AsyncConnection
 from pydantic import BaseModel, Field
 
@@ -20,6 +31,7 @@ from app.comment_attachment import (
     remove_comment_attachment,
     save_comment_attachment,
 )
+from app.config import get_settings
 from app.db.anime_comments import (
     AnimeComment,
     count_anime_comments,
@@ -50,6 +62,7 @@ from app.services.anime import (
     pick_random_release,
     poster_url,
 )
+from app.services.anime_client import anime_site_origin
 from app.templating import templates
 from app.timezones import local_today, user_timezone
 
@@ -624,6 +637,205 @@ async def anime_random() -> RedirectResponse:
     return RedirectResponse(f"/anime/{release.alias}", status_code=303)
 
 
+_ALLOWED_HLS_BASE_HOSTS = ("libria.fun",)
+_HLS_MAX_REDIRECTS = 3
+_HLS_MAX_PLAYLIST_BYTES = 2 * 1024 * 1024
+_HLS_CHUNK_SIZE = 65_536
+_HLS_URI_ATTR_RE = re.compile(r'URI="([^"]+)"')
+
+
+def build_hls_proxy_http_client() -> httpx.AsyncClient:
+    """Pooled HTTP client used by /anime/hls/proxy to reuse TLS sessions to AniLiberty CDN."""
+    return httpx.AsyncClient(
+        limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+        timeout=httpx.Timeout(connect=10.0, read=25.0, write=15.0, pool=10.0),
+    )
+
+
+def _allowed_hls_hosts() -> tuple[str, ...]:
+    origin_host = (urlsplit(anime_site_origin()).hostname or "").lower()
+    if origin_host and origin_host not in _ALLOWED_HLS_BASE_HOSTS:
+        return (*_ALLOWED_HLS_BASE_HOSTS, origin_host)
+    return _ALLOWED_HLS_BASE_HOSTS
+
+
+def _is_allowed_hls_url(url: str) -> bool:
+    """Strict allowlist for AniLiberty HLS CDN hosts (HTTPS only, no credentials/ports)."""
+    parsed = urlsplit(url)
+    if parsed.scheme != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.port not in (None, 443):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    return any(
+        host == allowed or host.endswith(f".{allowed}") for allowed in _allowed_hls_hosts()
+    )
+
+
+def _sign_hls_proxy_url(url: str) -> str:
+    key = get_settings().session_secret_key.encode()
+    return hmac.new(key, f"hls-proxy:{url}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _verify_hls_proxy_sig(url: str, sig: str) -> bool:
+    if not sig:
+        return False
+    return hmac.compare_digest(_sign_hls_proxy_url(url), sig)
+
+
+def _hls_proxy_href(url: str) -> str:
+    return f"/anime/hls/proxy?url={quote(url, safe='')}&sig={_sign_hls_proxy_url(url)}"
+
+
+def _rewrite_m3u8(text: str, base_url: str) -> str:
+    """Rewrite playlist segment/key/map URIs to signed same-origin proxy URLs."""
+
+    def _replace_attr_uri(match: re.Match[str]) -> str:
+        resolved = urljoin(base_url, match.group(1))
+        if not _is_allowed_hls_url(resolved):
+            return match.group(0)
+        return f'URI="{_hls_proxy_href(resolved)}"'
+
+    out: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            out.append(raw_line)
+            continue
+        if line.startswith("#"):
+            out.append(_HLS_URI_ATTR_RE.sub(_replace_attr_uri, raw_line))
+            continue
+        resolved = urljoin(base_url, line)
+        if not _is_allowed_hls_url(resolved):
+            raise HTTPException(status_code=502, detail="Недопустимый адрес сегмента в плейлисте")
+        out.append(_hls_proxy_href(resolved))
+    return "\n".join(out) + "\n"
+
+
+async def _open_hls_upstream(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+) -> tuple[httpx.Response, str]:
+    current = url
+    for _ in range(_HLS_MAX_REDIRECTS + 1):
+        if not _is_allowed_hls_url(current):
+            raise HTTPException(status_code=502, detail="Недопустимый адрес HLS-потока")
+        try:
+            req = client.build_request("GET", current, headers=headers)
+            resp = await client.send(req, stream=True, follow_redirects=False)
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail="Не удалось загрузить HLS-поток") from exc
+        if resp.status_code in {301, 302, 303, 307, 308}:
+            location = resp.headers.get("location")
+            await resp.aclose()
+            if not location:
+                raise HTTPException(status_code=502, detail="Не удалось загрузить HLS-поток")
+            current = urljoin(current, location)
+            continue
+        if resp.status_code >= 400:
+            await resp.aclose()
+            raise HTTPException(status_code=502, detail="Не удалось загрузить HLS-поток")
+        return resp, current
+    raise HTTPException(status_code=502, detail="Слишком много перенаправлений HLS-потока")
+
+
+@router.get("/hls/proxy")
+async def anime_hls_proxy(
+    request: Request,
+    url: Annotated[str, Query()],
+    sig: Annotated[str, Query()] = "",
+) -> Response:
+    """Signed same-origin streaming proxy for AniLiberty HLS playlists and .ts segments.
+
+    Visitors whose ISP stalls/blocks direct connections to Cloudflare/Hetzner
+    (cache.libria.fun / cache-cloud*.libria.fun) fall back to this route automatically.
+    Protected by both a strict HTTPS *.libria.fun allowlist (checked on every redirect
+    hop) and an HMAC signature minted only by our own manifest endpoints.
+    """
+    if not _is_allowed_hls_url(url):
+        raise HTTPException(status_code=400, detail="Недопустимый адрес HLS-потока")
+    if not _verify_hls_proxy_sig(url, sig):
+        raise HTTPException(status_code=403, detail="Недействительная подпись HLS-потока")
+
+    pooled_client: httpx.AsyncClient | None = getattr(request.app.state, "hls_http_client", None)
+    owns_client = pooled_client is None
+    client = build_hls_proxy_http_client() if owns_client else pooled_client
+    assert client is not None
+
+    is_playlist_url = urlsplit(url).path.lower().endswith(".m3u8")
+    upstream_headers: dict[str, str] = {}
+    if not is_playlist_url:
+        upstream_headers["Accept-Encoding"] = "identity"
+        range_header = request.headers.get("range")
+        if range_header:
+            upstream_headers["Range"] = range_header
+
+    try:
+        upstream, final_url = await _open_hls_upstream(client, url, upstream_headers)
+    except BaseException:
+        if owns_client:
+            await client.aclose()
+        raise
+
+    raw_ct = upstream.headers.get("content-type", "")
+    ct_lower = raw_ct.split(";", 1)[0].strip().lower()
+    is_playlist = is_playlist_url or "mpegurl" in ct_lower
+
+    if is_playlist:
+        try:
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in upstream.aiter_bytes(chunk_size=_HLS_CHUNK_SIZE):
+                total += len(chunk)
+                if total > _HLS_MAX_PLAYLIST_BYTES:
+                    raise HTTPException(status_code=502, detail="Плейлист HLS слишком большой")
+                chunks.append(chunk)
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502, detail="Не удалось загрузить плейлист HLS"
+            ) from exc
+        finally:
+            await upstream.aclose()
+            if owns_client:
+                await client.aclose()
+        rewritten = _rewrite_m3u8(b"".join(chunks).decode("utf-8", errors="replace"), final_url)
+        return Response(
+            content=rewritten,
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "private, max-age=30", "X-Accel-Buffering": "no"},
+        )
+
+    out_headers: dict[str, str] = {
+        "Cache-Control": "private, max-age=300",
+        "X-Accel-Buffering": "no",
+    }
+    for header_name in ("content-length", "content-range", "accept-ranges"):
+        val = upstream.headers.get(header_name)
+        if val:
+            out_headers[header_name] = val
+
+    async def _stream_body() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in upstream.aiter_bytes(chunk_size=_HLS_CHUNK_SIZE):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            if owns_client:
+                await client.aclose()
+
+    return StreamingResponse(
+        _stream_body(),
+        status_code=upstream.status_code,
+        media_type=ct_lower or "video/mp2t",
+        headers=out_headers,
+    )
+
+
 @router.get("/schedule")
 async def anime_schedule(
     request: Request,
@@ -814,7 +1026,7 @@ _HLS_VARIANT_META: dict[str, tuple[int, str]] = {
 }
 
 
-def _build_master_m3u8(sources: list[tuple[str, str]]) -> str:
+def _build_master_m3u8(sources: list[tuple[str, str]], *, proxy: bool = False) -> str:
     """Build a minimal RFC 8216 master playlist uniting AniLiberty's per-quality streams."""
     lines = ["#EXTM3U", "#EXT-X-VERSION:3"]
     for label, url in sources:
@@ -822,12 +1034,16 @@ def _build_master_m3u8(sources: list[tuple[str, str]]) -> str:
         lines.append(
             f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={resolution},NAME="{label}"'
         )
-        lines.append(url)
+        lines.append(_hls_proxy_href(url) if proxy and _is_allowed_hls_url(url) else url)
     return "\n".join(lines) + "\n"
 
 
 @router.get("/{alias}/episodes/{episode_id}/master.m3u8")
-async def anime_episode_master_playlist(alias: str, episode_id: str) -> Response:
+async def anime_episode_master_playlist(
+    alias: str,
+    episode_id: str,
+    proxy: bool = False,
+) -> Response:
     """Virtual master HLS manifest enabling ABR ('Авто') in both hls.js and Safari."""
     episode = await get_episode(episode_id)
     if episode.release is not None and episode.release.alias != alias:
@@ -836,7 +1052,7 @@ async def anime_episode_master_playlist(alias: str, episode_id: str) -> Response
     if not sources:
         raise HTTPException(status_code=404, detail="HLS-потоки для серии недоступны")
     return Response(
-        content=_build_master_m3u8(sources),
+        content=_build_master_m3u8(sources, proxy=proxy),
         media_type="application/vnd.apple.mpegurl",
         headers={"Cache-Control": "no-store"},
     )

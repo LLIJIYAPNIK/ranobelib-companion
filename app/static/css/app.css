@@ -35110,6 +35110,13 @@ a.an-franchise__card:hover {
   color: var(--wn-text);
 }
 
+.an-player__error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 /* HUD */
 .an-player__hud {
   position: absolute;

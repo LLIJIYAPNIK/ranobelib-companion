@@ -48,6 +48,7 @@
   const errorBox = stage.querySelector('[data-role="ap-error"]');
   const errorText = stage.querySelector('[data-role="ap-error-text"]');
   const retryBtn = stage.querySelector('[data-role="ap-retry"]');
+  const errorProxyBtn = stage.querySelector('[data-role="ap-error-proxy"]');
   const playBtn = stage.querySelector('[data-role="ap-play"]');
   const muteBtn = stage.querySelector('[data-role="ap-mute"]');
   const volRange = stage.querySelector('[data-role="ap-volume"]');
@@ -61,6 +62,7 @@
   const rateList = stage.querySelector('[data-role="ap-rate-list"]');
   const autoSkipInput = stage.querySelector('[data-role="ap-autoskip"]');
   const autoNextInput = stage.querySelector('[data-role="ap-autonext-toggle"]');
+  const proxyInput = stage.querySelector('[data-role="ap-proxy-toggle"]');
   const pipBtn = stage.querySelector('[data-role="ap-pip"]');
   const theaterBtn = stage.querySelector('[data-role="ap-theater"]');
   const fsBtn = stage.querySelector('[data-role="ap-fullscreen"]');
@@ -89,6 +91,7 @@
       autoSkip: false,
       autoNext: true,
       theater: false,
+      proxy: false,
     };
     try {
       const saved = JSON.parse(window.localStorage.getItem(PREFS_KEY) || "{}");
@@ -109,6 +112,7 @@
         autoSkip: Boolean(saved.autoSkip),
         autoNext: saved.autoNext === undefined ? true : Boolean(saved.autoNext),
         theater: Boolean(saved.theater),
+        proxy: Boolean(saved.proxy && masterUrl),
       };
     } catch (_err) {
       return defaults;
@@ -186,19 +190,46 @@
   });
 
   // --- HLS engine ---------------------------------------------------------------------
+  const proxyMasterUrl = masterUrl
+    ? `${masterUrl}${masterUrl.includes("?") ? "&" : "?"}proxy=1`
+    : "";
+  const DIRECT_NETWORK_ERROR_DETAILS = new Set([
+    "manifestLoadError",
+    "manifestLoadTimeOut",
+    "levelLoadError",
+    "levelLoadTimeOut",
+    "fragLoadError",
+    "fragLoadTimeOut",
+    "keyLoadError",
+    "keyLoadTimeOut",
+  ]);
+
   let hls = null;
   let loadedMode = null; // "master" | quality label
   let currentAutoLabel = "";
   let networkRecovered = false;
+  let mediaErrorRecoveries = 0;
+  let directLoadFailures = 0;
+  let autoSwitchedToProxy = false;
   let pendingSeekTime = null;
+  let userWantsPlay = false;
+
+  function updateProxyControls() {
+    if (proxyInput) proxyInput.checked = Boolean(prefs.proxy);
+    if (errorProxyBtn) {
+      errorProxyBtn.hidden = !proxyMasterUrl;
+      errorProxyBtn.textContent = prefs.proxy ? "Попробовать прямой поток" : "Через прокси сервера";
+    }
+  }
 
   function updateQualityLabels() {
-    const label =
+    const baseLabel =
       prefs.quality === "auto"
         ? currentAutoLabel
           ? `Авто · ${currentAutoLabel}`
           : "Авто"
         : prefs.quality;
+    const label = prefs.proxy ? `${baseLabel} · прокси` : baseLabel;
     if (qualityBadge) qualityBadge.textContent = label;
     if (settingsTag) settingsTag.textContent = prefs.quality === "auto" ? "Авто" : prefs.quality;
     if (qualityList) {
@@ -211,6 +242,7 @@
         }
       });
     }
+    updateProxyControls();
   }
 
   function levelLabelFor(level) {
@@ -230,6 +262,7 @@
   function showError(msg) {
     if (spinner) spinner.hidden = true;
     if (errorText) errorText.textContent = msg;
+    updateProxyControls();
     if (errorBox) errorBox.hidden = false;
   }
 
@@ -242,30 +275,101 @@
     return found ? found.url : sources[0].url;
   }
 
+  function attemptPlay() {
+    if (video.readyState < 3 && spinner) spinner.hidden = false;
+    const p = video.play();
+    if (p && typeof p.catch === "function") {
+      p.catch((err) => {
+        if (spinner) spinner.hidden = true;
+        if (err && (err.name === "AbortError" || err.name === "NotAllowedError")) return;
+        console.warn("[anime-player] video.play() rejected:", err);
+      });
+    }
+  }
+
+  function switchToProxyFallback(reason) {
+    if (!proxyMasterUrl || prefs.proxy || autoSwitchedToProxy) return false;
+    autoSwitchedToProxy = true;
+    prefs.proxy = true;
+    savePrefs();
+    console.warn("[anime-player] Direct HLS failed, switching to server proxy:", reason);
+    showToast("Прямой поток недоступен — включён прокси сервера");
+    loadStream({
+      resumeTime: video.currentTime > 0 ? video.currentTime : pendingSeekTime,
+      autoPlay: userWantsPlay || !video.paused,
+    });
+    return true;
+  }
+
+  function setProxyMode(enabled) {
+    const next = Boolean(enabled && proxyMasterUrl);
+    if (prefs.proxy === next) return;
+    prefs.proxy = next;
+    savePrefs();
+    updateProxyControls();
+    showToast(next ? "Включён прокси сервера" : "Включён прямой поток");
+    loadStream({
+      resumeTime: video.currentTime > 0 ? video.currentTime : pendingSeekTime,
+      autoPlay: userWantsPlay || !video.paused,
+    });
+  }
+
   function loadStream({ resumeTime = null, autoPlay = false } = {}) {
     clearError();
     networkRecovered = false;
-    const useMaster = Boolean(masterUrl && sources.length > 1);
+    mediaErrorRecoveries = 0;
+    directLoadFailures = 0;
+
+    const usingProxy = Boolean(prefs.proxy && proxyMasterUrl);
+    const useMaster = Boolean(masterUrl && (usingProxy || sources.length > 1));
+    const activeMasterUrl = usingProxy ? proxyMasterUrl : masterUrl;
     const targetUrl =
-      prefs.quality === "auto" && useMaster
-        ? masterUrl
-        : useMaster && window.Hls && window.Hls.isSupported()
-          ? masterUrl
-          : findSourceUrl(prefs.quality);
+      usingProxy && activeMasterUrl
+        ? activeMasterUrl
+        : prefs.quality === "auto" && useMaster
+          ? activeMasterUrl
+          : useMaster && window.Hls && window.Hls.isSupported()
+            ? activeMasterUrl
+            : findSourceUrl(prefs.quality);
 
     if (window.Hls && window.Hls.isSupported()) {
       destroyHls();
       loadedMode = useMaster ? "master" : prefs.quality;
-      hls = new window.Hls({
-        enableWorker: true,
-        startLevel: -1,
-        capLevelToPlayerSize: false,
+      const hlsConfig = usingProxy
+        ? {
+            enableWorker: true,
+            startLevel: -1,
+            capLevelToPlayerSize: false,
+            manifestLoadingTimeOut: 12000,
+            levelLoadingTimeOut: 12000,
+            fragLoadingTimeOut: 18000,
+            fragLoadingMaxRetry: 2,
+          }
+        : {
+            enableWorker: true,
+            startLevel: -1,
+            capLevelToPlayerSize: false,
+            manifestLoadingTimeOut: 8000,
+            levelLoadingTimeOut: 8000,
+            fragLoadingTimeOut: 9000,
+            manifestLoadingMaxRetry: 1,
+            levelLoadingMaxRetry: 1,
+            fragLoadingMaxRetry: 1,
+          };
+
+      const instance = new window.Hls(hlsConfig);
+      hls = instance;
+
+      instance.on(window.Hls.Events.MEDIA_ATTACHED, () => {
+        if (hls !== instance) return;
+        instance.loadSource(targetUrl);
       });
 
-      hls.on(window.Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+      instance.on(window.Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+        if (hls !== instance) return;
         if (useMaster && prefs.quality !== "auto" && Array.isArray(data.levels)) {
           const idx = data.levels.findIndex((lv) => levelLabelFor(lv) === prefs.quality);
-          if (idx >= 0) hls.currentLevel = idx;
+          if (idx >= 0) instance.currentLevel = idx;
         }
         const target = resumeTime ?? pendingSeekTime;
         if (target !== null && target > 0) {
@@ -273,36 +377,63 @@
           pendingSeekTime = null;
         }
         video.playbackRate = prefs.rate;
-        if (autoPlay) {
-          video.play().catch(() => {});
+        if (autoPlay || userWantsPlay) {
+          attemptPlay();
         }
       });
 
-      hls.on(window.Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
-        const level = hls?.levels?.[data.level];
+      instance.on(window.Hls.Events.FRAG_LOADED, () => {
+        directLoadFailures = 0;
+      });
+
+      instance.on(window.Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
+        if (hls !== instance) return;
+        const level = instance.levels?.[data.level];
         currentAutoLabel = levelLabelFor(level);
         updateQualityLabels();
       });
 
-      hls.on(window.Hls.Events.ERROR, (_evt, data) => {
+      instance.on(window.Hls.Events.ERROR, (_evt, data) => {
+        if (hls !== instance) return;
+        const isNetErr = data.type === window.Hls.ErrorTypes.NETWORK_ERROR;
+
+        if (!usingProxy && isNetErr && DIRECT_NETWORK_ERROR_DETAILS.has(data.details)) {
+          directLoadFailures += 1;
+          if (data.fatal || directLoadFailures >= 2) {
+            if (switchToProxyFallback(data.details)) return;
+          }
+        }
+
         if (!data.fatal) return;
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && !networkRecovered) {
-          networkRecovered = true;
-          hls.startLoad();
+
+        console.warn("[anime-player] Fatal HLS error:", data.type, data.details, data.response);
+
+        if (isNetErr) {
+          if (!usingProxy && switchToProxyFallback(data.details)) return;
+          if (!networkRecovered) {
+            networkRecovered = true;
+            instance.startLoad();
+            return;
+          }
+        }
+
+        if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaErrorRecoveries < 2) {
+          mediaErrorRecoveries += 1;
+          instance.recoverMediaError();
           return;
         }
-        if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-          return;
-        }
+
         showError("Не удалось загрузить HLS-поток. Проверьте соединение и попробуйте снова.");
       });
 
-      hls.loadSource(targetUrl);
-      hls.attachMedia(video);
+      instance.attachMedia(video);
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      loadedMode = prefs.quality;
-      const url = prefs.quality === "auto" && masterUrl ? masterUrl : findSourceUrl(prefs.quality);
+      loadedMode = usingProxy ? "master" : prefs.quality;
+      const url = usingProxy
+        ? proxyMasterUrl
+        : prefs.quality === "auto" && masterUrl
+          ? masterUrl
+          : findSourceUrl(prefs.quality);
       video.src = url;
       const onLoaded = () => {
         const target = resumeTime ?? pendingSeekTime;
@@ -311,7 +442,7 @@
           pendingSeekTime = null;
         }
         video.playbackRate = prefs.rate;
-        if (autoPlay) video.play().catch(() => {});
+        if (autoPlay || userWantsPlay) attemptPlay();
       };
       video.addEventListener("loadedmetadata", onLoaded, { once: true });
     } else {
@@ -349,16 +480,35 @@
 
   if (retryBtn) {
     retryBtn.addEventListener("click", () => {
+      userWantsPlay = true;
       loadStream({ resumeTime: video.currentTime || 0, autoPlay: true });
     });
   }
+
+  if (errorProxyBtn) {
+    errorProxyBtn.addEventListener("click", () => {
+      userWantsPlay = true;
+      setProxyMode(!prefs.proxy);
+    });
+  }
+
+  video.addEventListener("error", () => {
+    if (!hls && !prefs.proxy && proxyMasterUrl) {
+      if (switchToProxyFallback("native-video-error")) return;
+    }
+    if (!hls) {
+      showError("Не удалось воспроизвести видеопоток.");
+    }
+  });
 
   // --- Playback controls --------------------------------------------------------------
   function togglePlay() {
     cancelAutoNext();
     if (video.paused || video.ended) {
-      video.play().catch(() => {});
+      userWantsPlay = true;
+      attemptPlay();
     } else {
+      userWantsPlay = false;
       video.pause();
     }
   }
@@ -732,6 +882,14 @@
       autoNextInput.addEventListener("change", () => {
         prefs.autoNext = autoNextInput.checked;
         savePrefs();
+      });
+    }
+
+    if (proxyInput) {
+      proxyInput.checked = Boolean(prefs.proxy);
+      proxyInput.disabled = !proxyMasterUrl;
+      proxyInput.addEventListener("change", () => {
+        setProxyMode(proxyInput.checked);
       });
     }
     updateQualityLabels();

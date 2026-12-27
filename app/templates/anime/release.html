@@ -114,7 +114,10 @@
 
         <div class="an-player__error" data-role="ap-error" role="alert" hidden>
           <p class="an-player__error-text" data-role="ap-error-text">Не удалось загрузить видеопоток.</p>
-          <button type="button" class="wn-btn wn-btn--primary" data-role="ap-retry">Повторить</button>
+          <div class="an-player__error-actions">
+            <button type="button" class="wn-btn wn-btn--primary" data-role="ap-retry">Повторить</button>
+            <button type="button" class="wn-btn wn-btn--secondary" data-role="ap-error-proxy">Через прокси сервера</button>
+          </div>
         </div>
 
         <div class="an-player__hud" data-role="ap-hud">
@@ -229,6 +232,10 @@
               <label class="an-player__switch">
                 <span>Автопереход на следующую серию</span>
                 <input type="checkbox" data-role="ap-autonext-toggle">
+              </label>
+              <label class="an-player__switch">
+                <span>Прокси через сервер</span>
+                <input type="checkbox" data-role="ap-proxy-toggle">
               </label>
             </div>
           </div>
