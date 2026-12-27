@@ -120,3 +120,44 @@ def test_missing_session_secret_key_raises_in_production(monkeypatch) -> None:
         get_settings()
 
     get_settings.cache_clear()
+
+
+# --- Wave 42, PR 371: AniLiberty settings ---------------------------------------------
+
+
+def test_aniliberty_settings_defaults(monkeypatch) -> None:
+    monkeypatch.delenv("ANILIBERTY_BASE_URL", raising=False)
+    monkeypatch.delenv("ANILIBERTY_CACHE_TTL_SECONDS", raising=False)
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.aniliberty_base_url is None
+    assert settings.aniliberty_cache_ttl == 30 * 60
+
+    get_settings.cache_clear()
+
+
+def test_aniliberty_settings_reads_env(monkeypatch) -> None:
+    monkeypatch.setenv("ANILIBERTY_BASE_URL", "https://anilibria.top/api/v1")
+    monkeypatch.setenv("ANILIBERTY_CACHE_TTL_SECONDS", "120")
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.aniliberty_base_url == "https://anilibria.top/api/v1"
+    assert settings.aniliberty_cache_ttl == 120.0
+
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("raw", ["not-a-number", "-5"])
+def test_aniliberty_cache_ttl_invalid_falls_back_to_default(monkeypatch, raw: str) -> None:
+    monkeypatch.setenv("ANILIBERTY_CACHE_TTL_SECONDS", raw)
+    get_settings.cache_clear()
+
+    settings = get_settings()
+
+    assert settings.aniliberty_cache_ttl == 30 * 60
+
+    get_settings.cache_clear()
