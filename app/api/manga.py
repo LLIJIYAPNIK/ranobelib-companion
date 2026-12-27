@@ -8,14 +8,17 @@ from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from mangalib import Chapter, ChapterBranch, Title, Volume
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from mangalib import Chapter, ChapterBranch, Page, Title, Volume
 
 from app.services.manga import (
     MangaCatalogReferences,
     cover_url,
+    download_manga_page,
     get_manga_catalog_references,
+    get_manga_chapter,
+    get_manga_chapter_with_context,
     get_manga_info_and_toc,
     is_webtoon_type,
     list_manga_catalog,
@@ -585,4 +588,227 @@ async def manga_title_page(request: Request, slug_url: str) -> HTMLResponse:
             "first_open": first_open,
             "relation_groups": _relation_groups_for_manga(related),
         },
+    )
+
+
+def _detect_image_media_type(data: bytes) -> str:
+    """Detect real image MIME type from magic bytes (compress server may send JPEG for .png)."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[4:8] == b"ftyp" and b"avif" in data[8:16]:
+        return "image/avif"
+    return "application/octet-stream"
+
+
+def _page_proxy_href(
+    slug_url: str,
+    volume: str,
+    number: str,
+    page_number: int,
+    *,
+    branch_id: int | None = None,
+    server: str | None = None,
+) -> str:
+    slug_q = quote(slug_url, safe="")
+    vol_q = quote(volume, safe="")
+    num_q = quote(number, safe="")
+    base = f"/manga/{slug_q}/chapters/{vol_q}/{num_q}/pages/{page_number}"
+    params: list[tuple[str, str]] = []
+    if branch_id is not None:
+        params.append(("branch_id", str(branch_id)))
+    if server is not None:
+        params.append(("server", server))
+    return f"{base}?{urlencode(params)}" if params else base
+
+
+def _chapter_data_href(
+    slug_url: str, volume: str, number: str, *, branch_id: int | None = None
+) -> str:
+    slug_q = quote(slug_url, safe="")
+    vol_q = quote(volume, safe="")
+    num_q = quote(number, safe="")
+    base = f"/manga/{slug_q}/chapters/{vol_q}/{num_q}/data"
+    return f"{base}?branch_id={branch_id}" if branch_id is not None else base
+
+
+def _find_adjacent_open_chapters(
+    slug_url: str,
+    volumes: list[Volume],
+    current_volume: str,
+    current_number: str,
+) -> tuple[MangaChapterItem | None, MangaChapterItem | None, list[MangaChapterItem]]:
+    vol_items = _build_manga_volumes(slug_url, volumes)
+    flat = [ch for vol in vol_items for ch in vol.chapters]
+    idx = next(
+        (
+            i
+            for i, ch in enumerate(flat)
+            if ch.volume == current_volume and ch.number == current_number
+        ),
+        None,
+    )
+    if idx is None:
+        return None, None, flat
+    prev_ch = next((flat[i] for i in range(idx - 1, -1, -1) if flat[i].is_open), None)
+    next_ch = next((flat[i] for i in range(idx + 1, len(flat)) if flat[i].is_open), None)
+    return prev_ch, next_ch, flat
+
+
+def _serialize_reader_pages(
+    slug_url: str,
+    volume: str,
+    number: str,
+    pages: list[Page],
+    *,
+    branch_id: int | None = None,
+) -> list[dict[str, object]]:
+    serialized: list[dict[str, object]] = []
+    for p in pages:
+        w = p.width or 0
+        h = p.height or 0
+        serialized.append(
+            {
+                "number": p.number,
+                "url": _page_proxy_href(slug_url, volume, number, p.number, branch_id=branch_id),
+                "thumb_url": _page_proxy_href(
+                    slug_url, volume, number, p.number, branch_id=branch_id, server="crop"
+                ),
+                "width": w,
+                "height": h,
+                "is_spread": bool(w > 0 and h > 0 and w > h * 1.15),
+            }
+        )
+    return serialized
+
+
+@router.get("/{slug_url}/chapters/{volume}/{number}")
+async def manga_chapter_reader(
+    request: Request,
+    slug_url: str,
+    volume: int,
+    number: str,
+    branch_id: int | None = None,
+    page: Annotated[int | None, Query(ge=1)] = None,
+) -> HTMLResponse:
+    """Advanced mobile-first & desktop manga reader."""
+    title, volumes, chapter = await get_manga_chapter_with_context(
+        slug_url, volume, number, branch_id=branch_id
+    )
+    prev_ch, next_ch, flat_chapters = _find_adjacent_open_chapters(
+        title.slug_url, volumes, chapter.volume, chapter.number
+    )
+    pages = _serialize_reader_pages(
+        title.slug_url, chapter.volume, chapter.number, chapter.pages, branch_id=branch_id
+    )
+    webtoon = is_webtoon_type(title)
+    main_name = title.rus_name or title.name
+    next_data_url = (
+        _chapter_data_href(title.slug_url, next_ch.volume, next_ch.number)
+        if next_ch is not None
+        else ""
+    )
+    initial_page = min(page, len(pages)) if (page and pages) else 1
+
+    return templates.TemplateResponse(
+        request,
+        "manga/reader.html",
+        {
+            "active_nav": "manga",
+            "title": title,
+            "main_name": main_name,
+            "chapter": chapter,
+            "branch_id": branch_id,
+            "pages": pages,
+            "pages_json": _json_dumps_safe(pages),
+            "prev_chapter": prev_ch,
+            "next_chapter": next_ch,
+            "next_data_url": next_data_url,
+            "toc_chapters": [ch for ch in flat_chapters if ch.is_open],
+            "default_mode": "webtoon" if webtoon else "paged",
+            "default_direction": "ltr" if webtoon else "rtl",
+            "initial_page": initial_page,
+            "title_href": f"/manga/{quote(title.slug_url, safe='')}",
+        },
+    )
+
+
+def _json_dumps_safe(value: object) -> str:
+    import json
+
+    return json.dumps(value, ensure_ascii=False)
+
+
+@router.get("/{slug_url}/chapters/{volume}/{number}/data")
+async def manga_chapter_data(
+    slug_url: str,
+    volume: int,
+    number: str,
+    branch_id: int | None = None,
+) -> JSONResponse:
+    """JSON chapter payload for seamless next-chapter loading in Webtoon mode."""
+    title, volumes, chapter = await get_manga_chapter_with_context(
+        slug_url, volume, number, branch_id=branch_id
+    )
+    _, next_ch, _ = _find_adjacent_open_chapters(
+        title.slug_url, volumes, chapter.volume, chapter.number
+    )
+    pages = _serialize_reader_pages(
+        title.slug_url, chapter.volume, chapter.number, chapter.pages, branch_id=branch_id
+    )
+    return JSONResponse(
+        {
+            "slug_url": title.slug_url,
+            "volume": chapter.volume,
+            "number": chapter.number,
+            "name": chapter.name or "",
+            "chapter_url": _chapter_href(title.slug_url, chapter.volume, chapter.number, branch_id),
+            "next_url": next_ch.href if next_ch is not None else "",
+            "next_label": (
+                f"Том {next_ch.volume} · Глава {next_ch.number}" if next_ch is not None else ""
+            ),
+            "next_data_url": (
+                _chapter_data_href(title.slug_url, next_ch.volume, next_ch.number)
+                if next_ch is not None
+                else ""
+            ),
+            "pages": pages,
+        }
+    )
+
+
+_ALLOWED_PAGE_SERVERS = frozenset({"crop"})
+
+
+@router.get("/{slug_url}/chapters/{volume}/{number}/pages/{page_number}")
+async def manga_chapter_page_image(
+    slug_url: str,
+    volume: int,
+    number: str,
+    page_number: int,
+    branch_id: int | None = None,
+    server: str | None = None,
+) -> Response:
+    """Same-origin proxy for a single manga page image via ``MangaLib.download_page()``.
+
+    Handles mangalib.me's Referer checks, DDoS-Guard fallback across image servers,
+    429 pacing, strict CSP, and ISP reachability without exposing an open URL proxy.
+    """
+    if server is not None and server not in _ALLOWED_PAGE_SERVERS:
+        raise HTTPException(status_code=400, detail="Недопустимый сервер изображений")
+    chapter = await get_manga_chapter(slug_url, volume, number, branch_id=branch_id)
+    target = next((p for p in chapter.pages if p.number == page_number), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Страница не найдена")
+    image_bytes = await download_manga_page(slug_url, target, server=server)
+    media_type = _detect_image_media_type(image_bytes)
+    return Response(
+        content=image_bytes,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
     )
