@@ -854,6 +854,19 @@ wheels = [
 ]
 
 [[package]]
+name = "py-aniliberty"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/85/a8/e4319e554a901a538c1c310804ac914cf5d041be3a931118ec1b4fcebe9c/py_aniliberty-1.0.0.tar.gz", hash = "sha256:931485bbdae1db1ea3e2d2f177f25ab77337fe870384e7fceced4921a1279673", size = 57329, upload-time = "2026-10-16T20:13:05.484Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/35/2a/46f8539553c7544593ebacbf250027fa897ff165d9e75d0e7d53d5404073/py_aniliberty-1.0.0-py3-none-any.whl", hash = "sha256:8c6580e5b243e4bbb05c571715e8c95fa49f93d056c8c0587511d6f6d6ab0b01", size = 82979, upload-time = "2026-10-16T20:13:04.233Z" },
+]
+
+[[package]]
 name = "pycparser"
 version = "3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1084,6 +1097,7 @@ dependencies = [
     { name = "markdown-it-py" },
     { name = "nh3" },
     { name = "psycopg", extra = ["binary", "pool"] },
+    { name = "py-aniliberty" },
     { name = "python-multipart" },
     { name = "ranobelib-python-sdk" },
     { name = "tzdata" },
@@ -1106,6 +1120,7 @@ requires-dist = [
     { name = "markdown-it-py", specifier = ">=4.2.0" },
     { name = "nh3", specifier = ">=0.3.6" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2.0" },
+    { name = "py-aniliberty", specifier = ">=1.0.0" },
     { name = "python-multipart", specifier = ">=0.0.32" },
     { name = "ranobelib-python-sdk", specifier = ">=1.0.0" },
     { name = "tzdata", specifier = ">=2026.3" },
