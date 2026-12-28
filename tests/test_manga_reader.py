@@ -145,3 +145,82 @@ def test_manga_reader_js_contracts() -> None:
     assert "mg:pagechange" in js
     assert "root._mangaReader =" in js
     assert "readAsDataURL" not in js
+
+
+def test_reader_preserves_selected_branch_id_across_adjacent_chapters_and_seamless_data() -> None:
+    from datetime import UTC, datetime
+
+    from mangalib import ChapterBranch, RestrictedView
+    from mangalib.models import ChapterUser, Team
+
+    def _br(branch_id: int, name: str, *, is_open: bool = True) -> ChapterBranch:
+        return ChapterBranch(
+            id=branch_id,
+            branch_id=branch_id,
+            created_at=datetime(2026, 10, 1, tzinfo=UTC),
+            teams=[
+                Team(
+                    id=branch_id,
+                    name=name,
+                    slug=f"t-{branch_id}",
+                    slug_url=f"{branch_id}--t",
+                )
+            ],
+            user=ChapterUser(id=branch_id, username=f"u{branch_id}"),
+            restricted_view=None if is_open else RestrictedView(is_open=False),
+        )
+
+    volumes = [
+        Volume(
+            number="1",
+            chapters=[
+                Chapter(
+                    id=1,
+                    volume="1",
+                    number="1",
+                    branches=[_br(24030, "Team A"), _br(24029, "Team B")],
+                ),
+                Chapter(
+                    id=2,
+                    volume="1",
+                    number="2",
+                    branches=[_br(24030, "Team A"), _br(24029, "Team B")],
+                ),
+                Chapter(
+                    id=3,
+                    volume="1",
+                    number="3",
+                    branches=[
+                        _br(24030, "Team A", is_open=False),
+                        _br(24029, "Team B"),
+                        _br(24031, "Team C"),
+                    ],
+                ),
+            ],
+        )
+    ]
+
+    with patch(
+        "app.api.manga.get_manga_chapter_with_context",
+        AsyncMock(return_value=(_manga_title(type_name="Манхва"), volumes, _sample_chapter())),
+    ):
+        resp = client.get("/manga/7965--chainsaw-man/chapters/1/1?branch_id=24030")
+        data_resp = client.get("/manga/7965--chainsaw-man/chapters/1/1/data?branch_id=24030")
+
+    assert resp.status_code == 200
+    html = resp.text
+    # Next chapter (ch 2) has open branch 24030 -> preserved on both href and seamless data URL
+    assert 'data-next-url="/manga/7965--chainsaw-man/chapters/1/2?branch_id=24030"' in html
+    assert (
+        'data-next-data-url="/manga/7965--chainsaw-man/chapters/1/2/data?branch_id=24030"'
+        in html
+    )
+    # Ch 3 has branch 24030 closed and two other open branches -> must NOT blindly carry 24030
+    assert 'href="/manga/7965--chainsaw-man/chapters/1/3"' in html
+    assert "chapters/1/3?branch_id=24030" not in html
+
+    assert data_resp.status_code == 200
+    body = data_resp.json()
+    assert body["chapter_url"] == "/manga/7965--chainsaw-man/chapters/1/1?branch_id=24030"
+    assert body["next_url"] == "/manga/7965--chainsaw-man/chapters/1/2?branch_id=24030"
+    assert body["next_data_url"] == "/manga/7965--chainsaw-man/chapters/1/2/data?branch_id=24030"

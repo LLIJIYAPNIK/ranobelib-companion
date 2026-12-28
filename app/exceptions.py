@@ -194,9 +194,13 @@ async def _handle_aniliberty_error(request: Request, exc: AniLibertyError) -> Re
 
 
 async def _handle_ranobelib_error(request: Request, exc: RanobeLibError) -> Response:
-    logger.warning(
-        "%s on %s %s", type(exc).__name__, request.method, request.url.path, exc_info=exc
-    )
+    if isinstance(exc, (MultipleTranslationsError, MultipleTitleTranslationsError)):
+        # Expected user-facing choice (409 -> "Выберите перевод"), not an application failure.
+        logger.info("%s on %s %s", type(exc).__name__, request.method, request.url.path)
+    else:
+        logger.warning(
+            "%s on %s %s", type(exc).__name__, request.method, request.url.path, exc_info=exc
+        )
     error = build_error_response(exc)
     if _wants_html(request):
         if isinstance(exc, MultipleTranslationsError):
