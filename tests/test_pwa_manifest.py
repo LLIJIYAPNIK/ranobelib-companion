@@ -122,10 +122,15 @@ def test_robots_txt_blocks_ai_scrapers_and_export_endpoints() -> None:
     body = response.text
     for expected in (
         "User-agent: GPTBot",
+        "User-agent: ElevenlabsCrawler",
         "User-agent: Reflectionbot",
+        "User-agent: SemrushBot",
         "Disallow: /*/export",
         "Disallow: /*/download/",
         "Disallow: /manga/*/pages/",
+        "Disallow: /catalog?*",
+        "Disallow: /manga?*",
+        "Disallow: /anime?*",
     ):
         assert expected in body
     assert "admin" not in body.lower()

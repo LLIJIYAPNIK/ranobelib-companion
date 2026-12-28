@@ -133,7 +133,16 @@ ROBOTS_TXT = """\
 User-agent: GPTBot
 Disallow: /
 
+User-agent: ElevenlabsCrawler
+Disallow: /
+
 User-agent: Reflectionbot
+Disallow: /
+
+User-agent: SemrushBot
+Disallow: /
+
+User-agent: AhrefsBot
 Disallow: /
 
 User-agent: Bytespider
@@ -148,11 +157,20 @@ Disallow: /
 User-agent: Amazonbot
 Disallow: /
 
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+User-agent: PerplexityBot
+Disallow: /
+
 User-agent: *
 Disallow: /*/export
 Disallow: /*/download/
 Disallow: /manga/*/pages/
 Disallow: /offline/
+Disallow: /catalog?*
+Disallow: /manga?*
+Disallow: /anime?*
 """
 
 
