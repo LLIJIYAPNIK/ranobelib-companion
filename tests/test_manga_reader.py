@@ -224,3 +224,39 @@ def test_reader_preserves_selected_branch_id_across_adjacent_chapters_and_seamle
     assert body["chapter_url"] == "/manga/7965--chainsaw-man/chapters/1/1?branch_id=24030"
     assert body["next_url"] == "/manga/7965--chainsaw-man/chapters/1/2?branch_id=24030"
     assert body["next_data_url"] == "/manga/7965--chainsaw-man/chapters/1/2/data?branch_id=24030"
+
+
+def test_reader_exposes_ai_panels_and_guided_view_elements() -> None:
+    panels_map = {"1": [[0.5, 0.0, 0.48, 0.45], [0.02, 0.0, 0.46, 0.45]]}
+    with (
+        patch(
+            "app.api.manga.get_manga_chapter_with_context",
+            AsyncMock(return_value=(_manga_title(), _sample_volumes(), _sample_chapter())),
+        ),
+        patch("app.api.manga._load_chapter_panels", AsyncMock(return_value=panels_map)),
+    ):
+        resp = client.get("/manga/7965--chainsaw-man/chapters/1/1")
+        data_resp = client.get("/manga/7965--chainsaw-man/chapters/1/1/data")
+
+    assert resp.status_code == 200
+    html = resp.text
+    assert 'data-has-ai-panels="1"' in html
+    assert "✨ Плавная" in html
+    assert 'data-role="mr-minimap"' in html
+    assert 'data-role="mr-panel-dots"' in html
+    assert 'data-role="mr-spotlight-toggle"' in html
+    assert 'data-role="mr-overview-first-toggle"' in html
+
+    assert data_resp.status_code == 200
+    body = data_resp.json()
+    assert body["has_ai_panels"] is True
+    assert body["pages"][0]["panels"] == panels_map["1"]
+
+    js = (ROOT / "app/static/js/manga-reader.js").read_text(encoding="utf-8")
+    for token in (
+        "isAiGuidedActive",
+        "rebuildMinimapForPage",
+        "ensureSpotlightOverlay",
+        "overviewFirst",
+    ):
+        assert token in js

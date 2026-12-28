@@ -160,6 +160,22 @@ def test_manga_title_page_shows_large_title_export_hint() -> None:
     assert "60 гл." in response.text
 
 
+def test_manga_title_page_shows_guided_reading_badge_when_panels_exist() -> None:
+    with (
+        patch(
+            "app.api.manga.get_manga_info_and_toc",
+            AsyncMock(return_value=(_sample_manga_title(), _sample_volumes())),
+        ),
+        patch("app.api.manga.manga_relations", AsyncMock(return_value=TitleRelations())),
+        patch("app.api.manga._has_title_panels", AsyncMock(return_value=True)),
+    ):
+        response = client.get("/manga/7965--chainsaw-man")
+
+    assert response.status_code == 200
+    assert 'data-role="manga-guided-badge"' in response.text
+    assert "Плавное чтение" in response.text
+
+
 def test_manga_title_page_404_on_not_found() -> None:
     with (
         patch(

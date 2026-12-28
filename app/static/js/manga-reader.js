@@ -7,6 +7,8 @@
   const PREFS_KEY = "wn_manga_reader_prefs_v1";
   const mobileQuery = window.matchMedia("(max-width: 767px)");
   const wideQuery = window.matchMedia("(min-width: 900px)");
+  const desktopMinimapQuery = window.matchMedia("(min-width: 1024px)");
+  const hasAiPanelsChapter = root.dataset.hasAiPanels === "1";
 
   const initialPages = (() => {
     try {
@@ -45,7 +47,15 @@
   const tocBtn = root.querySelector('[data-role="mr-toc-btn"]');
   const tocContent = root.querySelector('[data-role="mr-toc-content"]');
   const tapPanQuickBtn = root.querySelector('[data-role="mr-tappan-quick"]');
+  const minimapQuickBtn = root.querySelector('[data-role="mr-minimap-quick"]');
   const autoScrollQuickBtn = root.querySelector('[data-role="mr-autoscroll-quick"]');
+  const panelDotsEl = root.querySelector('[data-role="mr-panel-dots"]');
+  const minimapEl = root.querySelector('[data-role="mr-minimap"]');
+  const minimapImg = root.querySelector('[data-role="mr-minimap-img"]');
+  const minimapSvg = root.querySelector('[data-role="mr-minimap-svg"]');
+  const minimapChips = root.querySelector('[data-role="mr-minimap-chips"]');
+  const minimapCount = root.querySelector('[data-role="mr-minimap-count"]');
+  const overviewBtn = root.querySelector('[data-role="mr-overview-btn"]');
 
   const modeChips = root.querySelector('[data-role="mr-mode-chips"]');
   const dirGroup = root.querySelector('[data-role="mr-dir-group"]');
@@ -57,6 +67,8 @@
   const speedRange = root.querySelector('[data-role="mr-autoscroll-speed"]');
   const speedValEl = root.querySelector('[data-role="mr-speed-val"]');
   const tapPanToggle = root.querySelector('[data-role="mr-tappan-toggle"]');
+  const spotlightToggle = root.querySelector('[data-role="mr-spotlight-toggle"]');
+  const overviewFirstToggle = root.querySelector('[data-role="mr-overview-first-toggle"]');
   const warmToggle = root.querySelector('[data-role="mr-warm-toggle"]');
   const seamlessToggle = root.querySelector('[data-role="mr-seamless-toggle"]');
   const gapToggle = root.querySelector('[data-role="mr-gap-toggle"]');
@@ -68,6 +80,9 @@
       direction: defaultDirection,
       fit: "width",
       tapPan: false,
+      spotlight: true,
+      overviewFirst: false,
+      minimap: true,
       brightness: 100,
       warm: false,
       autoScrollSpeed: 2,
@@ -99,6 +114,9 @@
         direction,
         fit,
         tapPan: Boolean(saved.tapPan),
+        spotlight: saved.spotlight === undefined ? true : Boolean(saved.spotlight),
+        overviewFirst: Boolean(saved.overviewFirst),
+        minimap: saved.minimap === undefined ? true : Boolean(saved.minimap),
         brightness,
         warm: Boolean(saved.warm),
         autoScrollSpeed,
@@ -328,12 +346,230 @@
     ];
   }
 
-  function applyFrameTransform() {
+  function hasAiPanels(sheet) {
+    return (
+      Array.isArray(sheet) &&
+      sheet.length === 1 &&
+      Array.isArray(sheet[0]?.panels) &&
+      sheet[0].panels.length > 0
+    );
+  }
+
+  function isAiGuidedActive(sheet = sheets[currentSheetIdx]) {
+    return effectiveMode() !== "webtoon" && prefs.tapPan && hasAiPanels(sheet);
+  }
+
+  function ensureSpotlightOverlay(slot) {
+    let svg = slot.querySelector(".mg-spotlight-svg");
+    if (svg) return svg;
+    const ns = "http://www.w3.org/2000/svg";
+    svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "mg-spotlight-svg");
+    svg.setAttribute("viewBox", "0 0 1000 1000");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.innerHTML =
+      '<defs><mask id="mgSpotMask"><rect x="0" y="0" width="1000" height="1000" fill="white"/>' +
+      '<rect data-role="mg-spot-hole" x="0" y="0" width="1000" height="1000" rx="8" fill="black"/>' +
+      '</mask></defs>' +
+      '<rect class="mg-spotlight-svg__shade" data-role="mg-spot-shade" x="0" y="0" width="1000" height="1000" fill="rgba(8,9,14,0.72)" mask="url(#mgSpotMask)"/>' +
+      '<rect class="mg-spotlight-svg__ring" data-role="mg-spot-ring" x="0" y="0" width="1000" height="1000" rx="8" hidden/>';
+    slot.appendChild(svg);
+    return svg;
+  }
+
+  function syncGuidedDotsAndMinimap(page) {
+    const panels = Array.isArray(page?.panels) ? page.panels : [];
+    const active = isAiGuidedActive();
+
+    if (panelDotsEl) {
+      panelDotsEl.hidden = !active || panels.length <= 1;
+      if (!panelDotsEl.hidden) {
+        panelDotsEl.innerHTML = "";
+        panels.forEach((_, idx) => {
+          const dot = document.createElement("button");
+          dot.type = "button";
+          dot.className =
+            "mg-panel-dot" +
+            (idx === panStep ? " is-active" : panStep >= 0 && idx < panStep ? " is-done" : "");
+          dot.title = `Кадр ${idx + 1}`;
+          dot.addEventListener("click", (e) => {
+            e.stopPropagation();
+            panStep = idx;
+            applyFrameTransform();
+          });
+          panelDotsEl.appendChild(dot);
+        });
+      }
+    }
+
+    const showMinimapBtn = active && desktopMinimapQuery.matches;
+    if (minimapQuickBtn) {
+      minimapQuickBtn.hidden = !showMinimapBtn;
+      minimapQuickBtn.classList.toggle("is-active", prefs.minimap);
+      minimapQuickBtn.setAttribute("aria-pressed", prefs.minimap ? "true" : "false");
+    }
+    if (minimapEl) {
+      minimapEl.hidden = !(showMinimapBtn && prefs.minimap);
+    }
+    if (minimapSvg) {
+      minimapSvg.querySelectorAll("rect").forEach((r, idx) => {
+        r.classList.toggle("is-active", idx === panStep);
+      });
+    }
+    if (minimapChips) {
+      minimapChips.querySelectorAll("button").forEach((btn, idx) => {
+        btn.classList.toggle("is-active", idx === panStep);
+      });
+    }
+  }
+
+  function rebuildMinimapForPage(page) {
+    if (!minimapEl || !minimapSvg || !minimapChips || !minimapImg) return;
+    const panels = Array.isArray(page?.panels) ? page.panels : [];
+    if (!panels.length) {
+      minimapSvg.innerHTML = "";
+      minimapChips.innerHTML = "";
+      return;
+    }
+    minimapImg.src = page.url;
+    if (minimapCount) minimapCount.textContent = `${panels.length} кадр.`;
+    minimapSvg.innerHTML = "";
+    minimapChips.innerHTML = "";
+    const ns = "http://www.w3.org/2000/svg";
+    panels.forEach(([x, y, w, h], idx) => {
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("class", "mg-minimap__rect");
+      rect.setAttribute("x", (x * 1000).toFixed(1));
+      rect.setAttribute("y", (y * 1000).toFixed(1));
+      rect.setAttribute("width", (w * 1000).toFixed(1));
+      rect.setAttribute("height", (h * 1000).toFixed(1));
+      rect.addEventListener("click", (e) => {
+        e.stopPropagation();
+        panStep = idx;
+        applyFrameTransform();
+      });
+      minimapSvg.appendChild(rect);
+
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "mg-minimap__chip hm-num";
+      chip.textContent = String(idx + 1);
+      chip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        panStep = idx;
+        applyFrameTransform();
+      });
+      minimapChips.appendChild(chip);
+    });
+  }
+
+  function applyFrameTransform({ instant = false } = {}) {
     if (!frameEl) return;
     const mode = effectiveMode();
-    if (mode !== "webtoon" && prefs.tapPan && sheets[currentSheetIdx]) {
-      const zones = tapPanZonesFor(sheets[currentSheetIdx]);
-      const zone = zones[Math.min(panStep, zones.length - 1)];
+    const sheet = sheets[currentSheetIdx];
+
+    if (mode !== "webtoon" && prefs.tapPan && hasAiPanels(sheet)) {
+      const page = sheet[0];
+      const slot = frameEl.querySelector(".mg-page-slot");
+      const img = slot?.querySelector(".mg-page-img");
+      frameEl.classList.add("is-guided-ai");
+      frameEl.classList.remove("is-tappan-anim");
+      frameEl.classList.toggle("no-anim", instant);
+
+      syncGuidedDotsAndMinimap(page);
+
+      if (!viewportEl || !img || !img.naturalWidth || !img.naturalHeight) {
+        return;
+      }
+      const vw = viewportEl.clientWidth || window.innerWidth;
+      const vh = viewportEl.clientHeight || window.innerHeight;
+      const iw = img.naturalWidth;
+      const ih = img.naturalHeight;
+      const isDesktop = vw >= 900;
+
+      frameEl.style.width = `${iw}px`;
+      frameEl.style.height = `${ih}px`;
+      slot.style.width = `${iw}px`;
+      slot.style.height = `${ih}px`;
+      img.style.width = `${iw}px`;
+      img.style.height = `${ih}px`;
+
+      const panels = page.panels;
+      const isOverview = panStep < 0 || !panels.length;
+      let rx = 0, ry = 0, rw = 1, rh = 1;
+      if (!isOverview) {
+        [rx, ry, rw, rh] = panels[Math.min(panStep, panels.length - 1)];
+      }
+
+      const boxW = rw * iw;
+      const boxH = rh * ih;
+      let scale;
+      if (isOverview) {
+        scale = Math.min((vw * 0.94) / iw, (vh * 0.92) / ih, 1.5);
+      } else if (isDesktop) {
+        // Smart desktop zoom cap (~1.48x native pixels) keeps scans crisp with dimmed page context.
+        const targetW = Math.min(vw * 0.80, 960);
+        const targetH = Math.min(vh * 0.80, 780);
+        scale = Math.min(targetW / boxW, targetH / boxH, 1.48);
+      } else {
+        scale = Math.min((vw * 0.94) / boxW, (vh * 0.86) / boxH, 2.5);
+      }
+
+      const cx = (rx + rw * 0.5) * iw;
+      const cy = (ry + rh * 0.5) * ih;
+      const tx = vw * 0.5 - cx * scale;
+      const ty = vh * 0.5 - cy * scale;
+      frameEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+
+      const svg = ensureSpotlightOverlay(slot);
+      const hole = svg.querySelector('[data-role="mg-spot-hole"]');
+      const shade = svg.querySelector('[data-role="mg-spot-shade"]');
+      const ring = svg.querySelector('[data-role="mg-spot-ring"]');
+      if (isOverview || !prefs.spotlight) {
+        if (shade) shade.style.opacity = "0";
+        if (ring) ring.setAttribute("hidden", "");
+      } else {
+        if (shade) shade.style.opacity = "1";
+        if (hole) {
+          hole.setAttribute("x", (rx * 1000).toFixed(1));
+          hole.setAttribute("y", (ry * 1000).toFixed(1));
+          hole.setAttribute("width", (rw * 1000).toFixed(1));
+          hole.setAttribute("height", (rh * 1000).toFixed(1));
+        }
+        if (ring) {
+          ring.removeAttribute("hidden");
+          ring.setAttribute("x", (rx * 1000).toFixed(1));
+          ring.setAttribute("y", (ry * 1000).toFixed(1));
+          ring.setAttribute("width", (rw * 1000).toFixed(1));
+          ring.setAttribute("height", (rh * 1000).toFixed(1));
+        }
+      }
+
+      if (zonePillEl) {
+        zonePillEl.textContent = isOverview
+          ? "Вся страница"
+          : `Кадр ${panStep + 1} / ${panels.length}`;
+        zonePillEl.hidden = false;
+      }
+      return;
+    }
+
+    // Leave AI Guided View styling cleanly when off or when page has no AI panels.
+    frameEl.classList.remove("is-guided-ai", "no-anim", "is-fading");
+    frameEl.style.width = "";
+    frameEl.style.height = "";
+    frameEl.querySelectorAll(".mg-page-slot, .mg-page-img").forEach((el) => {
+      el.style.width = "";
+      el.style.height = "";
+    });
+    frameEl.querySelectorAll(".mg-spotlight-svg").forEach((el) => el.remove());
+    if (panelDotsEl) panelDotsEl.hidden = true;
+    if (minimapEl) minimapEl.hidden = true;
+    if (minimapQuickBtn) minimapQuickBtn.hidden = true;
+
+    if (mode !== "webtoon" && prefs.tapPan && sheet) {
+      const zones = tapPanZonesFor(sheet);
+      const zone = zones[Math.min(Math.max(0, panStep), zones.length - 1)];
       frameEl.classList.add("is-tappan-anim");
       frameEl.style.transform = `scale(${zone.scale}) translate3d(${zone.x}%, ${zone.y}%, 0)`;
       if (zonePillEl) {
@@ -363,7 +599,7 @@
 
   // --- Paged & Double-page engine -----------------------------------------------------
   function buildSheets(pages, mode) {
-    if (mode !== "double") {
+    if (mode !== "double" || (prefs.tapPan && hasAiPanelsChapter)) {
       return pages.map((p) => [p]);
     }
     const result = [];
@@ -390,8 +626,20 @@
     if (!frameEl || !sheets.length) return;
     currentSheetIdx = Math.max(0, Math.min(sheets.length - 1, currentSheetIdx));
     const sheet = sheets[currentSheetIdx];
-    const zones = tapPanZonesFor(sheet);
-    panStep = step < 0 ? zones.length - 1 : Math.min(step, zones.length - 1);
+    const aiGuided = isAiGuidedActive(sheet);
+    if (aiGuided) {
+      const panelCount = sheet[0].panels.length;
+      if (step === "auto") {
+        panStep = prefs.overviewFirst ? -1 : 0;
+      } else if (step < 0) {
+        panStep = Math.max(0, panelCount - 1);
+      } else {
+        panStep = Math.min(step, Math.max(0, panelCount - 1));
+      }
+    } else {
+      const zones = tapPanZonesFor(sheet);
+      panStep = step < 0 ? zones.length - 1 : Math.min(typeof step === "number" ? step : 0, zones.length - 1);
+    }
     zoomScale = 1;
     panX = 0;
     panY = 0;
@@ -400,13 +648,34 @@
     frameEl.classList.toggle("is-double", sheet.length > 1);
     frameEl.classList.toggle("is-rtl", prefs.direction === "rtl");
 
+    if (aiGuided) {
+      frameEl.classList.add("is-fading");
+      rebuildMinimapForPage(sheet[0]);
+    }
+
     sheet.forEach((page) => {
       const slot = buildPageSlot(page, { eager: true });
+      if (aiGuided) {
+        const img = slot.querySelector(".mg-page-img");
+        if (img) {
+          const onReady = () => {
+            applyFrameTransform({ instant: true });
+            window.requestAnimationFrame(() => frameEl.classList.remove("is-fading"));
+          };
+          img.addEventListener("load", onReady, { once: true });
+        }
+      }
       frameEl.appendChild(slot);
     });
 
     if (endCardEl) endCardEl.hidden = true;
-    applyFrameTransform();
+    applyFrameTransform({ instant: aiGuided });
+    if (aiGuided) {
+      const img = frameEl.querySelector(".mg-page-img");
+      if (img && img.complete && img.naturalWidth) {
+        frameEl.classList.remove("is-fading");
+      }
+    }
 
     const firstPage = sheet[0];
     updateCounterUi(firstPage.number, activeChapter.pages.length);
@@ -417,8 +686,21 @@
 
   function stepForward() {
     if (effectiveMode() === "webtoon") return;
-    if (prefs.tapPan && sheets[currentSheetIdx]) {
-      const zones = tapPanZonesFor(sheets[currentSheetIdx]);
+    const sheet = sheets[currentSheetIdx];
+    if (isAiGuidedActive(sheet)) {
+      const panels = sheet[0].panels;
+      if (panStep < panels.length - 1) {
+        panStep += 1;
+        applyFrameTransform();
+        return;
+      }
+      if (currentSheetIdx < sheets.length - 1) {
+        currentSheetIdx += 1;
+        renderCurrentSheet({ step: "auto" });
+        return;
+      }
+    } else if (prefs.tapPan && sheet) {
+      const zones = tapPanZonesFor(sheet);
       if (panStep < zones.length - 1) {
         panStep += 1;
         applyFrameTransform();
@@ -442,7 +724,24 @@
       endCardEl.hidden = true;
       return;
     }
-    if (prefs.tapPan && sheets[currentSheetIdx] && panStep > 0) {
+    const sheet = sheets[currentSheetIdx];
+    if (isAiGuidedActive(sheet)) {
+      if (panStep > 0) {
+        panStep -= 1;
+        applyFrameTransform();
+        return;
+      }
+      if (panStep === 0 && prefs.overviewFirst) {
+        panStep = -1;
+        applyFrameTransform();
+        return;
+      }
+      if (currentSheetIdx > 0) {
+        currentSheetIdx -= 1;
+        renderCurrentSheet({ step: -1 });
+        return;
+      }
+    } else if (prefs.tapPan && sheet && panStep > 0) {
       panStep -= 1;
       applyFrameTransform();
       return;
@@ -681,6 +980,8 @@
     if (speedRange) speedRange.value = String(prefs.autoScrollSpeed);
     if (speedValEl) speedValEl.textContent = `${prefs.autoScrollSpeed}×`;
     if (tapPanToggle) tapPanToggle.checked = prefs.tapPan;
+    if (spotlightToggle) spotlightToggle.checked = prefs.spotlight;
+    if (overviewFirstToggle) overviewFirstToggle.checked = prefs.overviewFirst;
     if (warmToggle) warmToggle.checked = prefs.warm;
     if (seamlessToggle) seamlessToggle.checked = prefs.seamless;
     if (gapToggle) gapToggle.checked = prefs.gap;
@@ -712,7 +1013,7 @@
       if (pagedEl) pagedEl.hidden = false;
       sheets = buildSheets(activeChapter.pages, mode);
       currentSheetIdx = sheetIndexForPage(currentPageNum);
-      renderCurrentSheet({ step: 0 });
+      renderCurrentSheet({ step: isAiGuidedActive(sheets[currentSheetIdx]) ? "auto" : 0 });
     }
   }
 
@@ -826,19 +1127,26 @@
         return;
       }
       const now = Date.now();
-      if (!prefs.tapPan && now - lastTapTs < 280) {
+      if (now - lastTapTs < 280) {
         window.clearTimeout(tapTimer);
         lastTapTs = 0;
-        if (zoomScale > 1.05) {
-          resetManualZoom();
-        } else {
-          zoomScale = 2.1;
-          const rect = viewportEl.getBoundingClientRect();
-          panX = (rect.left + rect.width / 2 - event.clientX) * 0.7;
-          panY = (rect.top + rect.height / 2 - event.clientY) * 0.7;
+        if (isAiGuidedActive()) {
+          panStep = panStep < 0 ? 0 : -1;
           applyFrameTransform();
+          return;
         }
-        return;
+        if (!prefs.tapPan) {
+          if (zoomScale > 1.05) {
+            resetManualZoom();
+          } else {
+            zoomScale = 2.1;
+            const rect = viewportEl.getBoundingClientRect();
+            panX = (rect.left + rect.width / 2 - event.clientX) * 0.7;
+            panY = (rect.top + rect.height / 2 - event.clientY) * 0.7;
+            applyFrameTransform();
+          }
+          return;
+        }
       }
       lastTapTs = now;
 
@@ -856,12 +1164,8 @@
         else stepBackward();
       };
 
-      if (prefs.tapPan) {
-        handleSingleTap();
-      } else {
-        window.clearTimeout(tapTimer);
-        tapTimer = window.setTimeout(handleSingleTap, 220);
-      }
+      window.clearTimeout(tapTimer);
+      tapTimer = window.setTimeout(handleSingleTap, 200);
     });
   }
 
@@ -991,20 +1295,66 @@
       prefs.mode = "paged";
       savePrefs();
       mountMode();
-      showToast("Tap-Pan включён — тапайте по краям для обхода кадров");
+      showToast(
+        hasAiPanelsChapter
+          ? "✨ Плавная манга включена"
+          : "Tap-Pan включён — тапайте по краям для обхода кадров"
+      );
       return;
     }
     savePrefs();
     syncSettingsUi();
     if (effectiveMode() !== "webtoon") {
-      panStep = 0;
-      applyFrameTransform();
+      sheets = buildSheets(activeChapter.pages, effectiveMode());
+      currentSheetIdx = sheetIndexForPage(currentPageNum);
+      renderCurrentSheet({ step: isAiGuidedActive(sheets[currentSheetIdx]) ? "auto" : 0 });
     }
-    showToast(prefs.tapPan ? "Tap-Pan: тапайте для обхода кадров" : "Tap-Pan выключен");
+    showToast(
+      prefs.tapPan
+        ? hasAiPanelsChapter
+          ? "✨ Плавная манга: обход реальных кадров"
+          : "Tap-Pan: тапайте для обхода кадров"
+        : "Плавный обход выключен"
+    );
   }
 
   if (tapPanToggle) tapPanToggle.addEventListener("change", () => setTapPan(tapPanToggle.checked));
   if (tapPanQuickBtn) tapPanQuickBtn.addEventListener("click", () => setTapPan(!prefs.tapPan));
+
+  if (spotlightToggle) {
+    spotlightToggle.addEventListener("change", () => {
+      prefs.spotlight = spotlightToggle.checked;
+      savePrefs();
+      applyFrameTransform();
+    });
+  }
+
+  if (overviewFirstToggle) {
+    overviewFirstToggle.addEventListener("change", () => {
+      prefs.overviewFirst = overviewFirstToggle.checked;
+      savePrefs();
+    });
+  }
+
+  function toggleMinimap() {
+    prefs.minimap = !prefs.minimap;
+    savePrefs();
+    applyFrameTransform();
+  }
+
+  if (minimapQuickBtn) minimapQuickBtn.addEventListener("click", toggleMinimap);
+  if (overviewBtn) {
+    overviewBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!isAiGuidedActive()) return;
+      panStep = panStep < 0 ? 0 : -1;
+      applyFrameTransform();
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    if (isAiGuidedActive()) applyFrameTransform({ instant: true });
+  });
 
   if (warmToggle) {
     warmToggle.addEventListener("change", () => {
@@ -1074,6 +1424,13 @@
     } else if (key === "z") {
       event.preventDefault();
       setTapPan(!prefs.tapPan);
+    } else if (key === "o" && isAiGuidedActive()) {
+      event.preventDefault();
+      panStep = panStep < 0 ? 0 : -1;
+      applyFrameTransform();
+    } else if (key === "m" && isAiGuidedActive() && desktopMinimapQuery.matches) {
+      event.preventDefault();
+      toggleMinimap();
     } else if (key === "Escape") {
       if (popoverOpen) closePopover();
       else if (zoomScale > 1.05) resetManualZoom();

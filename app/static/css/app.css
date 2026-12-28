@@ -36539,8 +36539,221 @@ a.an-franchise__card:hover {
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.mg-paged__viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.mg-paged__frame.is-guided-ai {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  max-height: none;
+  display: block;
+  transform-origin: 0 0;
+  transition:
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.mg-paged__frame.is-guided-ai.no-anim {
+  transition: opacity 180ms ease;
+}
+
+.mg-paged__frame.is-guided-ai.is-fading {
+  opacity: 0.14;
+}
+
+.mg-paged__frame.is-guided-ai .mg-page-slot {
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  position: relative;
+}
+
+.mg-paged__frame.is-guided-ai .mg-page-img {
+  max-width: none;
+  max-height: none;
+  display: block;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+.mg-spotlight-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.mg-spotlight-svg__shade {
+  transition: opacity 240ms ease;
+}
+
+.mg-spotlight-svg__ring {
+  fill: none;
+  stroke: rgb(61 214 195 / 70%);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Panel progress dots at bottom of viewport */
+.mg-panel-dots {
+  position: fixed;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgb(14 15 24 / 76%);
+  border: 1px solid var(--wn-border);
+  backdrop-filter: blur(8px);
+  z-index: 25;
+  transition: bottom 220ms ease;
+}
+
+.mg-reader:not(.mg-reader--hud-hidden) .mg-panel-dots {
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+}
+
+.mg-panel-dots[hidden] {
+  display: none;
+}
+
+.mg-panel-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: rgb(255 255 255 / 24%);
+  cursor: pointer;
+  transition: width 180ms ease, background-color 180ms ease;
+}
+
+.mg-panel-dot.is-done {
+  background: rgb(61 214 195 / 45%);
+}
+
+.mg-panel-dot.is-active {
+  width: 20px;
+  background: var(--wn-teal);
+}
+
+/* Desktop Minimap Sidebar (AI Guided View only, >= 1024px) */
+.mg-minimap {
+  width: 248px;
+  flex: 0 0 248px;
+  height: 100dvh;
+  padding: 68px 14px 82px;
+  background: var(--wn-surface);
+  border-left: 1px solid var(--wn-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  z-index: 20;
+}
+
+.mg-minimap[hidden] {
+  display: none;
+}
+
+.mg-minimap__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--wn-text-muted);
+}
+
+.mg-minimap__box {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #08090e;
+  border: 1px solid var(--wn-border);
+}
+
+.mg-minimap__box img {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 0.72;
+}
+
+.mg-minimap__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mg-minimap__rect {
+  fill: rgb(255 255 255 / 4%);
+  stroke: rgb(255 255 255 / 28%);
+  stroke-width: 3;
+  cursor: pointer;
+  transition: fill 150ms, stroke 150ms;
+}
+
+.mg-minimap__rect:hover {
+  fill: rgb(61 214 195 / 16%);
+  stroke: var(--wn-teal);
+}
+
+.mg-minimap__rect.is-active {
+  fill: rgb(61 214 195 / 22%);
+  stroke: var(--wn-teal);
+  stroke-width: 7;
+}
+
+.mg-minimap__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mg-minimap__chip {
+  min-width: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: var(--wn-surface-2);
+  color: var(--wn-text-muted);
+  border: 1px solid var(--wn-border);
+  cursor: pointer;
+}
+
+.mg-minimap__chip.is-active {
+  background: rgb(61 214 195 / 16%);
+  border-color: var(--wn-teal);
+  color: var(--wn-teal);
+  font-weight: 700;
+}
+
+.mg-minimap__overview {
+  width: 100%;
+  min-height: 36px;
+  font-size: 12px;
+}
+
+@media (max-width: 1023px) {
+  .mg-minimap {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .mg-paged__frame.is-tappan-anim {
+  .mg-paged__frame.is-tappan-anim,
+  .mg-paged__frame.is-guided-ai {
     transition: none;
   }
 }
