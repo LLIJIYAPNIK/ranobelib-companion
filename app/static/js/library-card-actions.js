@@ -40,7 +40,13 @@
     const confirm = scope.querySelector('[data-role="library-confirm"]');
     if (!owner || !menu || !confirm) continue;
     document.body.append(menu, confirm);
-    popovers.set(button, { menu, confirm, slug: owner.dataset.slugUrl });
+    popovers.set(button, {
+      menu,
+      confirm,
+      slug: owner.dataset.slugUrl,
+      removeUrl: owner.dataset.removeUrl || `/library/${encodeURIComponent(owner.dataset.slugUrl)}/remove`,
+      removeMethod: owner.dataset.removeMethod || "POST",
+    });
     button.hidden = false;
   }
 
@@ -152,8 +158,8 @@
 
   async function send(p, { keepalive = false } = {}) {
     try {
-      const response = await fetch(`/library/${encodeURIComponent(p.slug)}/remove`, {
-        method: "POST",
+      const response = await fetch(p.removeUrl, {
+        method: p.removeMethod,
         headers: { Accept: "application/json" },
         keepalive,
       });
@@ -190,9 +196,12 @@
 
   function removeTitle(slug, button, viaKeyboard) {
     commit();
+    const parts = popovers.get(button);
+    const removeUrl = parts?.removeUrl || `/library/${encodeURIComponent(slug)}/remove`;
+    const removeMethod = parts?.removeMethod || "POST";
     const placed = elementsFor(slug).map((node) => ({ node, parent: node.parentNode, next: node.nextSibling }));
     for (const { node } of placed) node.remove();
-    pending = { slug, button, placed, timer: setTimeout(commit, UNDO_MS) };
+    pending = { slug, removeUrl, removeMethod, button, placed, timer: setTimeout(commit, UNDO_MS) };
     document.dispatchEvent(new CustomEvent("library:changed"));
     showToast("Удалено из библиотеки", { label: "Вернуть", run: undo });
     // The focused card is gone - from the keyboard, hand focus to «Вернуть».

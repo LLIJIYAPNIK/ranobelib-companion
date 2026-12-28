@@ -89,18 +89,32 @@
 {% endif %}
 {%- endmacro %}
 
-{# The book on the go, in depth: title, where the reader is, its description, progress
-   and the way back in. `book` is app/api/home.py's BookFocus (None offline). #}
+{# The title on the go, in depth (Ranobe, Manga, or Anime). #}
 {% macro book_details(hero, book, title_id="continue-reading-title", summary_lines=3) -%}
 {% set entry = hero.entry %}
-{% set href = "/titles/" ~ entry.slug_url %}
+{% set kind = hero.kind | default("ranobe") %}
+{% set kind_label = hero.kind_label | default("Ранобэ") %}
+{% set href = hero.href | default("/titles/" ~ entry.slug_url) %}
+{% set summary_text = (book.summary if book and book.summary else hero.summary) %}
 <div class="hl-details">
+  <span class="lb-kind-pill lb-kind-pill--{{ kind }}">{{ kind_label }}</span>
   <h2 class="hl-details__title" id="{{ title_id }}"><a href="{{ href }}">{{ hero.name or entry.slug_url }}</a></h2>
+  {% if kind != "ranobe" %}
+  <p class="hl-details__meta">{{ hero.meta_line }}</p>
+  {% else %}
   <p class="hl-details__meta">{% if book and book.status %}{{ book.status }} · {% endif %}Том {{ entry.last_read_volume }} · {{ chapter_label(entry.last_read_number) }}{% if book and book.position %} из {{ book.total }}{% endif %}</p>
-  {% if book and book.summary %}<p class="hl-details__summary" style="--lines: {{ summary_lines }}">{{ book.summary }}</p>{% endif %}
+  {% endif %}
+  {% if summary_text %}<p class="hl-details__summary" style="--lines: {{ summary_lines }}">{{ summary_text }}</p>{% endif %}
   {{ progress_line(hero.progress_percent) }}
   <div class="hm-hero__actions">
+    {% if kind != "ranobe" %}
+    <a class="hm-go" href="{{ hero.continue_href or href }}">
+      <span class="hm-go__label">{{ hero.continue_label | default("Продолжить") }}<small>{{ hero.continue_sub or "" }}</small></span>
+      <svg class="hm-go__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </a>
+    {% else %}
     {{ go_button(entry, href) }}
+    {% endif %}
     <a class="hm-link" href="{{ href }}">О тайтле</a>
   </div>
 </div>
