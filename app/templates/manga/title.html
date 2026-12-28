@@ -29,6 +29,7 @@
         {% if title.age_restriction %}<span class="an-pill hm-num">{{ title.age_restriction.label }}</span>{% endif %}
         {% if total_chapters %}<span class="an-pill hm-num">{{ total_chapters }} гл.</span>{% endif %}
         <span class="an-pill">{% if is_webtoon %}Режим: Webtoon{% else %}Режим: Постраничный{% endif %}</span>
+        {% if has_ai_panels %}<span class="an-pill an-pill--ongoing" data-role="manga-guided-badge">✨ Плавное чтение</span>{% endif %}
       </div>
 
       <div class="mg-hero__actions">

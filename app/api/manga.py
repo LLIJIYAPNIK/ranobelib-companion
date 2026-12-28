@@ -13,6 +13,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from mangalib import Chapter, ChapterBranch, MangaLibError, Page, Title, Volume
 from psycopg import AsyncConnection
+from psycopg import Error as PsycopgError
+from psycopg_pool import PoolClosed, PoolTimeout
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
@@ -22,7 +24,7 @@ from app.comment_attachment import (
     remove_comment_attachment,
     save_comment_attachment,
 )
-from app.db.connection import connection, get_connection
+from app.db.connection import connection, get_connection, pool_stats
 from app.db.manga_comments import (
     MangaComment,
     count_manga_comments_by_page,
@@ -31,6 +33,7 @@ from app.db.manga_comments import (
     edit_manga_comment,
     list_manga_comments,
 )
+from app.db.manga_panels import get_chapter_panels, has_manga_panels
 from app.db.manga_progress import (
     MangaLibraryEntry,
     get_manga_entry,
@@ -764,6 +767,8 @@ async def manga_title_page(
             entry = await get_manga_entry(conn, user.id, title.slug_url)
             read_chapters = await list_read_chapters(conn, user.id, title.slug_url)
 
+    has_ai_panels = await _has_title_panels(title.slug_url)
+
     volume_items = _build_manga_volumes(title.slug_url, volumes)
     all_chapters = [ch for vol in volume_items for ch in vol.chapters]
     first_open = next((ch for ch in all_chapters if ch.is_open), None)
@@ -822,6 +827,7 @@ async def manga_title_page(
             "continue_href": continue_href,
             "continue_label": continue_label,
             "export_formats": available_manga_export_formats(),
+            "has_ai_panels": has_ai_panels,
         },
     )
 
@@ -899,6 +905,31 @@ def _find_adjacent_open_chapters(
     return prev_ch, next_ch, flat
 
 
+async def _load_chapter_panels(
+    slug_url: str, volume: str, number: str
+) -> dict[str, list[list[float]]] | None:
+    """Best-effort lookup of AI panel layouts; degrades to ``None`` if DB pool isn't open."""
+    if pool_stats()[2] == 0:
+        return None
+    try:
+        async with connection() as conn:
+            layout = await get_chapter_panels(conn, slug_url, volume, number)
+    except (PsycopgError, PoolClosed, PoolTimeout, RuntimeError):
+        return None
+    return layout.pages if layout is not None and layout.pages else None
+
+
+async def _has_title_panels(slug_url: str) -> bool:
+    """Best-effort check whether any chapter of ``slug_url`` has AI panel layouts."""
+    if pool_stats()[2] == 0:
+        return False
+    try:
+        async with connection() as conn:
+            return await has_manga_panels(conn, slug_url)
+    except (PsycopgError, PoolClosed, PoolTimeout, RuntimeError):
+        return False
+
+
 def _serialize_reader_pages(
     slug_url: str,
     volume: str,
@@ -906,23 +937,25 @@ def _serialize_reader_pages(
     pages: list[Page],
     *,
     branch_id: int | None = None,
+    panels_by_page: dict[str, list[list[float]]] | None = None,
 ) -> list[dict[str, object]]:
     serialized: list[dict[str, object]] = []
     for p in pages:
         w = p.width or 0
         h = p.height or 0
-        serialized.append(
-            {
-                "number": p.number,
-                "url": _page_proxy_href(slug_url, volume, number, p.number, branch_id=branch_id),
-                "thumb_url": _page_proxy_href(
-                    slug_url, volume, number, p.number, branch_id=branch_id, server="crop"
-                ),
-                "width": w,
-                "height": h,
-                "is_spread": bool(w > 0 and h > 0 and w > h * 1.15),
-            }
-        )
+        item: dict[str, object] = {
+            "number": p.number,
+            "url": _page_proxy_href(slug_url, volume, number, p.number, branch_id=branch_id),
+            "thumb_url": _page_proxy_href(
+                slug_url, volume, number, p.number, branch_id=branch_id, server="crop"
+            ),
+            "width": w,
+            "height": h,
+            "is_spread": bool(w > 0 and h > 0 and w > h * 1.15),
+        }
+        if panels_by_page is not None:
+            item["panels"] = panels_by_page.get(str(p.number), [])
+        serialized.append(item)
     return serialized
 
 
@@ -947,8 +980,14 @@ async def manga_chapter_reader(
         chapter.number,
         preferred_branch_id=branch_id,
     )
+    panels_by_page = await _load_chapter_panels(title.slug_url, chapter.volume, chapter.number)
     pages = _serialize_reader_pages(
-        title.slug_url, chapter.volume, chapter.number, chapter.pages, branch_id=branch_id
+        title.slug_url,
+        chapter.volume,
+        chapter.number,
+        chapter.pages,
+        branch_id=branch_id,
+        panels_by_page=panels_by_page,
     )
     webtoon = is_webtoon_type(title)
     main_name = title.rus_name or title.name
@@ -997,6 +1036,7 @@ async def manga_chapter_reader(
             "default_direction": "ltr" if webtoon else "rtl",
             "initial_page": initial_page,
             "explicit_page": page is not None,
+            "has_ai_panels": bool(panels_by_page),
             "title_href": f"/manga/{quote(title.slug_url, safe='')}",
             "export_formats": available_manga_export_formats(),
         },
@@ -1027,8 +1067,14 @@ async def manga_chapter_data(
         chapter.number,
         preferred_branch_id=branch_id,
     )
+    panels_by_page = await _load_chapter_panels(title.slug_url, chapter.volume, chapter.number)
     pages = _serialize_reader_pages(
-        title.slug_url, chapter.volume, chapter.number, chapter.pages, branch_id=branch_id
+        title.slug_url,
+        chapter.volume,
+        chapter.number,
+        chapter.pages,
+        branch_id=branch_id,
+        panels_by_page=panels_by_page,
     )
     return JSONResponse(
         {
@@ -1036,6 +1082,7 @@ async def manga_chapter_data(
             "volume": chapter.volume,
             "number": chapter.number,
             "name": chapter.name or "",
+            "has_ai_panels": bool(panels_by_page),
             "chapter_url": _chapter_href(title.slug_url, chapter.volume, chapter.number, branch_id),
             "next_url": next_ch.href if next_ch is not None else "",
             "next_label": (

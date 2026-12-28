@@ -15,6 +15,7 @@
   data-default-direction="{{ default_direction }}"
   data-initial-page="{{ initial_page }}"
   data-explicit-page="{{ '1' if explicit_page else '' }}"
+  data-has-ai-panels="{{ '1' if has_ai_panels else '' }}"
   data-authenticated="{{ '1' if current_user else '' }}"
   data-prev-url="{{ prev_chapter.href if prev_chapter else '' }}"
   data-next-url="{{ next_chapter.href if next_chapter else '' }}"
@@ -48,11 +49,22 @@
         class="mg-hud__btn mg-hud__btn--pill"
         data-role="mr-tappan-quick"
         aria-pressed="false"
-        title="Tap-Pan: чтение по зонам одним тапом (Z)"
+        title="{% if has_ai_panels %}Плавная манга: обход реальных кадров (Z){% else %}Tap-Pan: чтение по зонам одним тапом (Z){% endif %}"
         hidden
       >
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></svg>
-        <span>Tap-Pan</span>
+        <span>{% if has_ai_panels %}✨ Плавная{% else %}Tap-Pan{% endif %}</span>
+      </button>
+      <button
+        type="button"
+        class="mg-hud__btn mg-hud__btn--pill"
+        data-role="mr-minimap-quick"
+        aria-pressed="true"
+        title="Миникарта страницы (M)"
+        hidden
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h9"/></svg>
+        <span>Карта</span>
       </button>
       <button
         type="button"
@@ -100,11 +112,26 @@
     {# Webtoon vertical strip mode #}
     <div class="mg-webtoon" data-role="mr-webtoon" hidden></div>
 
-    {# Paged / Double-page / Tap-Pan stage #}
+    {# Paged / Double-page / Tap-Pan / AI Guided View stage #}
     <div class="mg-paged" data-role="mr-paged" hidden>
       <div class="mg-paged__viewport" data-role="mr-viewport">
         <div class="mg-paged__frame" data-role="mr-frame"></div>
+        <div class="mg-panel-dots" data-role="mr-panel-dots" hidden></div>
       </div>
+      <aside class="mg-minimap" data-role="mr-minimap" aria-label="Миникарта страницы" hidden>
+        <div class="mg-minimap__head">
+          <span>Миникарта</span>
+          <span class="hm-num" data-role="mr-minimap-count"></span>
+        </div>
+        <div class="mg-minimap__box">
+          <img data-role="mr-minimap-img" alt="">
+          <svg class="mg-minimap__svg" data-role="mr-minimap-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="mg-minimap__chips" data-role="mr-minimap-chips"></div>
+        <button type="button" class="wn-btn wn-btn--secondary mg-minimap__overview" data-role="mr-overview-btn">
+          Вся страница (O)
+        </button>
+      </aside>
       <div class="mg-paged__hint" data-role="mr-tap-zones-hint" hidden>
         <span>← Назад</span>
         <span>Меню</span>
@@ -223,8 +250,16 @@
 
       <div class="mg-set-group an-player__set-switches">
         <label class="an-player__switch">
-          <span>Tap-Pan (обход кадров одним тапом)</span>
+          <span>{% if has_ai_panels %}Плавная манга (обход AI-кадров){% else %}Tap-Pan (обход кадров одним тапом){% endif %}</span>
           <input type="checkbox" data-role="mr-tappan-toggle">
+        </label>
+        <label class="an-player__switch" data-role="mr-guided-opt">
+          <span>Затемнять фон вокруг кадра</span>
+          <input type="checkbox" data-role="mr-spotlight-toggle">
+        </label>
+        <label class="an-player__switch" data-role="mr-guided-opt">
+          <span>Показывать всю страницу перед 1-м кадром</span>
+          <input type="checkbox" data-role="mr-overview-first-toggle">
         </label>
         <label class="an-player__switch">
           <span>Тёплый оттенок («Мягкая бумага»)</span>
