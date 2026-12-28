@@ -119,6 +119,7 @@ async def test_manga_export_queue_serializes_jobs_and_rejects_overflow(monkeypat
 
     monkeypatch.setenv("MANGA_EXPORT_MAX_CONCURRENT", "1")
     monkeypatch.setenv("MANGA_EXPORT_MAX_QUEUED", "1")
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_TTL_SECONDS", "0")
     get_settings.cache_clear()
     manga_export.reset_manga_export_state()
 
@@ -193,3 +194,123 @@ def test_manga_download_endpoint_returns_429_when_queue_full() -> None:
         res = client.post("/manga/7965--chainsaw-man/download", json={"fmt": "cbz"})
     assert res.status_code == 429
     assert "Очередь" in res.json()["detail"]
+
+
+def test_manga_export_cache_ttl_and_lru_eviction(tmp_path: Path, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.jobs.manga_export_cache import get_cached_export, store_cached_export
+
+    cache_dir = tmp_path / "export_cache"
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_TTL_SECONDS", "3600")
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_MAX_BYTES", "100")
+    get_settings.cache_clear()
+
+    try:
+        src1 = tmp_path / "a.cbz"
+        src1.write_bytes(b"a" * 60)
+        stored1 = store_cached_export("1--first", "cbz", None, src1, now=1000.0)
+        assert stored1 is not None and stored1.exists()
+        assert not src1.exists()
+
+        # Hit within TTL refreshes mtime
+        assert get_cached_export("1--first", "cbz", None, now=1200.0) == stored1
+
+        # Second entry exceeds 100-byte cap (60 + 60 = 120) -> oldest (1--first) evicted
+        src2 = tmp_path / "b.cbz"
+        src2.write_bytes(b"b" * 60)
+        stored2 = store_cached_export("2--second", "cbz", None, src2, now=1300.0)
+        assert stored2 is not None and stored2.exists()
+        assert not stored1.exists()
+
+        # Expired entry is purged on lookup
+        assert get_cached_export("2--second", "cbz", None, now=1300.0 + 3601.0) is None
+        assert not stored2.exists()
+
+        # Oversized archive (> max_bytes) is NOT cached and src stays intact
+        big = tmp_path / "big.cbz"
+        big.write_bytes(b"x" * 150)
+        assert store_cached_export("3--big", "cbz", None, big, now=1400.0) is None
+        assert big.exists()
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_manga_export_cache_hit_and_queued_duplicate_reuse(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import asyncio
+
+    from app.config import get_settings
+
+    cache_dir = tmp_path / "export_cache"
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_TTL_SECONDS", "3600")
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_MAX_BYTES", "1048576")
+    monkeypatch.setenv("MANGA_EXPORT_MAX_CONCURRENT", "1")
+    monkeypatch.setenv("MANGA_EXPORT_MAX_QUEUED", "5")
+    get_settings.cache_clear()
+    manga_export.reset_manga_export_state()
+
+    gate = asyncio.Event()
+    sdk_calls = 0
+
+    @asynccontextmanager
+    async def _open(_slug: str):
+        nonlocal sdk_calls
+        sdk_calls += 1
+        lib = MagicMock()
+
+        async def _download_title(*, translation_index=None, on_chapter=None):
+            await gate.wait()
+            if on_chapter:
+                on_chapter(1, 1)
+            return [Volume(number="1", chapters=[Chapter(id=1, volume="1", number="1")])]
+
+        async def _export(_chapters, *, fmt: str, path: str | Path, on_chapter=None):
+            Path(path).write_bytes(b"PK\x03\x04cached-archive")
+            if on_chapter:
+                on_chapter(1, 1)
+            return Path(path)
+
+        lib.download_title = AsyncMock(side_effect=_download_title)
+        lib.export = AsyncMock(side_effect=_export)
+        yield lib
+
+    try:
+        with patch("app.jobs.manga_export.open_manga_client", _open):
+            job1 = manga_export.start_manga_export_job("7965--chainsaw-man", "cbz")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            # Second identical request queues behind job1
+            job2 = manga_export.start_manga_export_job("7965--chainsaw-man", "cbz")
+            assert job2.status == "queued"
+
+            gate.set()
+            await asyncio.gather(*list(manga_export._tasks.values()))
+
+            assert sdk_calls == 1
+            assert job1.status == "done" and job1.cached is False
+            assert job2.status == "done" and job2.cached is True
+            assert job1.result_path is not None and job1.result_path.exists()
+
+            # Serving a cached file must NOT delete it from cache
+            dl1 = client.get(f"/manga/7965--chainsaw-man/download/{job1.id}/file")
+            assert dl1.status_code == 200
+            assert dl1.content == b"PK\x03\x04cached-archive"
+
+            # A brand-new third request hits the cache immediately without touching the SDK
+            res3 = client.post("/manga/7965--chainsaw-man/download", json={"fmt": "cbz"})
+            assert res3.status_code == 202
+            body3 = res3.json()
+            assert body3["status"] == "done"
+            assert body3["cached"] is True
+            assert body3["ready"] is True
+            assert sdk_calls == 1
+
+            dl3 = client.get(body3["file_url"])
+            assert dl3.status_code == 200
+            assert dl3.content == b"PK\x03\x04cached-archive"
+    finally:
+        manga_export.reset_manga_export_state()
+        get_settings.cache_clear()

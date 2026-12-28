@@ -1115,6 +1115,8 @@ async def start_manga_title_download(
             "job_id": job.id,
             "status": job.status,
             "queue_position": get_manga_queue_position(job.id),
+            "cached": job.cached,
+            "ready": job.status == "done" and job.result_path is not None,
             "status_url": f"/manga/{slug_q}/download/{job.id}/status",
             "file_url": f"/manga/{slug_q}/download/{job.id}/file",
         },
@@ -1136,6 +1138,7 @@ async def manga_download_status(slug_url: str, job_id: str) -> JSONResponse:
             "completed": job.completed,
             "total": job.total,
             "error": job.error,
+            "cached": job.cached,
             "ready": job.status == "done" and job.result_path is not None,
             "file_url": f"/manga/{slug_q}/download/{job.id}/file",
         }
@@ -1147,13 +1150,14 @@ async def manga_download_file(slug_url: str, job_id: str) -> FileResponse:
     job = get_manga_job(job_id)
     if job is None or job.slug_url != slug_url:
         raise HTTPException(status_code=404, detail="Файл не найден")
-    path = consume_manga_job_file(job)
-    if path is None:
+    consumed = consume_manga_job_file(job)
+    if consumed is None:
         raise HTTPException(status_code=404, detail="Файл ещё не готов или уже скачан")
+    path, delete_after_serve = consumed
     return FileResponse(
         path,
         filename=f"{slug_url}.{job.fmt}",
-        background=BackgroundTask(os.remove, path),
+        background=BackgroundTask(os.remove, path) if delete_after_serve else None,
     )
 
 

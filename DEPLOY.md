@@ -47,6 +47,9 @@ from ever sending the cookie back).
 | `MANGALIB_CACHE_TTL_SECONDS` | no | 6 hours | How long a cached MangaLib API response is trusted before being re-fetched. |
 | `MANGA_EXPORT_MAX_CONCURRENT` | no | `1` | Max concurrent whole-title manga CBZ/PDF export jobs (protects the shared image host pacer). |
 | `MANGA_EXPORT_MAX_QUEUED` | no | `5` | Max whole-title manga export jobs allowed to wait in queue before rejecting new requests with 429. |
+| `MANGA_EXPORT_CACHE_DIR` | no | `.mangalib_export_cache` | Short-term cache directory for finished whole-title manga CBZ/PDF archives (mounted on `manga_export_cache_data` volume). |
+| `MANGA_EXPORT_CACHE_TTL_SECONDS` | no | `7200` (2 hours) | TTL in seconds for cached whole-title manga archives (`0` disables export caching). |
+| `MANGA_EXPORT_CACHE_MAX_BYTES` | no | `2147483648` (2 GiB) | Hard disk budget for cached manga archives; oldest-used files are evicted automatically when exceeded. |
 | `ANILIBERTY_BASE_URL` | no | `https://aniliberty.top/api/v1` | Optional mirror override for `py-aniliberty` (e.g. `https://anilibria.top/api/v1`). |
 | `ANILIBERTY_CACHE_TTL_SECONDS` | no | `1800` (30 minutes) | TTL in seconds for cached public AniLiberty catalog references (`0` disables caching). |
 | `DATABASE_URL` | no | `postgresql://postgres:postgres@localhost:5432/ranobelib_companion` | This app's own Postgres database (accounts, personal library, activity) - separate from `CACHE_DIR`. A real deploy should point this at a managed/persistent Postgres instance, not a container's own ephemeral storage. |
