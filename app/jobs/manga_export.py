@@ -122,14 +122,34 @@ def get_manga_job(job_id: str) -> MangaExportJob | None:
 
 
 def sweep_expired_manga_files() -> None:
-    ttl = get_settings().download_file_ttl
+    settings = get_settings()
     now = time.monotonic()
     for job in _jobs.values():
-        if job.result_path is not None and job.finished_at is not None:
-            if now - job.finished_at >= ttl:
-                if job.delete_after_serve:
-                    job.result_path.unlink(missing_ok=True)
-                job.result_path = None
+        if job.result_path is None or job.finished_at is None:
+            continue
+        ttl = (
+            settings.download_file_ttl
+            if job.delete_after_serve
+            else max(settings.download_file_ttl, settings.manga_export_cache_ttl)
+        )
+        if now - job.finished_at >= ttl:
+            if job.delete_after_serve:
+                job.result_path.unlink(missing_ok=True)
+            job.result_path = None
+
+
+def get_manga_job_file(job: MangaExportJob) -> Path | None:
+    """Return the job's exported archive path if still available, without consuming it.
+
+    Keeping ``job.result_path`` intact until TTL expiry lets browsers pause/resume and
+    issue HTTP ``Range`` (206 Partial Content) retries on large (1+ GB) CBZ downloads.
+    """
+    path = job.result_path
+    if job.status != "done" or path is None or not path.exists():
+        if job.status == "done":
+            job.result_path = None
+        return None
+    return path
 
 
 def consume_manga_job_file(job: MangaExportJob) -> tuple[Path, bool] | None:

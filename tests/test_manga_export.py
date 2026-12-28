@@ -80,7 +80,9 @@ def test_export_manga_volume_and_unknown_format_rejection() -> None:
     assert res.content.startswith(b"%PDF-1.4")
 
 
-def test_manga_background_download_job_status_and_one_shot_file(tmp_path: Path) -> None:
+def test_manga_background_download_job_supports_resume_and_ttl_cleanup(tmp_path: Path) -> None:
+    import time
+
     out = tmp_path / "7965--chainsaw-man.cbz"
     out.write_bytes(b"PK\x03\x04whole-title")
 
@@ -92,6 +94,8 @@ def test_manga_background_download_job_status_and_one_shot_file(tmp_path: Path) 
         completed=5,
         total=5,
         result_path=out,
+        delete_after_serve=True,
+        finished_at=time.monotonic(),
     )
     manga_export._jobs[job.id] = job
     try:
@@ -102,12 +106,23 @@ def test_manga_background_download_job_status_and_one_shot_file(tmp_path: Path) 
 
         dl = client.get("/manga/7965--chainsaw-man/download/job-123/file")
         assert dl.status_code == 200
+        assert dl.headers.get("x-accel-buffering") == "no"
         assert dl.content == b"PK\x03\x04whole-title"
-        assert not out.exists()
+        assert out.exists()
 
-        # Second download of the same one-shot file returns 404
-        again = client.get("/manga/7965--chainsaw-man/download/job-123/file")
-        assert again.status_code == 404
+        # Browser resume / Range retry on the same URL succeeds while within TTL
+        resumed = client.get(
+            "/manga/7965--chainsaw-man/download/job-123/file",
+            headers={"Range": "bytes=0-3"},
+        )
+        assert resumed.status_code == 206
+        assert resumed.content == b"PK\x03\x04"
+
+        # Once TTL expires, the uncached temp file is swept and returns 404
+        job.finished_at = time.monotonic() - 10_000
+        expired = client.get("/manga/7965--chainsaw-man/download/job-123/file")
+        assert expired.status_code == 404
+        assert not out.exists()
     finally:
         manga_export._jobs.pop("job-123", None)
 
