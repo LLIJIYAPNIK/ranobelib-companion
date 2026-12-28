@@ -117,7 +117,9 @@ async def _build_manga_item(
         cover = manga_cover_url(title)
         summary = title.summary
         status_label = title.status.label if title.status else None
-        open_chapters = [ch for vol in volumes for ch in vol.chapters if ch.is_open]
+        open_chapters = [
+            ch for vol in volumes for ch in vol.chapters if getattr(ch, "is_open", True)
+        ]
         total_chapters = len(open_chapters)
         if open_chapters:
             first_ch = open_chapters[0]
