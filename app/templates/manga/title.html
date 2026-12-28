@@ -1,82 +1,136 @@
 {% extends "base.html" %}
+{% set strip_back_href = "/manga" %}
 {% block title %}{{ main_name }} — Манга{% endblock %}
 {% block mobile_title %}{{ main_name }}{% endblock %}
 {% block content %}
-<main class="hm hm--anime an-page mg-title" data-role="manga-title-page" data-slug="{{ title.slug_url }}" data-authenticated="{{ '1' if current_user else '' }}">
-  {% if cover_url %}<img class="hm-ambient" src="{{ cover_url }}" alt="" aria-hidden="true">{% endif %}
+{#
+  Manga title page in the Webnovells Aurora Ink «Лампа» layout (matching _title_content.html):
+  sticky right Lamp (cover, reading progress, primary CTA, library toggle, CBZ/PDF export,
+  creators), left reading column (head + facts + Guided View badge, description + genre chips,
+  related releases, interactive volume spine shelf, reading-line chapters with branch selector
+  and locked chapter markers) + mobile bottom «Продолжить» dock.
+#}
+{% macro chapters_word(n) -%}
+{%- if n % 10 == 1 and n % 100 != 11 -%}глава
+{%- elif n % 10 in [2, 3, 4] and n % 100 not in [12, 13, 14] -%}главы
+{%- else -%}глав{%- endif -%}
+{%- endmacro %}
+{% set bookmark_icon = "M6 3h12v18l-6-4.5L6 21z" %}
+{% set has_progress = progress_percent is not none %}
 
-  <nav class="an-rel-crumb hm-rise" aria-label="Навигация">
-    <a class="hm-link" href="/manga">← Каталог манги</a>
-  </nav>
+<main class="hm hm--title" data-role="manga-title-page" data-slug="{{ title.slug_url }}" data-authenticated="{{ '1' if current_user else '' }}">
+  {% if cover_url %}
+  <img class="hm-ambient" src="{{ cover_url }}" alt="" aria-hidden="true">
+  {% endif %}
 
-  <section class="mg-hero hm-panel hm-rise" style="--i: 1" aria-label="О манге">
-    <div class="mg-hero__poster">
-      {% if cover_url %}
-      <img src="{{ cover_url }}" alt="Обложка «{{ main_name }}»">
-      {% else %}
-      <span class="an-card__placeholder" aria-hidden="true">{{ main_name }}</span>
+  <div class="tp mg-tp" data-display-name="{{ main_name }}">
+    <header class="tp-head hm-rise">
+      <h1 class="tp-name">{{ main_name }}</h1>
+      {% if sub_name %}
+      <p class="tp-alt" title="{{ sub_name }}">{{ sub_name }}</p>
       {% endif %}
-    </div>
+      <p class="tp-facts">
+        {% if title.status %}<span>{{ title.status.label }}</span>{% endif %}
+        {% if title.country %}<span>{{ title.country.name }}</span>{% endif %}
+        {% if title.release_date %}<span class="hm-num">{{ title.release_date }}</span>{% endif %}
+        {% if title.age_restriction %}<span class="hm-num">{{ title.age_restriction.label }}</span>{% endif %}
+        {% if total_chapters %}<span class="hm-num">{{ total_chapters }} {{ chapters_word(total_chapters) }}</span>{% endif %}
+        <span>{% if is_webtoon %}Webtoon{% else %}Постраничная{% endif %}</span>
+        {% if has_ai_panels %}<span class="mg-tp-guided" data-role="manga-guided-badge">✨ Плавное чтение</span>{% endif %}
+      </p>
+    </header>
 
-    <div class="mg-hero__body">
-      <h1 class="hm-title mg-hero__title">{{ main_name }}</h1>
-      {% if sub_name %}<p class="mg-hero__sub">{{ sub_name }}</p>{% endif %}
+    <aside class="tp-lamp hm-rise" style="--i: 1" aria-label="Чтение и скачивание">
+      <div class="tp-lamp__top">
+        <div class="tp-tilt">
+          {% if cover_url %}
+          <img class="tp-cover title-hero__cover" src="{{ cover_url }}" alt="Обложка «{{ main_name }}»">
+          {% else %}
+          <div class="tp-cover tp-cover--none" role="img" aria-label="Обложки нет">
+            <b>{{ main_name }}</b>
+            {% if title.authors %}<span>{{ title.authors | map(attribute="name") | join(", ") }}</span>{% endif %}
+          </div>
+          {% endif %}
+        </div>
 
-      <div class="an-rel-pills">
-        {% if title.country %}<span class="an-pill an-pill--ongoing">{{ title.country.name }}</span>{% endif %}
-        {% if title.status %}<span class="an-pill">{{ title.status.label }}</span>{% endif %}
-        {% if title.release_date %}<span class="an-pill hm-num">{{ title.release_date }}</span>{% endif %}
-        {% if title.age_restriction %}<span class="an-pill hm-num">{{ title.age_restriction.label }}</span>{% endif %}
-        {% if total_chapters %}<span class="an-pill hm-num">{{ total_chapters }} гл.</span>{% endif %}
-        <span class="an-pill">{% if is_webtoon %}Режим: Webtoon{% else %}Режим: Постраничный{% endif %}</span>
-        {% if has_ai_panels %}<span class="an-pill an-pill--ongoing" data-role="manga-guided-badge">✨ Плавное чтение</span>{% endif %}
+        {% if has_progress %}
+        <div class="tp-place" role="group" aria-label="Прочитано {{ progress_percent }}%">
+          <b class="tp-place__pct hm-num">{{ progress_percent }}%</b>
+          {% if last_read_key %}
+          <span class="tp-place__where">Том {{ last_read_key[0] }} · глава {{ last_read_key[1] }}{% if last_read_page > 1 %} · стр. {{ last_read_page }}{% endif %}</span>
+          {% endif %}
+          <span class="tp-bar tp-place__bar"><span style="width: {{ progress_percent }}%"></span></span>
+          <span class="tp-place__left hm-num">Прочитано {{ read_total }} из {{ total_chapters }} {{ chapters_word(total_chapters) }}</span>
+        </div>
+        {% else %}
+        <div class="tp-place tp-place--new">
+          <b class="tp-place__lead">{% if first_open %}Ещё не начинали{% else %}Нет открытых глав{% endif %}</b>
+          <span class="tp-place__left hm-num">
+            {{ total_chapters }} {{ chapters_word(total_chapters) }}{% if volumes %} в {{ volumes | length }} {{ plural(volumes | length, "томе", "томах", "томах") }}{% endif %}
+          </span>
+        </div>
+        {% endif %}
       </div>
 
-      <div class="mg-hero__actions">
-        {% if continue_href %}
-        <a class="wn-btn wn-btn--primary mg-hero__cta" href="{{ continue_href }}" data-role="manga-start-reading">
-          {{ continue_label }}
-        </a>
-        {% elif first_open %}
-        <a class="wn-btn wn-btn--primary mg-hero__cta" href="{{ first_open.href }}" data-role="manga-start-reading">
-          Читать · Глава {{ first_open.number }}
-        </a>
-        {% else %}
-        <span class="wn-btn wn-btn--secondary mg-hero__cta" aria-disabled="true">Нет открытых глав</span>
-        {% endif %}
+      {% if continue_href %}
+      <a class="tp-go" href="{{ continue_href }}" data-role="manga-start-reading" aria-label="{{ continue_label }}">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+        <span class="tp-go__label">Продолжить<small>Глава {{ last_read_key[1] }}{% if last_read_page > 1 %} · стр. {{ last_read_page }}{% endif %}</small></span>
+      </a>
+      {% elif first_open %}
+      <a class="tp-go" href="{{ first_open.href }}" data-role="manga-start-reading" aria-label="Читать · Глава {{ first_open.number }}">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+        <span class="tp-go__label">Читать<small>Том {{ first_open.volume }} · глава {{ first_open.number }}</small></span>
+      </a>
+      {% else %}
+      <span class="tp-go mg-tp-go--disabled" aria-disabled="true">
+        <span class="tp-go__label">Нет открытых глав</span>
+      </span>
+      {% endif %}
+
+      <div class="tp-lamp__row">
         {% if current_user %}
         <button
           type="button"
-          class="wn-btn wn-btn--secondary mg-hero__toc-btn an-watched-btn{% if in_library %} is-watched{% endif %}"
+          class="tp-btn{% if in_library %} tp-btn--on{% endif %}"
           data-role="manga-library-toggle"
           aria-pressed="{{ 'true' if in_library else 'false' }}"
         >
+          <svg viewBox="0 0 24 24" fill="{{ 'currentColor' if in_library else 'none' }}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="{{ bookmark_icon }}"/></svg>
           <span data-role="manga-library-label">{% if in_library %}В библиотеке{% else %}В библиотеку{% endif %}</span>
         </button>
+        {% else %}
+        <a class="tp-btn" href="/login" data-role="auth-modal-trigger">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="{{ bookmark_icon }}"/></svg>
+          <span>В библиотеку</span>
+        </a>
         {% endif %}
-        <a class="wn-btn wn-btn--secondary mg-hero__toc-btn" href="#manga-toc">К главам</a>
+
+        {% if export_formats and open_chapters_count %}
+        <div
+          class="tp-dl mg-tp-dl"
+          data-role="manga-export-panel"
+          data-slug="{{ title.slug_url }}"
+          data-open-chapters="{{ open_chapters_count }}"
+        >
+          <button type="button" class="tp-dl__go" data-role="manga-download-all" aria-label="Скачать тайтл">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+            <span class="tp-dl__word">Скачать</span>
+          </button>
+          <span class="ui-select ui-select--sm tp-dl__format">
+            <select class="toc__export-format" aria-label="Формат экспорта" data-role="manga-export-format">
+              {% for fmt in export_formats %}
+              <option value="{{ fmt }}">{{ fmt | upper }}</option>
+              {% endfor %}
+            </select>
+          </span>
+        </div>
+        {% endif %}
       </div>
 
       {% if export_formats and open_chapters_count %}
-      <div
-        class="mg-export-bar"
-        data-role="manga-export-panel"
-        data-slug="{{ title.slug_url }}"
-        data-open-chapters="{{ open_chapters_count }}"
-      >
-        <span class="ui-select mg-export-bar__select">
-          <select class="toc__export-format" aria-label="Формат экспорта" data-role="manga-export-format">
-            {% for fmt in export_formats %}
-            <option value="{{ fmt }}">{{ fmt | upper }}</option>
-            {% endfor %}
-          </select>
-        </span>
-        <button type="button" class="wn-btn wn-btn--secondary mg-export-bar__btn" data-role="manga-download-all">
-          Скачать тайтл
-        </button>
-        <button type="button" class="wn-btn wn-btn--secondary mg-export-bar__btn" data-role="manga-estimate-size">
-          Оценить вес
-        </button>
+      <div class="mg-tp-export-meta">
+        <button type="button" class="hm-link mg-tp-estimate" data-role="manga-estimate-size">Оценить вес архива</button>
         <span class="mg-export-bar__status hm-num" data-role="manga-export-status" role="status" aria-live="polite" hidden></span>
         {% if open_chapters_count >= 50 %}
         <p class="mg-export-bar__hint" data-role="manga-large-title-hint">
@@ -86,171 +140,261 @@
       </div>
       {% endif %}
 
+      {% if title.authors or title.artists or title.teams %}
+      <div class="tp-lamp__secs">
+        <section class="tp-sec" aria-labelledby="mg-cr-h">
+          <h2 class="tp-sec__h" id="mg-cr-h">Создатели</h2>
+          <dl class="tp-credits">
+            {% if title.authors %}<div><dt>{{ "Автор" if title.authors | length == 1 else "Авторы" }}</dt><dd>{{ title.authors | map(attribute="name") | join(", ") }}</dd></div>{% endif %}
+            {% if title.artists %}<div><dt>{{ "Художник" if title.artists | length == 1 else "Художники" }}</dt><dd>{{ title.artists | map(attribute="name") | join(", ") }}</dd></div>{% endif %}
+            {% if title.teams %}<div><dt>Переводят</dt><dd>{{ title.teams | map(attribute="name") | join(", ") }}</dd></div>{% endif %}
+          </dl>
+        </section>
+      </div>
+      {% endif %}
+    </aside>
+
+    <section class="tp-about hm-rise" style="--i: 2" aria-label="О манге">
       {% if title.summary %}
-      <p class="mg-hero__summary">{{ title.summary }}</p>
+      <p class="tp-summary" data-role="manga-summary">{{ title.summary }}</p>
+      <button type="button" class="hm-link tp-summary__toggle" data-role="manga-summary-toggle" aria-expanded="false" hidden>Читать полностью</button>
       {% endif %}
 
       {% if title.genres %}
-      <div class="an-rel-genres" aria-label="Жанры">
-        {% for genre in title.genres %}
-        <a class="cg-chip" href="/manga?genres={{ genre.id }}">{{ genre.name }}</a>
+      <div class="ui-chips tp-chips" aria-label="Жанры">
+        {% for genre in title.genres[:8] %}
+        <a class="ui-chip" href="/manga?genres={{ genre.id }}">{{ genre.name }}</a>
         {% endfor %}
+        {% if title.genres | length > 8 %}
+        <details class="tp-chips__more">
+          <summary class="ui-chip-more">Ещё {{ title.genres | length - 8 }}</summary>
+          <div class="ui-chips">
+            {% for genre in title.genres[8:] %}
+            <a class="ui-chip" href="/manga?genres={{ genre.id }}">{{ genre.name }}</a>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
       </div>
       {% endif %}
+    </section>
 
-      {% if title.authors or title.artists or title.teams %}
-      <dl class="an-team-list mg-credits">
-        {% if title.authors %}
-        <div class="an-team-row">
-          <dt>Авторы</dt>
-          <dd>{{ title.authors | map(attribute="name") | join(", ") }}</dd>
-        </div>
-        {% endif %}
-        {% if title.artists %}
-        <div class="an-team-row">
-          <dt>Художники</dt>
-          <dd>{{ title.artists | map(attribute="name") | join(", ") }}</dd>
-        </div>
-        {% endif %}
-        {% if title.teams %}
-        <div class="an-team-row">
-          <dt>Перевод</dt>
-          <dd>{{ title.teams | map(attribute="name") | join(", ") }}</dd>
-        </div>
-        {% endif %}
-      </dl>
-      {% endif %}
+    {% if relation_groups %}
+    <div class="tp-rel-slot hm-rise" style="--i: 2" data-role="manga-relations">
+      {% set groups = relation_groups %}
+      {% include "_title_relations.html" %}
     </div>
-  </section>
+    {% endif %}
 
-  {% if relation_groups %}
-  <section class="mg-relations hm-rise" style="--i: 2" aria-label="Связанные релизы" data-role="manga-relations">
-    {% set groups = relation_groups %}
-    {% include "_title_relations.html" %}
-  </section>
-  {% endif %}
-
-  <section class="mg-toc hm-panel hm-rise" id="manga-toc" style="--i: 3" aria-labelledby="manga-toc-heading" data-role="manga-toc">
-    <header class="mg-toc__head">
-      <div class="mg-toc__title-row">
-        <h2 class="hm-h2" id="manga-toc-heading">Оглавление</h2>
-        <span class="an-ep-panel__count hm-num">
-          {% if open_chapters_count != total_chapters %}{{ open_chapters_count }} / {% endif %}{{ total_chapters }}
+    {% if volumes | length > 1 %}
+    <section class="tp-vols hm-rise" style="--i: 3" aria-labelledby="mg-vols-h" data-role="manga-shelf-section">
+      <div class="tp-vols__head">
+        <h2 class="hm-h2" id="mg-vols-h">Тома</h2>
+        {% if has_progress %}
+        <span class="tp-vols__sum">Прочитано <b class="hm-num">{{ volumes | selectattr("done") | list | length }}</b> из <span class="hm-num">{{ volumes | length }}</span> {{ plural(volumes | length, "тома", "томов", "томов") }}</span>
+        {% else %}
+        <span class="tp-vols__sum hm-num">{{ volumes | length }} {{ plural(volumes | length, "том", "тома", "томов") }}</span>
+        {% endif %}
+        <span class="tp-vols__nav" data-role="shelf-nav">
+          <button type="button" data-role="shelf-prev" aria-label="Предыдущие тома"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+          <button type="button" data-role="shelf-next" aria-label="Следующие тома"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
         </span>
       </div>
-      <div class="mg-toc__tools">
-        {% if total_chapters > 12 %}
-        <input
-          class="ui-input mg-toc__search"
-          type="search"
-          placeholder="Найти главу…"
-          aria-label="Фильтр списка глав"
-          data-role="manga-chapter-filter"
+      <div class="tp-shelf" role="tablist" aria-label="Тома манги" data-role="manga-shelf">
+        {% for vol in volumes %}
+        {% set state = "прочитан" if vol.done else (vol.read_count ~ " из " ~ (vol.chapters | length)) if vol.read_count else ((vol.chapters | length) ~ " " ~ chapters_word(vol.chapters | length)) %}
+        <a
+          class="tp-spine"
+          href="#mg-vol-{{ vol.number }}"
+          role="tab"
+          id="mg-spine-{{ vol.number }}"
+          aria-controls="mg-vol-{{ vol.number }}"
+          aria-selected="{{ 'true' if vol is sameas start_volume else 'false' }}"
+          aria-label="Том {{ vol.number }}, {{ vol.chapters | length }} {{ chapters_word(vol.chapters | length) }}, {{ state }}"
+          data-role="manga-shelf-spine"
+          data-volume="{{ vol.number }}"
+          style="--h: {{ (64 + 104 * (vol.chapters | length) / longest_volume) | round | int }}px; --r: {{ vol.read_percent }}%; --i: {{ loop.index0 }}"
         >
+          <span class="tp-spine__clip" aria-hidden="true"><span class="tp-spine__fill"></span></span>
+          <span class="tp-spine__n hm-num">{{ vol.number }}</span>
+          <span class="tp-spine__meta"><b>Том {{ vol.number }}</b><small class="hm-num">{{ state }}</small></span>
+          {% if vol.is_current %}<span class="tp-spine__here" title="Вы здесь"></span>{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+      <div class="tp-vols__track" aria-hidden="true"><span data-role="shelf-track"></span></div>
+    </section>
+    {% endif %}
+
+    <section class="tp-chap hm-rise" id="manga-toc" style="--i: 4" aria-labelledby="manga-toc-heading" data-role="manga-toc">
+      <div class="mg-toc-top">
+        <h2 class="hm-h2" id="manga-toc-heading">Оглавление</h2>
+        <span class="tp-vols__sum hm-num">
+          {% if open_chapters_count != total_chapters %}{{ open_chapters_count }} / {% endif %}{{ total_chapters }} {{ chapters_word(total_chapters) }}
+        </span>
+      </div>
+
+      <div class="tp-tools">
+        {% if total_chapters > 12 %}
+        <label class="tp-find">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <input
+            type="search"
+            placeholder="Номер или название главы"
+            aria-label="Фильтр списка глав"
+            enterkeyhint="search"
+            data-role="manga-chapter-filter"
+          >
+        </label>
         {% endif %}
         <button
           type="button"
-          class="wn-btn wn-btn--secondary mg-toc__order"
+          class="tp-pick"
           data-role="manga-toc-order"
           data-order="asc"
           aria-pressed="false"
         >Сначала новые</button>
+        {% if volumes | length > 1 %}
+        <button
+          type="button"
+          class="tp-pick"
+          data-role="manga-show-all-vols"
+          aria-pressed="false"
+        >Все тома</button>
+        {% endif %}
       </div>
-    </header>
 
-    {% if volumes %}
-    <div class="mg-vols" data-role="manga-volumes">
-      {% for vol in volumes %}
-      <details class="mg-vol" open data-role="manga-volume" data-volume="{{ vol.number }}">
-        <summary class="mg-vol__summary">
-          <span class="mg-vol__label">Том {{ vol.number }}</span>
-          <span class="mg-vol__right">
+      {% if volumes %}
+      <div data-role="manga-volumes">
+        {% for vol in volumes %}
+        <section
+          class="tp-volume"
+          id="mg-vol-{{ vol.number }}"
+          {% if volumes | length > 1 %}role="tabpanel" aria-labelledby="mg-spine-{{ vol.number }}"{% endif %}
+          data-role="manga-volume"
+          data-volume="{{ vol.number }}"
+          {% if vol is sameas start_volume %}data-start{% endif %}
+        >
+          <div class="tp-volume__head">
+            <h3 class="tp-volume__title">
+              Том {{ vol.number }}
+              <small class="hm-num">
+                {{ vol.chapters | length }} {{ chapters_word(vol.chapters | length) }}{% if vol.closed_count %} · {{ vol.closed_count }} закр.{% endif %}{% if vol.done %} · прочитан{% elif vol.read_count %} · прочитано {{ vol.read_count }}{% endif %}
+              </small>
+            </h3>
             {% if export_formats and vol.open_count %}
             <a
-              class="mg-vol__dl hm-num"
+              class="tp-volume__download hm-num"
               href="/manga/{{ title.slug_url }}/volumes/{{ vol.number }}/export?fmt={{ export_formats[0] }}"
               rel="nofollow"
               data-role="manga-volume-export"
               data-volume="{{ vol.number }}"
               title="Скачать том {{ vol.number }}"
-            >↓ {{ export_formats[0] | upper }}</a>
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+              <span>↓ {{ export_formats[0] | upper }}</span>
+            </a>
             {% endif %}
-            <span class="mg-vol__count hm-num">
-              {{ vol.chapters | length }} гл.{% if vol.closed_count %} · {{ vol.closed_count }} закр.{% endif %}
-            </span>
-          </span>
-        </summary>
-        <ol class="mg-ch-list" data-role="manga-chapter-list">
-          {% for ch in vol.chapters %}
-          {% set is_read = (vol.number, ch.number) in read_chapters %}
-          {% set is_here = last_read_key == (vol.number, ch.number) %}
-          <li
-            class="mg-ch-item{% if not ch.is_open %} is-closed{% endif %}{% if is_read %} is-read{% endif %}{% if is_here %} is-here{% endif %}"
-            data-role="manga-chapter-item"
-            data-volume="{{ vol.number }}"
-            data-number="{{ ch.number }}"
-            data-chapter-search="{{ vol.number }} {{ ch.number }} {{ ch.name or '' }}"
-          >
-            {% if ch.is_open %}
-            <div class="mg-ch-row">
-              <a class="mg-ch-link" href="{{ ch.href }}">
-                <span class="mg-ch-link__main">
-                  <span class="mg-ch-link__num hm-num">Глава {{ ch.number }}</span>
-                  {% if ch.name %}<span class="mg-ch-link__name">{{ ch.name }}</span>{% endif %}
-                </span>
-                <span class="mg-ch-link__meta">
-                  {% if is_here %}<span class="mg-ch-badge">Читаете</span>{% endif %}
-                  <span class="an-ep-link__check" data-role="manga-ch-read-check" aria-label="Прочитано"{% if not is_read %} hidden{% endif %}>✓</span>
-                  {% if ch.open_branches_count > 1 %}
-                  <span class="mg-ch-badge hm-num">{{ ch.open_branches_count }} пер.</span>
-                  {% endif %}
-                  {% if ch.date_label %}<span class="mg-ch-date hm-num">{{ ch.date_label }}</span>{% endif %}
-                </span>
-              </a>
-              {% if ch.open_branches_count > 1 %}
-              <details class="mg-ch-branches">
-                <summary class="mg-ch-branches__toggle">Переводы ({{ ch.open_branches_count }})</summary>
-                <ul class="mg-ch-branches__list">
-                  {% for b in ch.branches %}
-                  <li>
-                    {% if b.is_open %}
-                    <a class="mg-ch-branch" href="{{ b.href }}">
-                      <span>{{ b.label }}</span>
-                      {% if b.date_label %}<span class="hm-num">{{ b.date_label }}</span>{% endif %}
-                    </a>
-                    {% else %}
-                    <span class="mg-ch-branch is-closed" aria-disabled="true">
-                      <span>🔒 {{ b.label }}</span>
-                      <span class="hm-num">{{ b.unlock_label or "Закрыта" }}</span>
+          </div>
+
+          <ol class="tp-line" data-role="manga-chapter-list">
+            {% for ch in vol.chapters %}
+            {% set is_read = (vol.number, ch.number) in read_chapters %}
+            {% set is_here = last_read_key == (vol.number, ch.number) %}
+            <li
+              class="tp-row mg-tp-row{% if not ch.is_open %} is-closed{% endif %}{% if is_read %} is-read{% endif %}{% if is_here %} is-here{% endif %}"
+              data-role="manga-chapter-item"
+              data-volume="{{ vol.number }}"
+              data-number="{{ ch.number }}"
+              data-chapter-search="{{ vol.number }} {{ ch.number }} {{ ch.name or '' }}"
+            >
+              {% if ch.is_open %}
+              <div class="mg-tp-row__wrap">
+                <a class="tp-row__link" href="{{ ch.href }}"{% if is_here %} aria-current="step"{% endif %}>
+                  <span class="tp-node" aria-hidden="true"></span>
+                  <span class="tp-row__main">
+                    <span class="tp-row__name">
+                      <span class="tp-row__n hm-num">{% if is_here %}Вы здесь · {% endif %}Глава {{ ch.number }}</span>
+                      {{ ch.name or "" }}
                     </span>
-                    {% endif %}
-                  </li>
-                  {% endfor %}
-                </ul>
-              </details>
+                    <span class="mg-tp-row__meta">
+                      <span class="mg-tp-check" data-role="manga-ch-read-check" aria-label="Прочитано"{% if not is_read %} hidden{% endif %}>✓</span>
+                      {% if ch.open_branches_count > 1 %}
+                      <span class="mg-ch-badge hm-num">{{ ch.open_branches_count }} пер.</span>
+                      {% endif %}
+                      {% if ch.date_label %}<span class="mg-ch-date hm-num">{{ ch.date_label }}</span>{% endif %}
+                    </span>
+                  </span>
+                  {% if is_here %}
+                  <span class="tp-row__cta"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>Продолжить</span>
+                  {% else %}
+                  <span class="tp-row__go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+                  {% endif %}
+                </a>
+                {% if ch.open_branches_count > 1 %}
+                <details class="mg-ch-branches">
+                  <summary class="mg-ch-branches__toggle">Переводы ({{ ch.open_branches_count }})</summary>
+                  <ul class="mg-ch-branches__list">
+                    {% for b in ch.branches %}
+                    <li>
+                      {% if b.is_open %}
+                      <a class="mg-ch-branch" href="{{ b.href }}">
+                        <span>{{ b.label }}</span>
+                        {% if b.date_label %}<span class="hm-num">{{ b.date_label }}</span>{% endif %}
+                      </a>
+                      {% else %}
+                      <span class="mg-ch-branch is-closed" aria-disabled="true">
+                        <span>🔒 {{ b.label }}</span>
+                        <span class="hm-num">{{ b.unlock_label or "Закрыта" }}</span>
+                      </span>
+                      {% endif %}
+                    </li>
+                    {% endfor %}
+                  </ul>
+                </details>
+                {% endif %}
+              </div>
+              {% else %}
+              <div class="tp-row__link mg-tp-row--closed" aria-disabled="true" data-role="manga-chapter-closed">
+                <span class="tp-node" aria-hidden="true"></span>
+                <span class="tp-row__main">
+                  <span class="tp-row__name">
+                    <span class="tp-row__n hm-num">🔒 Глава {{ ch.number }}</span>
+                    {{ ch.name or "" }}
+                  </span>
+                  <span class="mg-ch-lock-note hm-num">{{ ch.unlock_label or "Закрыта" }}</span>
+                </span>
+              </div>
               {% endif %}
-            </div>
-            {% else %}
-            <div class="mg-ch-row mg-ch-row--closed" aria-disabled="true" data-role="manga-chapter-closed">
-              <span class="mg-ch-link__main">
-                <span class="mg-ch-link__num hm-num">🔒 Глава {{ ch.number }}</span>
-                {% if ch.name %}<span class="mg-ch-link__name">{{ ch.name }}</span>{% endif %}
-              </span>
-              <span class="mg-ch-link__meta">
-                <span class="mg-ch-lock-note hm-num">{{ ch.unlock_label or "Закрыта" }}</span>
-              </span>
-            </div>
-            {% endif %}
-          </li>
-          {% endfor %}
-        </ol>
-      </details>
-      {% endfor %}
-    </div>
-    {% else %}
-    <p class="an-ep-empty">Глав пока нет.</p>
-    {% endif %}
-  </section>
+            </li>
+            {% endfor %}
+          </ol>
+        </section>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="tp-empty">Глав пока нет.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {# Mobile sticky «Продолжить» dock (identical to ranobe _title_content.html) #}
+  {% if continue_href or first_open %}
+  <a
+    class="tp-dock"
+    href="{{ continue_href or first_open.href }}"
+    data-role="manga-dock"
+    aria-hidden="true"
+    tabindex="-1"
+  >
+    {% if cover_url %}<img src="{{ cover_url }}" alt="">{% else %}<span class="tp-dock__none"></span>{% endif %}
+    <span class="tp-dock__text">
+      <b>{% if continue_href %}Продолжить{% else %}Читать{% endif %}</b>
+      <small>{% if continue_href and last_read_key %}Том {{ last_read_key[0] }} · глава {{ last_read_key[1] }}{% if last_read_page > 1 %} · стр. {{ last_read_page }}{% endif %}{% elif first_open %}Том {{ first_open.volume }} · глава {{ first_open.number }}{% endif %}</small>
+    </span>
+    <i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></i>
+  </a>
+  {% endif %}
 </main>
 <script src="{{ static_url('js/manga-title.js') }}" defer></script>
 <script src="{{ static_url('js/manga-progress.js') }}" defer></script>
