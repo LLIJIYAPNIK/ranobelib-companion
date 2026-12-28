@@ -40,6 +40,7 @@ from app.services.catalog import (
     suggest_titles,
 )
 from app.services.client import open_client
+from app.services.unified_library import enrich_ranobe_item, merge_unified_library_items
 from app.templating import templates
 
 router = APIRouter(prefix="/library")
@@ -146,6 +147,7 @@ async def show_library(
     request: Request,
     user: Annotated[User | None, Depends(get_current_user)],
     tab: str | None = None,
+    kind: str | None = None,
 ) -> HTMLResponse | RedirectResponse:
     """Viewing the library page itself doesn't require an account - only an anonymous
     visitor can't have a personal reading list, so that's the one thing the page won't
@@ -163,22 +165,29 @@ async def show_library(
             url = f"/catalog?{urlencode(rest)}" if rest else "/catalog"
             return RedirectResponse(url=url, status_code=301)
         return RedirectResponse(url="/library", status_code=301)
+    active_kind = kind if kind in ("ranobe", "manga", "anime") else "all"
     if user is None:
         # A guest has no library to count - the switch renders without a number.
-        context = {**_library_context([], {}), "library_count": None}
+        context = {
+            **_library_context([], {}, active_kind=active_kind),
+            "library_count": None,
+        }
         return templates.TemplateResponse(request, "library.html", context)
     async with connection() as conn:
-        items = await library_items_for_user(user, conn)
+        ranobe_items = await library_items_for_user(user, conn)
+        items = await merge_unified_library_items(ranobe_items, user, conn)
         user_titles = await list_user_titles(conn, user.id)
-    # Each book's place among its chapters (and so which shelf it stands on): one SDK
-    # lookup per title, in turn - no parallel requests past the SDK's own pacing - and a
-    # local cache hit after the first, as for the home page's «Витрина».
+    # Each Ranobe book's place among its chapters (and so which shelf it stands on):
+    # Manga and Anime items already carry their computed shelf & progress.
     focus = {
         item["entry"].slug_url: await book_focus(item, limit=0)  # type: ignore[union-attr]
         for item in items
+        if item.get("kind", "ranobe") == "ranobe"
     }
     return templates.TemplateResponse(
-        request, "library.html", _library_context(items, focus, user_titles=user_titles)
+        request,
+        "library.html",
+        _library_context(items, focus, user_titles=user_titles, active_kind=active_kind),
     )
 
 
@@ -216,31 +225,43 @@ def _shelf_of(entry: LibraryEntry, focus: BookFocus | None) -> str:
 
 
 def _library_context(
-    items: list[dict[str, LibraryEntry | str | int | None]],
+    items: list[dict[str, object]],
     focus: dict[str, BookFocus | None],
     user_titles: list[UserTitle] | None = None,
+    active_kind: str = "all",
 ) -> dict[str, object]:
-    """The library page's context, from library_items_for_user() in its "most recently
-    read first" order: «Полки» - the titles on shelves by how far the reader is, each
-    shelf keeping that order (the page re-sorts them on the client)."""
+    """The unified library page's context (Ranobe + Manga + Anime) in "most recently
+    touched first" order: «Полки» - the titles on shelves by progress, each shelf keeping
+    that order (the page filters by format/shelf and re-sorts on the client)."""
     today = datetime.now(UTC).date()
     shelves: dict[str, list[dict[str, object]]] = {key: [] for key, _ in LIBRARY_SHELVES}
-    for item in items:
+    kind_counts = {"all": len(items), "ranobe": 0, "manga": 0, "anime": 0}
+    for raw_item in items:
+        item = raw_item if "kind" in raw_item else enrich_ranobe_item(raw_item)
+        kind = str(item.get("kind", "ranobe"))
+        if kind in kind_counts:
+            kind_counts[kind] += 1
         entry = item["entry"]
-        book = focus.get(entry.slug_url)  # type: ignore[union-attr]
-        shelf = _shelf_of(entry, book)  # type: ignore[arg-type]
+        book = focus.get(entry.slug_url) if kind == "ranobe" else None  # type: ignore[union-attr]
+        shelf = (
+            str(item["shelf"])
+            if kind != "ranobe" and item.get("shelf") in shelves
+            else _shelf_of(entry, book)  # type: ignore[arg-type]
+        )
         shelves[shelf].append(
             {
                 **item,
                 "focus": book,
                 "shelf": shelf,
-                "last_read_label": _last_read_label(entry.last_read_at, today),  # type: ignore[union-attr]
+                "last_read_label": _last_read_label(entry.last_read_at, today, kind=kind),  # type: ignore[union-attr]
                 "added_label": _added_label(entry.added_at, today),  # type: ignore[union-attr]
             }
         )
     return {
         "active_nav": "library",
         "active_tab": "library",
+        "active_kind": active_kind,
+        "kind_counts": kind_counts,
         "items": items,
         "shelves": [
             {"key": key, "title": title, "titles": shelves[key]} for key, title in LIBRARY_SHELVES
@@ -267,21 +288,24 @@ _MONTHS_GENITIVE = (
 )
 
 
-def _last_read_label(last_read_at: str | None, today: date) -> str | None:
-    """The line under a "Читаю" card: "Читали сегодня", "Читали вчера" or "Последнее
-    чтение 6 сентября" - "today" is the UTC calendar date, same as app/db/activity.py.
-    The year is added only when it isn't the current one."""
+def _last_read_label(
+    last_read_at: str | None, today: date, *, kind: str = "ranobe"
+) -> str | None:
+    """The line under a "Читаю" card: "Читали сегодня" / "Смотрели сегодня" etc."""
     if last_read_at is None:
         return None
     read_at = datetime.fromisoformat(last_read_at)
     if read_at.tzinfo is None:
         read_at = read_at.replace(tzinfo=UTC)
     read_on = read_at.astimezone(UTC).date()
+    verb_today = "Смотрели сегодня" if kind == "anime" else "Читали сегодня"
+    verb_yesterday = "Смотрели вчера" if kind == "anime" else "Читали вчера"
+    verb_date = "Последний просмотр" if kind == "anime" else "Последнее чтение"
     if read_on == today:
-        return "Читали сегодня"
+        return verb_today
     if read_on == today - timedelta(days=1):
-        return "Читали вчера"
-    label = f"Последнее чтение {read_on.day} {_MONTHS_GENITIVE[read_on.month - 1]}"
+        return verb_yesterday
+    label = f"{verb_date} {read_on.day} {_MONTHS_GENITIVE[read_on.month - 1]}"
     if read_on.year != today.year:
         label += f" {read_on.year}"
     return label

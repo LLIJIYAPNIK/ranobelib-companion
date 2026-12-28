@@ -27,9 +27,10 @@
 {% if n % 10 == 1 and n % 100 != 11 %}осталась{% else %}осталось{% endif %} <b>{{ chapters_word(n) }}</b>
 {%- endmacro %}
 
-{# What the client sorts and searches by - on the cover and on its details alike. #}
+{# What the client sorts, filters and searches by - on the cover and on its details alike. #}
 {% macro sort_data(item) -%}
-data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-name="{{ (item.name or item.entry.slug_url) | lower }}" data-read="{{ item.entry.last_read_at or '' }}" data-added="{{ item.entry.added_at }}" data-progress="{% if item.shelf == 'new' %}-1{% elif item.shelf == 'done' %}100{% else %}{{ item.progress_percent or 0 }}{% endif %}"
+{% set kind = item.kind | default("ranobe") %}
+data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-media-kind="{{ kind }}" data-name="{{ (item.name or item.entry.slug_url) | lower }}" data-read="{{ item.entry.last_read_at or '' }}" data-added="{{ item.entry.added_at }}" data-progress="{% if item.shelf == 'new' %}-1{% elif item.shelf == 'done' %}100{% else %}{{ item.progress_percent or 0 }}{% endif %}" data-remove-url="{{ item.remove_url | default('/library/' ~ item.entry.slug_url ~ '/remove') }}" data-remove-method="{{ item.remove_method | default('POST') }}"
 {%- endmacro %}
 
 {# «Начать читать» / «Перечитать»: the home's light button, to the title's first chapter. #}
@@ -47,16 +48,24 @@ data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-name="{{
 {% endif %}
 {%- endmacro %}
 
-{# The book brought forward, in depth: where the reader is and the way back in. #}
+{# The title brought forward, in depth: where the user is and the way back in. #}
 {% macro panel(item, first) -%}
 {% set entry = item.entry %}
 {% set book = item.focus %}
+{% set kind = item.kind | default("ranobe") %}
+{% set kind_label = item.kind_label | default("Ранобэ") %}
 {% set name = item.name or entry.slug_url %}
-{% set href = "/titles/" ~ entry.slug_url %}
+{% set href = item.href | default("/titles/" ~ entry.slug_url) %}
+{% set toc_href = item.toc_href | default(href ~ "#title-panel-toc") %}
 <article class="lb-panel{% if first %} is-active{% endif %}" {{ sort_data(item) }} data-panel{% if not first %} hidden{% endif %}>
+  <span class="lb-kind-pill lb-kind-pill--{{ kind }}">{{ kind_label }}</span>
   <h3 class="lb-panel__name"><a href="{{ href }}">{{ name }}</a></h3>
   <p class="lb-panel__meta">
-    {%- if item.shelf == "new" -%}
+    {%- if kind != "ranobe" -%}
+      {{ item.meta_line }}
+      {%- if item.shelf == "new" and item.added_label %}<br>{{ item.added_label }}
+      {%- elif item.last_read_label %}<br>{{ item.last_read_label }}{% endif -%}
+    {%- elif item.shelf == "new" -%}
     {% if book %}{% if book.status %}{{ book.status }} · {% endif %}{{ chapters_word(book.total) }}{% else %}Ещё не начинали{% endif %}<br>{{ item.added_label }}
     {%- elif item.shelf == "done" -%}
     Дочитано{% if book %} · {{ chapters_word(book.total) }}{% endif %}{% if item.last_read_label %}<br>{{ item.last_read_label }}{% endif %}
@@ -66,20 +75,41 @@ data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-name="{{
   </p>
   {% if item.shelf == "reading" %}{{ progress_line(item.progress_percent) }}{% endif %}
   <div class="hm-hero__actions lb-panel__actions">
-    {% if item.shelf == "reading" %}{{ go_button(entry, href) }}
+    {% if kind != "ranobe" %}
+      {% if item.shelf == "reading" %}
+      <a class="hm-go" href="{{ item.continue_href or href }}">
+        <span class="hm-go__label">{{ item.continue_label | default("Продолжить") }}<small>{{ item.continue_sub or "" }}</small></span>
+        <svg class="hm-go__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </a>
+      {% elif item.shelf == "new" %}
+      <a class="hm-go" href="{{ item.start_href or href }}">
+        <span class="hm-go__label">{{ item.start_label | default("Начать") }}<small>{{ item.start_sub or "" }}</small></span>
+        <svg class="hm-go__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </a>
+      {% else %}
+      <a class="hm-go" href="{{ item.start_href or href }}">
+        <span class="hm-go__label">{{ "Пересмотреть" if kind == "anime" else "Перечитать" }}<small>{{ "с 1 серии" if kind == "anime" else "с первой главы" }}</small></span>
+        <svg class="hm-go__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </a>
+      {% endif %}
+    {% elif item.shelf == "reading" %}{{ go_button(entry, href) }}
     {% elif item.shelf == "new" %}{{ start_button(book, href, "Начать читать") }}
     {% else %}{{ start_button(book, href, "Перечитать", "с первой главы") }}{% endif %}
     <a class="hm-link" href="{{ href }}">О тайтле</a>
-    <div class="lb-panel__more">{{ actions_menu(entry.slug_url, name) }}</div>
+    <div class="lb-panel__more">{{ actions_menu(entry.slug_url, name, href=href, toc_href=toc_href) }}</div>
   </div>
 </article>
 {%- endmacro %}
 
 {% macro book(item, first) -%}
+{% set kind = item.kind | default("ranobe") %}
+{% set kind_label = item.kind_label | default("Ранобэ") %}
 {% set name = item.name or item.entry.slug_url %}
-<a class="lb-book{% if first %} is-active{% endif %}" href="/titles/{{ item.entry.slug_url }}" {{ sort_data(item) }} data-book aria-label="{{ name }}" draggable="false"{% if first %} aria-current="true"{% endif %}>
+{% set href = item.href | default("/titles/" ~ item.entry.slug_url) %}
+<a class="lb-book{% if first %} is-active{% endif %}" href="{{ href }}" {{ sort_data(item) }} data-book aria-label="{{ name }}" draggable="false"{% if first %} aria-current="true"{% endif %}>
   <span class="hm-cover lb-book__cover">
     {% if item.cover_url %}<img src="{{ item.cover_url }}" alt="" draggable="false" loading="lazy">{% endif %}
+    <span class="lb-kind lb-kind--{{ kind }}">{{ kind_label }}</span>
     {% if item.shelf == "reading" %}{{ cover_progress(item.progress_percent) }}{% endif %}
   </span>
 </a>
@@ -105,6 +135,12 @@ data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-name="{{
     {% if items %}
     {# Shown by library-shelves.js; without script the page is just the shelves. #}
     <div class="lb-tools hm-rise" style="--i: 1" data-role="library-tools" hidden>
+      {% set cur_kind = active_kind | default("all") %}
+      <div class="lb-kinds" role="radiogroup" aria-label="Формат" data-role="library-kind-tabs" data-initial-kind="{{ cur_kind }}">
+        {% for k, label in [("all", "Все"), ("ranobe", "Ранобэ"), ("manga", "Манга"), ("anime", "Аниме")] %}
+        <button type="button" role="radio" class="lb-kinds__btn" data-kind-tab="{{ k }}" aria-checked="{{ 'true' if cur_kind == k else 'false' }}" tabindex="{{ '0' if cur_kind == k else '-1' }}">{{ label }} <span class="hm-num" data-role="kind-count">{{ (kind_counts[k] if kind_counts is defined else 0) }}</span></button>
+        {% endfor %}
+      </div>
       <div class="lb-tabs" role="radiogroup" aria-label="Какие тайтлы">
         {% for key, label in [("all", "Все"), ("reading", "Читаю"), ("new", "Не начаты"), ("done", "Дочитаны")] %}
         <button type="button" role="radio" data-shelf-tab="{{ key }}" aria-checked="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}">{{ label }} <span class="hm-num" data-role="tab-count"></span></button>

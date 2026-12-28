@@ -84,6 +84,20 @@ async def list_manga_library(conn: AsyncConnection, user_id: int) -> list[MangaL
     return [_row_to_entry(row) for row in rows]
 
 
+async def list_manga_reading_entries(
+    conn: AsyncConnection, user_id: int
+) -> list[MangaLibraryEntry]:
+    """Return manga entries with recorded reading progress, most recently read first."""
+    cursor = await conn.execute(
+        "SELECT * FROM manga_library_entries "
+        "WHERE user_id = %s AND last_read_at IS NOT NULL AND last_read_volume IS NOT NULL "
+        "ORDER BY last_read_at DESC",
+        (user_id,),
+    )
+    rows = await cursor.fetchall()
+    return [_row_to_entry(row) for row in rows]
+
+
 async def manga_library_slugs(conn: AsyncConnection, user_id: int) -> set[str]:
     cursor = await conn.execute(
         "SELECT slug_url FROM manga_library_entries WHERE user_id = %s AND in_library = TRUE",

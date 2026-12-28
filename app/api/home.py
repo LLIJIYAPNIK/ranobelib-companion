@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Annotated
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -21,6 +20,7 @@ from app.reading_progress import reading_progress_percent
 from app.recent_titles import forget, read_recent
 from app.services.catalog import popular_titles
 from app.services.client import open_client
+from app.services.unified_library import latest_continue_href, merge_unified_home_reading
 from app.templating import templates
 
 router = APIRouter()
@@ -62,6 +62,7 @@ async def home(
     focus = {
         item["entry"].slug_url: await book_focus(item)  # type: ignore[attr-defined]
         for item in (dashboard.reading if dashboard else [])
+        if item.get("kind", "ranobe") == "ranobe"
     }
     return templates.TemplateResponse(
         request,
@@ -85,16 +86,19 @@ async def home(
 
 
 async def _home_dashboard(user: User | None) -> HomeDashboard | None:
-    """Build the authenticated home dashboard from existing public service helpers."""
+    """Build the authenticated home dashboard across Ranobe, Manga, and Anime."""
     if user is None:
         return None
     async with connection() as conn:
         library_items = await library_items_for_user(user, conn)
-        reading = [
+        ranobe_reading = [
             item
             for item in library_items
             if item["entry"].last_read_at is not None  # type: ignore[union-attr]
-        ][:_READING_LIMIT]
+        ]
+        reading = await merge_unified_home_reading(
+            ranobe_reading, user, conn, limit=_READING_LIMIT
+        )
         return HomeDashboard(
             reading=reading,
             summary=await build_activity_summary(user, conn),
@@ -105,22 +109,15 @@ async def _home_dashboard(user: User | None) -> HomeDashboard | None:
 async def continue_reading(
     user: Annotated[User | None, Depends(get_current_user)],
 ) -> RedirectResponse:
-    """PR 336: «Продолжить чтение» - the app icon's shortcut (manifest.webmanifest). The
-    manifest is the same for everyone, so the personal part is here: a 302 to the chapter
-    the home page's hero continues (the most recently read library entry, PR 306); for a
-    guest or a library with nothing read yet, to the catalog. ``no-store``: where it
-    leads changes with every chapter read, so no stored copy may ever answer it. Offline
-    the service worker answers it from what's downloaded (app/pwa/service-worker.js)."""
+    """PR 336: «Продолжить» - the app icon's shortcut (manifest.webmanifest). Redirects
+    to the most recently read/watched item across Ranobe, Manga, and Anime, or /catalog."""
     target = "/catalog"
     if user is not None:
         async with connection() as conn:
-            entries = await list_entries(conn, user.id)
-        entry = next((e for e in entries if e.last_read_volume is not None), None)
-        if entry is not None:
-            target = (
-                f"/titles/{quote(entry.slug_url)}/chapters/"
-                f"{quote(entry.last_read_volume)}/{quote(entry.last_read_number or '')}"
-            )
+            ranobe_entries = await list_entries(conn, user.id)
+            found = await latest_continue_href(user, conn, ranobe_entries=ranobe_entries)
+        if found:
+            target = found
     return RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
 
 
