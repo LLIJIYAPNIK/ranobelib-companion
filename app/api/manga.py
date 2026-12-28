@@ -43,9 +43,9 @@ from app.db.manga_progress import (
 from app.db.users import User
 from app.jobs.manga_export import (
     MangaExportQueueFullError,
-    consume_manga_job_file,
     estimate_manga_eta_seconds,
     get_manga_job,
+    get_manga_job_file,
     get_manga_queue_position,
     start_manga_export_job,
 )
@@ -1215,15 +1215,13 @@ async def manga_download_file(slug_url: str, job_id: str) -> FileResponse:
     job = get_manga_job(job_id)
     if job is None or job.slug_url != slug_url:
         raise HTTPException(status_code=404, detail="Файл не найден")
-    consumed = consume_manga_job_file(job)
-    if consumed is None:
-        raise HTTPException(status_code=404, detail="Файл ещё не готов или уже скачан")
-    path, delete_after_serve = consumed
+    path = get_manga_job_file(job)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Файл ещё не готов или срок хранения истёк")
     return FileResponse(
         path,
         filename=f"{slug_url}.{job.fmt}",
         headers={"X-Accel-Buffering": "no"},
-        background=BackgroundTask(os.remove, path) if delete_after_serve else None,
     )
 
 
