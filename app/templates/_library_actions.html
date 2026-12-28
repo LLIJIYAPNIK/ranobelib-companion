@@ -1,5 +1,5 @@
 {# Shared by LibraryCard and PR 306's continue-reading hero (Ranobe, Manga, Anime). #}
-{% macro library_actions_menu(slug_url, name, toc=true, href=none, toc_href=none) -%}
+{% macro library_actions_menu(slug_url, name, toc=true, href=none, toc_href=none, kind="ranobe") -%}
 {% set item_href = href or ("/titles/" ~ slug_url) %}
 {% set item_toc_href = toc_href or (item_href ~ "#title-panel-toc") %}
 <button
@@ -20,7 +20,7 @@
 </div>
 <div class="wn-library-confirm" role="alertdialog" aria-label="Удалить из библиотеки?" data-role="library-confirm" hidden>
   <span class="wn-library-confirm__title">Удалить из библиотеки?</span>
-  <span class="wn-library-confirm__text">«{{ name }}» пропадёт из библиотеки. Прогресс и скачанные файлы останутся.</span>
+  <span class="wn-library-confirm__text">«{{ name }}» пропадёт из библиотеки. {% if kind == "ranobe" %}EPUB-файлы, которые вы уже скачали, останутся на устройстве.{% else %}Прогресс и скачанные файлы останутся.{% endif %}</span>
   <div class="wn-library-confirm__actions">
     <button type="button" class="wn-library-confirm__cancel" data-role="library-confirm-cancel" data-autofocus>Отмена</button>
     <button type="button" class="wn-library-confirm__remove" data-role="library-confirm-remove">Удалить</button>
