@@ -132,6 +132,8 @@ _DEFAULT_USER_EPUB_MAX_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
 _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
 _DEFAULT_MANGA_CACHE_DIR = ".mangalib_cache"
 _DEFAULT_MANGA_CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours
+_DEFAULT_MANGA_EXPORT_MAX_CONCURRENT = 1
+_DEFAULT_MANGA_EXPORT_MAX_QUEUED = 5
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,8 @@ class Settings:
     aniliberty_cache_ttl: float = _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS
     manga_cache_dir: Path = Path(_DEFAULT_MANGA_CACHE_DIR)
     manga_cache_ttl: float = _DEFAULT_MANGA_CACHE_TTL_SECONDS
+    manga_export_max_concurrent: int = _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT
+    manga_export_max_queued: int = _DEFAULT_MANGA_EXPORT_MAX_QUEUED
 
     @property
     def admin_enabled(self) -> bool:
@@ -251,6 +255,20 @@ def _manga_cache_ttl() -> float:
     return ttl
 
 
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        logger.warning("%s=%r is not a positive whole number - using %d.", name, raw, default)
+        return default
+    return value
+
+
 @lru_cache
 def get_settings() -> Settings:
     is_production = os.environ.get("ENVIRONMENT") == "production"
@@ -315,4 +333,10 @@ def get_settings() -> Settings:
         aniliberty_cache_ttl=_aniliberty_cache_ttl(),
         manga_cache_dir=Path(os.environ.get("MANGALIB_CACHE_DIR", _DEFAULT_MANGA_CACHE_DIR)),
         manga_cache_ttl=_manga_cache_ttl(),
+        manga_export_max_concurrent=_positive_int_env(
+            "MANGA_EXPORT_MAX_CONCURRENT", _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT
+        ),
+        manga_export_max_queued=_positive_int_env(
+            "MANGA_EXPORT_MAX_QUEUED", _DEFAULT_MANGA_EXPORT_MAX_QUEUED
+        ),
     )

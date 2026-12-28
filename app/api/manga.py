@@ -42,8 +42,10 @@ from app.db.manga_progress import (
 )
 from app.db.users import User
 from app.jobs.manga_export import (
+    MangaExportQueueFullError,
     consume_manga_job_file,
     get_manga_job,
+    get_manga_queue_position,
     start_manga_export_job,
 )
 from app.markdown_render import render_comment_body
@@ -1159,14 +1161,21 @@ async def start_manga_title_download(
 ) -> JSONResponse:
     """Start a background job exporting all open chapters of a manga to CBZ or PDF."""
     chosen_fmt = _require_manga_export_format(payload.fmt)
-    job = start_manga_export_job(
-        slug_url, chosen_fmt, translation_index=payload.translation_index
-    )
+    try:
+        job = start_manga_export_job(
+            slug_url, chosen_fmt, translation_index=payload.translation_index
+        )
+    except MangaExportQueueFullError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Очередь скачивания манги заполнена, попробуйте чуть позже",
+        ) from exc
     slug_q = quote(slug_url, safe="")
     return JSONResponse(
         {
             "job_id": job.id,
             "status": job.status,
+            "queue_position": get_manga_queue_position(job.id),
             "status_url": f"/manga/{slug_q}/download/{job.id}/status",
             "file_url": f"/manga/{slug_q}/download/{job.id}/file",
         },
@@ -1184,6 +1193,7 @@ async def manga_download_status(slug_url: str, job_id: str) -> JSONResponse:
         {
             "job_id": job.id,
             "status": job.status,
+            "queue_position": get_manga_queue_position(job.id),
             "completed": job.completed,
             "total": job.total,
             "error": job.error,
