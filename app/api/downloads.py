@@ -129,6 +129,7 @@ async def download_result_file(
     return FileResponse(
         job.result_path,
         filename=f"{slug_url}.{job.fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(delete_result_file, job),
     )
 

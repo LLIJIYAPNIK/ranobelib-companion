@@ -1131,6 +1131,7 @@ async def export_manga_chapter(
     return FileResponse(
         path,
         filename=f"{slug_url}--{volume}-{number}.{chosen_fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path),
     )
 
@@ -1146,6 +1147,7 @@ async def export_manga_volume(slug_url: str, volume: int, fmt: str = "cbz") -> F
     return FileResponse(
         path,
         filename=f"{slug_url}--volume-{volume}.{chosen_fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path),
     )
 
@@ -1220,6 +1222,7 @@ async def manga_download_file(slug_url: str, job_id: str) -> FileResponse:
     return FileResponse(
         path,
         filename=f"{slug_url}.{job.fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path) if delete_after_serve else None,
     )
 

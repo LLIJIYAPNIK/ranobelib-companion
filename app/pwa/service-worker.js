@@ -57,6 +57,9 @@ function routeFor(method, url, mode) {
   if (method !== "GET") return "network";
   const { origin, pathname, searchParams } = new URL(url);
   if (origin !== self.location.origin) return FONT_ORIGINS.includes(origin) ? "font" : "network";
+  // Never intercept binary file downloads or exports in the service worker: Chrome kills
+  // long-running SW fetches after a few minutes, aborting large (1+ GB) CBZ/PDF streams.
+  if (pathname.endsWith("/file") || pathname.endsWith("/export")) return "network";
   if (mode === "navigate") return "page";
   if (pathname === OFFLINE_IMAGE_PATH) return "offline-image";
   if (!pathname.startsWith("/static/")) return "network";
