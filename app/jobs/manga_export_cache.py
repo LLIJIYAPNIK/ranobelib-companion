@@ -2,7 +2,7 @@
 
 Whole-title manga exports download thousands of page images at the SDK's paced 5 req/s
 rate, so rebuilding the same title takes several minutes. Caching finished archives for a
-short TTL (default 2 hours) under a strict disk cap (default 2 GiB, oldest-used evicted
+short TTL (default 2 hours) under a strict disk cap (default 5 GiB, oldest-used evicted
 first) lets repeat downloads serve immediately without risking VPS disk exhaustion.
 """
 
@@ -22,9 +22,7 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-def cache_key_path(
-    cache_dir: Path, slug_url: str, fmt: str, translation_index: int | None
-) -> Path:
+def cache_key_path(cache_dir: Path, slug_url: str, fmt: str, translation_index: int | None) -> Path:
     """Deterministic safe filename inside ``cache_dir`` for a whole-title export."""
     key_raw = f"{slug_url}\0{fmt.lower()}\0{translation_index}".encode()
     digest = hashlib.sha256(key_raw).hexdigest()[:32]

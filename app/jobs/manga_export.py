@@ -75,9 +75,7 @@ def get_manga_queue_position(job_id: str) -> int:
         return 0
 
 
-def estimate_manga_eta_seconds(
-    job: MangaExportJob, *, now: float | None = None
-) -> int | None:
+def estimate_manga_eta_seconds(job: MangaExportJob, *, now: float | None = None) -> int | None:
     """Estimate remaining seconds for the current manga export phase from recent pace."""
     if job.status not in ("downloading", "exporting"):
         return None
@@ -162,6 +160,28 @@ def consume_manga_job_file(job: MangaExportJob) -> tuple[Path, bool] | None:
     return path, job.delete_after_serve
 
 
+def _find_reusable_job(
+    slug_url: str,
+    fmt: str,
+    translation_index: int | None,
+) -> MangaExportJob | None:
+    """Return an existing active or ready job for the exact same export request."""
+    fmt_norm = fmt.lower()
+    in_flight: MangaExportJob | None = None
+    for job in reversed(list(_jobs.values())):
+        if (
+            job.slug_url != slug_url
+            or job.fmt.lower() != fmt_norm
+            or job.translation_index != translation_index
+        ):
+            continue
+        if job.status == "done" and job.result_path is not None and job.result_path.exists():
+            return job
+        if job.status in ("queued", "downloading", "exporting") and in_flight is None:
+            in_flight = job
+    return in_flight
+
+
 def start_manga_export_job(
     slug_url: str,
     fmt: str,
@@ -184,6 +204,10 @@ def start_manga_export_job(
         )
         _jobs[job.id] = job
         return job
+
+    existing = _find_reusable_job(slug_url, fmt, translation_index)
+    if existing is not None:
+        return existing
 
     settings = get_settings()
     if (
@@ -214,9 +238,7 @@ def _leave_waiting(job_id: str) -> None:
         pass
 
 
-async def _run_manga_export(
-    job: MangaExportJob, *, translation_index: int | None = None
-) -> None:
+async def _run_manga_export(job: MangaExportJob, *, translation_index: int | None = None) -> None:
     global _active_count
 
     def _record_tick(completed: int, total: int) -> None:
@@ -271,9 +293,7 @@ async def _run_manga_export(
                             chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
                         )
                     produced = Path(out_path)
-                    stored = store_cached_export(
-                        job.slug_url, job.fmt, translation_index, produced
-                    )
+                    stored = store_cached_export(job.slug_url, job.fmt, translation_index, produced)
                     if stored is not None:
                         job.result_path = stored
                         job.delete_after_serve = False
