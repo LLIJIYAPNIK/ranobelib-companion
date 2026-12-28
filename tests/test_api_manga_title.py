@@ -137,6 +137,27 @@ def test_manga_title_page_renders_metadata_toc_closed_markers_and_relations() ->
     # Internal cross-link to novel:
     assert 'href="/titles/100--chainsaw-novel"' in html
     assert "static/js/manga-title.js" in html
+    # Small title (1 open chapter) should not render the large-title export hint
+    assert 'data-role="manga-large-title-hint"' not in html
+
+
+def test_manga_title_page_shows_large_title_export_hint() -> None:
+    big_vol = Volume(
+        number="1",
+        chapters=[Chapter(id=i, volume="1", number=str(i)) for i in range(1, 61)],
+    )
+    with (
+        patch(
+            "app.api.manga.get_manga_info_and_toc",
+            AsyncMock(return_value=(_sample_manga_title(), [big_vol])),
+        ),
+        patch("app.api.manga.manga_relations", AsyncMock(return_value=TitleRelations())),
+    ):
+        response = client.get("/manga/7965--chainsaw-man")
+
+    assert response.status_code == 200
+    assert 'data-role="manga-large-title-hint"' in response.text
+    assert "60 гл." in response.text
 
 
 def test_manga_title_page_404_on_not_found() -> None:

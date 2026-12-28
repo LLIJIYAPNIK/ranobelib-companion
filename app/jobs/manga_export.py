@@ -20,6 +20,9 @@ from app.services.manga_client import open_manga_client
 
 logger = logging.getLogger(__name__)
 
+_TICK_HISTORY_SIZE = 10
+"""How many recent on_chapter() ticks ETA estimation looks at within the current phase."""
+
 
 class MangaExportQueueFullError(RuntimeError):
     """Raised when the whole-title manga export waiting queue is at capacity."""
@@ -38,6 +41,8 @@ class MangaExportJob:
     result_path: Path | None = None
     cached: bool = False
     delete_after_serve: bool = True
+    phase_started_at: float | None = None
+    recent_ticks: list[tuple[float, int]] = field(default_factory=list)
     finished_at: float | None = None
     created_at: float = field(default_factory=time.monotonic)
 
@@ -68,6 +73,37 @@ def get_manga_queue_position(job_id: str) -> int:
         return _waiting_ids.index(job_id) + 1
     except ValueError:
         return 0
+
+
+def estimate_manga_eta_seconds(
+    job: MangaExportJob, *, now: float | None = None
+) -> int | None:
+    """Estimate remaining seconds for the current manga export phase from recent pace."""
+    if job.status not in ("downloading", "exporting"):
+        return None
+    if job.completed <= 0 or job.total <= job.completed:
+        return None
+
+    rate: float | None = None
+    if len(job.recent_ticks) >= 2:
+        oldest_time, oldest_done = job.recent_ticks[0]
+        newest_time, newest_done = job.recent_ticks[-1]
+        elapsed = newest_time - oldest_time
+        progressed = newest_done - oldest_done
+        if elapsed > 0 and progressed > 0:
+            rate = progressed / elapsed
+
+    if rate is None and job.phase_started_at is not None:
+        current = time.monotonic() if now is None else now
+        elapsed = current - job.phase_started_at
+        if elapsed > 0:
+            rate = job.completed / elapsed
+
+    if rate is None or rate <= 0:
+        return None
+
+    remaining = job.total - job.completed
+    return max(1, round(remaining / rate))
 
 
 def reset_manga_export_state() -> None:
@@ -163,15 +199,20 @@ async def _run_manga_export(
 ) -> None:
     global _active_count
 
-    def _on_download(completed: int, total: int) -> None:
-        job.status = "downloading"
+    def _record_tick(completed: int, total: int) -> None:
         job.completed = completed
         job.total = total
+        job.recent_ticks.append((time.monotonic(), completed))
+        if len(job.recent_ticks) > _TICK_HISTORY_SIZE:
+            job.recent_ticks.pop(0)
+
+    def _on_download(completed: int, total: int) -> None:
+        job.status = "downloading"
+        _record_tick(completed, total)
 
     def _on_export(completed: int, total: int) -> None:
         job.status = "exporting"
-        job.completed = completed
-        job.total = total
+        _record_tick(completed, total)
 
     sem = _export_semaphore()
     try:
@@ -188,6 +229,8 @@ async def _run_manga_export(
             _active_count += 1
             try:
                 job.status = "downloading"
+                job.phase_started_at = time.monotonic()
+                job.recent_ticks.clear()
                 with temp_export_path(job.fmt) as out_path:
                     async with open_manga_client(job.slug_url) as lib:
                         volumes = await lib.download_title(
@@ -202,6 +245,8 @@ async def _run_manga_export(
                         job.status = "exporting"
                         job.completed = 0
                         job.total = len(chapters)
+                        job.phase_started_at = time.monotonic()
+                        job.recent_ticks.clear()
                         await lib.export(
                             chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
                         )

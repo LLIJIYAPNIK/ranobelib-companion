@@ -314,3 +314,57 @@ async def test_manga_export_cache_hit_and_queued_duplicate_reuse(
     finally:
         manga_export.reset_manga_export_state()
         get_settings.cache_clear()
+
+
+def test_manga_export_eta_and_status_payload() -> None:
+    job = manga_export.MangaExportJob(
+        id="job-eta",
+        slug_url="7965--chainsaw-man",
+        fmt="cbz",
+        status="exporting",
+        completed=10,
+        total=30,
+        phase_started_at=100.0,
+        recent_ticks=[(120.0, 5), (140.0, 10)],  # 5 chapters in 20s -> 4s/ch -> 80s left
+    )
+    assert manga_export.estimate_manga_eta_seconds(job, now=140.0) == 80
+
+    # Fallback to phase_started_at when only one tick exists
+    single_tick = manga_export.MangaExportJob(
+        id="job-eta-single",
+        slug_url="7965--chainsaw-man",
+        fmt="cbz",
+        status="exporting",
+        completed=2,
+        total=10,
+        phase_started_at=100.0,
+        recent_ticks=[(110.0, 2)],  # 2 chapters in 10s -> 5s/ch -> 40s left
+    )
+    assert manga_export.estimate_manga_eta_seconds(single_tick, now=110.0) == 40
+
+    # No ETA when queued or complete
+    queued = manga_export.MangaExportJob(
+        id="job-q", slug_url="7965--chainsaw-man", fmt="cbz", status="queued"
+    )
+    assert manga_export.estimate_manga_eta_seconds(queued) is None
+
+    manga_export._jobs[job.id] = job
+    try:
+        st = client.get("/manga/7965--chainsaw-man/download/job-eta/status")
+        assert st.status_code == 200
+        body = st.json()
+        assert body["eta_seconds"] == 80
+        assert body["queue_position"] == 0
+        assert body["cached"] is False
+    finally:
+        manga_export._jobs.pop(job.id, None)
+
+
+def test_manga_export_js_handles_queue_eta_and_cache() -> None:
+    js = (Path(__file__).resolve().parents[1] / "app/static/js/manga-export.js").read_text(
+        encoding="utf-8"
+    )
+    assert "formatEta" in js
+    assert "queue_position" in js
+    assert "eta_seconds" in js
+    assert "из кэша" in js

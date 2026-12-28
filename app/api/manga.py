@@ -44,6 +44,7 @@ from app.db.users import User
 from app.jobs.manga_export import (
     MangaExportQueueFullError,
     consume_manga_job_file,
+    estimate_manga_eta_seconds,
     get_manga_job,
     get_manga_queue_position,
     start_manga_export_job,
@@ -1137,6 +1138,7 @@ async def manga_download_status(slug_url: str, job_id: str) -> JSONResponse:
             "queue_position": get_manga_queue_position(job.id),
             "completed": job.completed,
             "total": job.total,
+            "eta_seconds": estimate_manga_eta_seconds(job),
             "error": job.error,
             "cached": job.cached,
             "ready": job.status == "done" and job.result_path is not None,
