@@ -11,7 +11,7 @@ from PIL import Image
 
 from tools.manga_panels.cbz import inspect_cbz
 from tools.manga_panels.detectors import RawPageDetection
-from tools.manga_panels.pipeline import generate_cbz_layout
+from tools.manga_panels.pipeline import _write_json_atomic, generate_cbz_layout
 from tools.manga_panels.postprocess import (
     expand_panels_for_speech_bubbles,
     process_page_detections,
@@ -152,3 +152,23 @@ def test_pipeline_generates_json_resumes_and_builds_interactive_preview(tmp_path
     assert "Плавная манга" in html_text
     assert "3595--kimetsu-no-yaiba" in html_text
     assert len(list((preview_dir / "pages").glob("*.jpg"))) == 3
+
+
+def test_write_json_atomic_retries_transient_permission_error(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "layout.panels.json"
+    real_replace = Path.replace
+    attempts = 0
+
+    def flaky_replace(self: Path, dst: Path) -> Path:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PermissionError("transient antivirus lock")
+        return real_replace(self, dst)
+
+    monkeypatch.setattr(Path, "replace", flaky_replace)
+    monkeypatch.setattr("tools.manga_panels.pipeline.time.sleep", lambda _: None)
+
+    _write_json_atomic(target, {"ok": True})
+    assert attempts == 3
+    assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True}

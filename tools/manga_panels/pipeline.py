@@ -37,7 +37,15 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
-    tmp.replace(path)
+    # On Windows, antivirus/IDE indexers can transiently lock the destination file for a few ms.
+    for attempt in range(6):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 5:
+                raise
+            time.sleep(0.1 * (attempt + 1))
 
 
 def generate_cbz_layout(
@@ -72,9 +80,7 @@ def generate_cbz_layout(
         chapters = _load_existing_chapters(checkpoint_path) or _load_existing_chapters(output_path)
 
     pending: list[CbzPageRef] = [
-        p
-        for p in target_pages
-        if str(p.page_number) not in chapters.get(p.chapter_key, {})
+        p for p in target_pages if str(p.page_number) not in chapters.get(p.chapter_key, {})
     ]
 
     total = len(target_pages)
