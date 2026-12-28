@@ -23,6 +23,7 @@ from app.access_log import AccessLogRedactor, redact
 from app.auth.admin import (
     ADMIN_EXPORTS_PER_MINUTE,
     ADMIN_WRITES_PER_MINUTE,
+    limit_admin_api_writes,
     limit_admin_exports,
     limit_admin_writes,
 )
@@ -114,6 +115,7 @@ def _url(path: str) -> str:
         .replace("{comment_id}", "1")
         .replace("{target_type}", "comment")
         .replace("{target_id}", "1")
+        .replace("{slug_url}", "1--some-title")
     )
 
 
@@ -135,7 +137,7 @@ def test_every_change_and_export_is_rate_limited() -> None:
     for route in _admin_routes():
         calls = set(_dependency_calls(route.dependant))
         if _changes(route):
-            assert limit_admin_writes in calls, route.path
+            assert limit_admin_writes in calls or limit_admin_api_writes in calls, route.path
         if route.path.endswith("/csv"):
             assert limit_admin_exports in calls, route.path
 

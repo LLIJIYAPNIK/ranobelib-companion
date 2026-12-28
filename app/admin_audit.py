@@ -45,6 +45,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     admin_audit.USER_TITLE_RESTORE: ("Восстановление книги", "success"),
     admin_audit.DATA_EXPORT: ("Экспорт данных", "primary"),
     admin_audit.AUDIT_EXPORT: ("Экспорт журнала", "primary"),
+    admin_audit.MANGA_PANELS_UPLOAD: ("Загрузка разметки манги", "primary"),
+    admin_audit.MANGA_PANELS_DELETE: ("Удаление разметки манги", "danger"),
 }
 
 ENTITIES = {
@@ -53,6 +55,7 @@ ENTITIES = {
     "profile": "Профиль",
     "user_title": "Книга",
     "table": "Таблица",
+    "manga_panels": "Разметка манги",
 }
 
 ACTORS = {admin_audit.ACTOR: "Администратор"}
@@ -92,6 +95,13 @@ FIELDS = {
     "reopened": "вернулось в очередь",
     "visibility": "видимость",
     "hidden_reason": "причина скрытия",
+    "chapters": "глав",
+    "pages": "страниц",
+    "panels": "кадров",
+    "model": "модель",
+    "replace": "перезапись",
+    "deleted_chapters": "удалено глав",
+    "via": "источник",
 }
 
 # Values the actions write that read better in words.
@@ -197,6 +207,8 @@ def entity_href(entity: str | None, entity_id: str | None) -> str | None:
         return f"/admin/comments?{urlencode({'comment': entity_id})}"
     if entity == "table":
         return f"/admin/tables/{entity_id}"
+    if entity == "manga_panels":
+        return "/admin/manga-panels"
     return None
 
 

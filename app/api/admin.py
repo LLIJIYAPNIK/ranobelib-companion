@@ -28,18 +28,17 @@ from fastapi import (
     APIRouter,
     Depends,
     FastAPI,
-    File,
     Form,
     HTTPException,
     Path,
     Query,
     Request,
-    UploadFile,
 )
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import AsyncConnection
 from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.admin_analytics import (
     DROP_MIN_READERS,
@@ -167,6 +166,7 @@ from app.auth.admin import (
     csrf_token,
     end_admin_session,
     is_admin,
+    limit_admin_api_writes,
     limit_admin_exports,
     limit_admin_writes,
     login_locked_for,
@@ -201,6 +201,8 @@ from app.db.admin_audit import (
     COMMENT_HIDE,
     COMMENT_SHOW,
     DATA_EXPORT,
+    MANGA_PANELS_DELETE,
+    MANGA_PANELS_UPLOAD,
     MODERATION_DECISIONS,
     REPORTS_BAN_AUTHOR,
     REPORTS_CLEAR_PROFILE,
@@ -360,6 +362,7 @@ SortKey = Annotated[str | None, Query(max_length=63)]
 # PR 355: every POST that changes data, and every CSV export, is rate-limited per IP on top
 # of the admin check (app/auth/admin.py).
 WRITES = [Depends(limit_admin_writes)]
+API_WRITES = [Depends(limit_admin_api_writes)]
 EXPORTS = [Depends(limit_admin_exports)]
 
 
@@ -2293,13 +2296,15 @@ def _decode_panel_upload_bytes(raw_bytes: bytes, *, content_encoding: str = "") 
         except OSError as exc:
             raise HTTPException(status_code=400, detail="Некорректный gzip-архив") from exc
         if len(data) > _MAX_PANEL_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=413, detail="Распакованный JSON превышает лимит 25 МБ"
-            )
+            raise HTTPException(status_code=413, detail="Распакованный JSON превышает лимит 25 МБ")
     try:
         return json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=400, detail="Некорректный JSON разметки") from exc
+
+
+def _is_truthy_flag(raw: str) -> bool:
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 @router.get("/manga-panels", response_model=None)
@@ -2313,12 +2318,16 @@ async def admin_manga_panels_upload_form(
     request: Request,
     _: Admin,
     conn: Connection,
-    file: Annotated[UploadFile, File()],
     csrf: Csrf = "",
-    replace: Annotated[bool, Form()] = False,
+    replace: Annotated[str, Form(max_length=5)] = "",
 ) -> RedirectResponse:
     check_csrf(request, csrf)
-    raw_bytes = await file.read(_MAX_PANEL_UPLOAD_BYTES + 1)
+    form = await request.form()
+    upload = form.get("file")
+    if not isinstance(upload, StarletteUploadFile):
+        push_toast(request, "Выберите .json или .json.gz файл разметки", tone="danger")
+        return RedirectResponse("/admin/manga-panels", status_code=303)
+    raw_bytes = await upload.read(_MAX_PANEL_UPLOAD_BYTES + 1)
     try:
         payload = _decode_panel_upload_bytes(raw_bytes)
         validated = validate_panel_layout_payload(payload)
@@ -2329,7 +2338,23 @@ async def admin_manga_panels_upload_form(
         push_toast(request, str(exc), tone="danger")
         return RedirectResponse("/admin/manga-panels", status_code=303)
 
-    summary = await upsert_manga_panel_layout(conn, validated, replace_existing=replace)
+    replace_existing = _is_truthy_flag(replace)
+    summary = await upsert_manga_panel_layout(conn, validated, replace_existing=replace_existing)
+    await admin_audit.record_change(
+        conn,
+        MANGA_PANELS_UPLOAD,
+        ip=client_ip(request),
+        entity="manga_panels",
+        entity_id=summary.slug_url,
+        entity_label=summary.slug_url,
+        after={
+            "chapters": summary.chapter_count,
+            "pages": summary.page_count,
+            "panels": summary.panel_count,
+            "model": summary.model_name,
+        },
+        extra={"replace": replace_existing},
+    )
     push_toast(
         request,
         f"Загружено для {summary.slug_url}: {summary.chapter_count} гл., "
@@ -2348,17 +2373,26 @@ async def admin_manga_panels_delete_form(
 ) -> RedirectResponse:
     check_csrf(request, csrf)
     deleted = await delete_manga_panel_layout(conn, slug_url)
+    await admin_audit.record_change(
+        conn,
+        MANGA_PANELS_DELETE,
+        ip=client_ip(request),
+        entity="manga_panels",
+        entity_id=slug_url,
+        entity_label=slug_url,
+        extra={"deleted_chapters": deleted},
+    )
     push_toast(request, f"Удалена разметка {slug_url} ({deleted} гл.)")
     return RedirectResponse("/admin/manga-panels", status_code=303)
 
 
-@router.post("/api/manga/{slug_url}/panels", response_model=None)
+@router.post("/api/manga/{slug_url}/panels", response_model=None, dependencies=API_WRITES)
 async def admin_api_upload_manga_panels(
     request: Request,
     slug_url: Annotated[str, Path(max_length=256)],
     _: Annotated[None, Depends(require_admin_api)],
     conn: Connection,
-    replace: Annotated[bool, Query()] = False,
+    replace: Annotated[str, Query(max_length=5)] = "",
 ) -> JSONResponse:
     raw_bytes = await request.body()
     payload = _decode_panel_upload_bytes(
@@ -2369,7 +2403,23 @@ async def admin_api_upload_manga_panels(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    summary = await upsert_manga_panel_layout(conn, validated, replace_existing=replace)
+    replace_existing = _is_truthy_flag(replace)
+    summary = await upsert_manga_panel_layout(conn, validated, replace_existing=replace_existing)
+    await admin_audit.record_change(
+        conn,
+        MANGA_PANELS_UPLOAD,
+        ip=client_ip(request),
+        entity="manga_panels",
+        entity_id=summary.slug_url,
+        entity_label=summary.slug_url,
+        after={
+            "chapters": summary.chapter_count,
+            "pages": summary.page_count,
+            "panels": summary.panel_count,
+            "model": summary.model_name,
+        },
+        extra={"replace": replace_existing, "via": "api"},
+    )
     return JSONResponse(
         {
             "slug_url": summary.slug_url,
@@ -2383,13 +2433,23 @@ async def admin_api_upload_manga_panels(
     )
 
 
-@router.delete("/api/manga/{slug_url}/panels", response_model=None)
+@router.post("/api/manga/{slug_url}/panels/delete", response_model=None, dependencies=API_WRITES)
 async def admin_api_delete_manga_panels(
+    request: Request,
     slug_url: Annotated[str, Path(max_length=256)],
     _: Annotated[None, Depends(require_admin_api)],
     conn: Connection,
 ) -> JSONResponse:
     deleted = await delete_manga_panel_layout(conn, slug_url)
+    await admin_audit.record_change(
+        conn,
+        MANGA_PANELS_DELETE,
+        ip=client_ip(request),
+        entity="manga_panels",
+        entity_id=slug_url,
+        entity_label=slug_url,
+        extra={"deleted_chapters": deleted, "via": "api"},
+    )
     return JSONResponse({"slug_url": slug_url, "deleted_chapters": deleted})
 
 

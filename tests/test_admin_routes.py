@@ -25,7 +25,7 @@ EXPECTED_WITHOUT_ADMIN = {
     ("POST", "/admin/manga-panels/upload"): 303,
     ("POST", "/admin/manga-panels/{slug_url}/delete"): 303,
     ("POST", "/admin/api/manga/{slug_url}/panels"): 404,
-    ("DELETE", "/admin/api/manga/{slug_url}/panels"): 404,
+    ("POST", "/admin/api/manga/{slug_url}/panels/delete"): 404,
     ("GET", "/admin/tables"): 303,
     ("GET", "/admin/users"): 303,
     ("POST", "/admin/users/{user_id}/sessions"): 303,
