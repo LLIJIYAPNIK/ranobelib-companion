@@ -1,0 +1,73 @@
+{% extends "admin/_layout.html" %}
+{% import "admin/_kit.html" as kit with context %}
+{% block title %}Плавная манга{% endblock %}
+{% block heading %}Плавная манга{% endblock %}
+{% block content %}
+<main class="wn-admin__main wn-admin-ov" aria-labelledby="admin-page-title">
+  <div class="wn-admin-ov__bar">
+    <p class="wn-admin-ov__asof">
+      Размеченных тайтлов: {{ summaries | length }} · AI-координаты кадров для режима Guided View
+    </p>
+  </div>
+
+  <section class="wn-admin-panel" aria-label="Загрузка JSON-разметки">
+    <h2 class="wn-admin-panel__title">Загрузить разметку (.json / .json.gz)</h2>
+    <form method="post" action="/admin/manga-panels/upload" enctype="multipart/form-data" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px;">
+      <input type="hidden" name="csrf" value="{{ csrf_token }}">
+      <input type="file" name="file" accept=".json,.gz,application/json,application/gzip" required>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;">
+        <input type="checkbox" name="replace" value="true">
+        Перезаписать все главы тайтла
+      </label>
+      <button type="submit" class="wn-admin-btn wn-admin-btn--primary">Загрузить</button>
+    </form>
+    <p style="margin:10px 0 0;font-size:12px;opacity:.75;">
+      CLI: <code>python -m tools.manga_panels upload layout.panels.json --url https://webnovells.ru</code>
+    </p>
+  </section>
+
+  <section class="wn-admin-panel" aria-label="Размеченные тайтлы" style="margin-top:16px;">
+    {% if summaries %}
+    <div style="overflow-x:auto;">
+      <table class="wn-admin-table" style="width:100%;border-collapse:collapse;">
+        <thead>
+          <tr>
+            <th style="text-align:left;padding:8px 10px;">Тайтл (slug)</th>
+            <th style="text-align:right;padding:8px 10px;">Глав</th>
+            <th style="text-align:right;padding:8px 10px;">Страниц</th>
+            <th style="text-align:right;padding:8px 10px;">Кадров</th>
+            <th style="text-align:left;padding:8px 10px;">Напр.</th>
+            <th style="text-align:left;padding:8px 10px;">Модель</th>
+            <th style="text-align:left;padding:8px 10px;">Обновлено</th>
+            <th style="text-align:right;padding:8px 10px;">Действие</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in summaries %}
+          <tr style="border-top:1px solid rgba(255,255,255,0.08);">
+            <td style="padding:8px 10px;">
+              <a class="wn-admin-cm__link" href="/manga/{{ item.slug_url }}" target="_blank" rel="noopener">{{ item.slug_url }}</a>
+            </td>
+            <td style="text-align:right;padding:8px 10px;">{{ item.chapter_count }}</td>
+            <td style="text-align:right;padding:8px 10px;">{{ item.page_count }}</td>
+            <td style="text-align:right;padding:8px 10px;">{{ item.panel_count }}</td>
+            <td style="padding:8px 10px;">{{ item.direction | upper }}</td>
+            <td style="padding:8px 10px;opacity:.8;">{{ item.model_name or "—" }}</td>
+            <td style="padding:8px 10px;opacity:.8;">{{ item.updated_at }}</td>
+            <td style="text-align:right;padding:8px 10px;">
+              <form method="post" action="/admin/manga-panels/{{ item.slug_url }}/delete" style="display:inline;">
+                <input type="hidden" name="csrf" value="{{ csrf_token }}">
+                <button type="submit" class="wn-admin-btn wn-admin-btn--danger">Удалить</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    {{ kit.empty_state("Разметок пока нет", "Загрузите .panels.json через форму выше или CLI.", icon_name="book-open") }}
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

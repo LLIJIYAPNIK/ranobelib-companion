@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import gzip
 import json
+import os
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from tools.manga_panels.detectors import create_detector
@@ -114,6 +120,81 @@ def _cmd_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def upload_layout_json(
+    json_path: Path,
+    *,
+    base_url: str,
+    admin_password: str,
+    slug_override: str | None = None,
+    replace: bool = False,
+) -> dict[str, object]:
+    """Gzip-compress and upload a ``.panels.json`` file to the site's admin API."""
+    raw_bytes = json_path.read_bytes()
+    data = json.loads(raw_bytes.decode("utf-8"))
+    slug_url = (slug_override or data.get("slug_url") or "").strip()
+    if not slug_url:
+        raise ValueError("slug_url missing from JSON; pass --slug explicitly")
+
+    compressed = gzip.compress(raw_bytes, compresslevel=6)
+    slug_q = urllib.parse.quote(slug_url, safe="")
+    url = f"{base_url.rstrip('/')}/admin/api/manga/{slug_q}/panels"
+    if replace:
+        url += "?replace=true"
+
+    req = urllib.request.Request(
+        url,
+        data=compressed,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {admin_password}",
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _cmd_upload(args: argparse.Namespace) -> int:
+    json_path = Path(args.layout).expanduser().resolve()
+    if not json_path.is_file():
+        print(f"Error: JSON layout not found: {json_path}", file=sys.stderr)
+        return 1
+
+    password = args.password or os.environ.get("ADMIN_PASSWORD", "").strip()
+    if not password:
+        password = getpass.getpass("ADMIN_PASSWORD: ").strip()
+    if not password:
+        print("Error: ADMIN_PASSWORD is required", file=sys.stderr)
+        return 1
+
+    raw_kb = json_path.stat().st_size / 1024
+    print(f"Uploading {json_path.name} ({raw_kb:.1f} KB raw, gzipped) -> {args.url}...")
+    try:
+        res = upload_layout_json(
+            json_path,
+            base_url=args.url,
+            admin_password=password,
+            slug_override=args.slug,
+            replace=args.replace,
+        )
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        print(f"Upload failed: HTTP {exc.code}: {body}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Upload failed: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"OK! {res.get('slug_url')}: {res.get('chapter_count')} chapters, "
+        f"{res.get('page_count')} pages, {res.get('panel_count')} panels "
+        f"(updated {res.get('updated_at')})"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m tools.manga_panels",
@@ -166,6 +247,25 @@ def build_parser() -> argparse.ArgumentParser:
     prev.add_argument("--pages", type=int, default=24, help="Max sample pages (default: 24).")
     prev.add_argument("--chapters", help="Comma-separated volume:chapter keys to preview.")
     prev.set_defaults(func=_cmd_preview)
+
+    up = sub.add_parser("upload", help="Upload generated .panels.json to the web server.")
+    up.add_argument("layout", help="Path to the .panels.json file.")
+    up.add_argument(
+        "--url",
+        default="https://webnovells.ru",
+        help="Site base URL (default: https://webnovells.ru).",
+    )
+    up.add_argument(
+        "--password",
+        help="ADMIN_PASSWORD (if omitted, reads $ADMIN_PASSWORD or prompts securely).",
+    )
+    up.add_argument("--slug", help="Override slug_url from the JSON file.")
+    up.add_argument(
+        "--replace",
+        action="store_true",
+        help="Replace all existing chapters for this title instead of incremental upsert.",
+    )
+    up.set_defaults(func=_cmd_upload)
 
     return parser
 
