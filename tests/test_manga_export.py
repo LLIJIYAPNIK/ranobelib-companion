@@ -361,10 +361,13 @@ def test_manga_export_eta_and_status_payload() -> None:
 
 
 def test_manga_export_js_handles_queue_eta_and_cache() -> None:
-    js = (Path(__file__).resolve().parents[1] / "app/static/js/manga-export.js").read_text(
-        encoding="utf-8"
-    )
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "app/static/js/manga-export.js").read_text(encoding="utf-8")
     assert "formatEta" in js
     assert "queue_position" in js
     assert "eta_seconds" in js
     assert "из кэша" in js
+    assert "triggerFileDownload" in js
+
+    sw = (root / "app/pwa/service-worker.js").read_text(encoding="utf-8")
+    assert 'pathname.endsWith("/file") || pathname.endsWith("/export")' in sw

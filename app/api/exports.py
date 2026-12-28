@@ -29,6 +29,7 @@ async def export_chapter(
     return FileResponse(
         path,
         filename=f"{slug_url}--{volume}-{number}.{fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path),
     )
 
@@ -48,6 +49,7 @@ async def export_chapters(
     return FileResponse(
         path,
         filename=f"{slug_url}--{len(fetched)}-chapters.{fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path),
     )
 
@@ -62,6 +64,7 @@ async def export_volume(slug_url: str, volume: int, fmt: str) -> FileResponse:
     return FileResponse(
         path,
         filename=f"{slug_url}--volume-{volume}.{fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path),
     )
 
@@ -81,6 +84,7 @@ async def export_volumes(
     return FileResponse(
         path,
         filename=f"{slug_url}--{len(fetched)}-volumes.{fmt}",
+        headers={"X-Accel-Buffering": "no"},
         background=BackgroundTask(os.remove, path),
     )
 

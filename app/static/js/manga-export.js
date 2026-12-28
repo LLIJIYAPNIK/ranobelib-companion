@@ -18,6 +18,17 @@
     statusEl.hidden = !text;
   }
 
+  function triggerFileDownload(url) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", "");
+    link.rel = "noopener";
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
   function formatEta(seconds) {
     const total = Math.max(1, Math.round(seconds));
     if (total < 60) return `${total} с`;
@@ -113,7 +124,7 @@
 
         if (startData.status === "done" && startData.ready) {
           setStatus(formatStatusMessage(startData, fmt));
-          window.location.href = fileUrl;
+          triggerFileDownload(fileUrl);
           return;
         }
         if (startData.status === "queued") {
@@ -129,7 +140,7 @@
             setStatus(formatStatusMessage(st, fmt));
           } else if (st.status === "done") {
             setStatus(formatStatusMessage(st, fmt));
-            window.location.href = st.file_url || fileUrl;
+            triggerFileDownload(st.file_url || fileUrl);
             break;
           } else if (st.status === "error") {
             throw new Error(st.error || "Ошибка сборки файла");
