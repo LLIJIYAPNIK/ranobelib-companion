@@ -110,3 +110,86 @@ def test_manga_background_download_job_status_and_one_shot_file(tmp_path: Path) 
         assert again.status_code == 404
     finally:
         manga_export._jobs.pop("job-123", None)
+
+
+async def test_manga_export_queue_serializes_jobs_and_rejects_overflow(monkeypatch) -> None:
+    import asyncio
+
+    from app.config import get_settings
+
+    monkeypatch.setenv("MANGA_EXPORT_MAX_CONCURRENT", "1")
+    monkeypatch.setenv("MANGA_EXPORT_MAX_QUEUED", "1")
+    get_settings.cache_clear()
+    manga_export.reset_manga_export_state()
+
+    gate = asyncio.Event()
+    started: list[str] = []
+
+    @asynccontextmanager
+    async def _open(slug: str):
+        lib = MagicMock()
+
+        async def _download_title(*, translation_index=None, on_chapter=None):
+            started.append(slug)
+            if slug == "1--first":
+                await gate.wait()
+            if on_chapter:
+                on_chapter(1, 1)
+            return [Volume(number="1", chapters=[Chapter(id=1, volume="1", number="1")])]
+
+        async def _export(_chapters, *, fmt: str, path: str | Path, on_chapter=None):
+            Path(path).write_bytes(b"PK\x03\x04ok")
+            if on_chapter:
+                on_chapter(1, 1)
+            return Path(path)
+
+        lib.download_title = AsyncMock(side_effect=_download_title)
+        lib.export = AsyncMock(side_effect=_export)
+        yield lib
+
+    try:
+        with patch("app.jobs.manga_export.open_manga_client", _open):
+            job1 = manga_export.start_manga_export_job("1--first", "cbz")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert started == ["1--first"]
+            assert job1.status == "downloading"
+            assert manga_export.get_manga_queue_position(job1.id) == 0
+
+            job2 = manga_export.start_manga_export_job("2--second", "cbz")
+            await asyncio.sleep(0)
+            assert job2.status == "queued"
+            assert manga_export.get_manga_queue_position(job2.id) == 1
+            assert started == ["1--first"]
+
+            # Queue is now full (1 active + 1 waiting with max_queued=1)
+            try:
+                manga_export.start_manga_export_job("3--third", "cbz")
+                raise AssertionError("expected MangaExportQueueFullError")
+            except manga_export.MangaExportQueueFullError:
+                pass
+
+            gate.set()
+            await asyncio.gather(*list(manga_export._tasks.values()))
+
+            assert job1.status == "done"
+            assert job2.status == "done"
+            assert started == ["1--first", "2--second"]
+            assert manga_export.get_manga_queue_position(job2.id) == 0
+            if job1.result_path:
+                job1.result_path.unlink(missing_ok=True)
+            if job2.result_path:
+                job2.result_path.unlink(missing_ok=True)
+    finally:
+        manga_export.reset_manga_export_state()
+        get_settings.cache_clear()
+
+
+def test_manga_download_endpoint_returns_429_when_queue_full() -> None:
+    with patch(
+        "app.api.manga.start_manga_export_job",
+        side_effect=manga_export.MangaExportQueueFullError("full"),
+    ):
+        res = client.post("/manga/7965--chainsaw-man/download", json={"fmt": "cbz"})
+    assert res.status_code == 429
+    assert "Очередь" in res.json()["detail"]

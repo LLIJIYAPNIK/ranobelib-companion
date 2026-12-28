@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from mangalib import MangaLibError
 
@@ -19,11 +20,16 @@ from app.services.manga_client import open_manga_client
 logger = logging.getLogger(__name__)
 
 
+class MangaExportQueueFullError(RuntimeError):
+    """Raised when the whole-title manga export waiting queue is at capacity."""
+
+
 @dataclass
 class MangaExportJob:
     id: str
     slug_url: str
     fmt: str
+    translation_index: int | None = None
     status: str = "queued"  # queued | downloading | exporting | done | error
     completed: int = 0
     total: int = 0
@@ -35,6 +41,40 @@ class MangaExportJob:
 
 _jobs: dict[str, MangaExportJob] = {}
 _tasks: dict[str, asyncio.Task[None]] = {}
+_waiting_ids: list[str] = []
+_active_count: int = 0
+_semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
+    WeakKeyDictionary()
+)
+
+
+def _export_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    limit = get_settings().manga_export_max_concurrent
+    existing = _semaphores.get(loop)
+    if existing is None or existing[0] != limit:
+        sem = asyncio.Semaphore(limit)
+        _semaphores[loop] = (limit, sem)
+        return sem
+    return existing[1]
+
+
+def get_manga_queue_position(job_id: str) -> int:
+    """1-based queue position while waiting for an export slot, or 0 once running/finished."""
+    try:
+        return _waiting_ids.index(job_id) + 1
+    except ValueError:
+        return 0
+
+
+def reset_manga_export_state() -> None:
+    """Clear in-memory job and queue state (intended for tests)."""
+    global _active_count
+    _jobs.clear()
+    _tasks.clear()
+    _waiting_ids.clear()
+    _active_count = 0
+    _semaphores.clear()
 
 
 def get_manga_job(job_id: str) -> MangaExportJob | None:
@@ -69,17 +109,40 @@ def start_manga_export_job(
     translation_index: int | None = None,
 ) -> MangaExportJob:
     sweep_expired_manga_files()
-    job = MangaExportJob(id=str(uuid4()), slug_url=slug_url, fmt=fmt)
+    settings = get_settings()
+    if (
+        _active_count >= settings.manga_export_max_concurrent
+        and len(_waiting_ids) >= settings.manga_export_max_queued
+    ):
+        raise MangaExportQueueFullError("Manga export queue is full")
+
+    job = MangaExportJob(
+        id=str(uuid4()),
+        slug_url=slug_url,
+        fmt=fmt,
+        translation_index=translation_index,
+        status="queued",
+    )
     _jobs[job.id] = job
+    _waiting_ids.append(job.id)
     task = asyncio.create_task(_run_manga_export(job, translation_index=translation_index))
     _tasks[job.id] = task
     task.add_done_callback(lambda _t, jid=job.id: _tasks.pop(jid, None))
     return job
 
 
+def _leave_waiting(job_id: str) -> None:
+    try:
+        _waiting_ids.remove(job_id)
+    except ValueError:
+        pass
+
+
 async def _run_manga_export(
     job: MangaExportJob, *, translation_index: int | None = None
 ) -> None:
+    global _active_count
+
     def _on_download(completed: int, total: int) -> None:
         job.status = "downloading"
         job.completed = completed
@@ -90,31 +153,42 @@ async def _run_manga_export(
         job.completed = completed
         job.total = total
 
-    job.status = "downloading"
+    sem = _export_semaphore()
     try:
-        with temp_export_path(job.fmt) as out_path:
-            async with open_manga_client(job.slug_url) as lib:
-                volumes = await lib.download_title(
-                    translation_index=translation_index,
-                    on_chapter=_on_download,
-                )
-                chapters = [ch for vol in volumes for ch in vol.chapters]
-                if not chapters:
-                    job.status = "error"
-                    job.error = "Нет доступных открытых глав для скачивания"
-                    return
-                job.status = "exporting"
-                job.completed = 0
-                job.total = len(chapters)
-                await lib.export(chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export)
-            job.result_path = Path(out_path)
-            job.finished_at = time.monotonic()
-            job.status = "done"
+        async with sem:
+            _leave_waiting(job.id)
+            _active_count += 1
+            try:
+                job.status = "downloading"
+                with temp_export_path(job.fmt) as out_path:
+                    async with open_manga_client(job.slug_url) as lib:
+                        volumes = await lib.download_title(
+                            translation_index=translation_index,
+                            on_chapter=_on_download,
+                        )
+                        chapters = [ch for vol in volumes for ch in vol.chapters]
+                        if not chapters:
+                            job.status = "error"
+                            job.error = "Нет доступных открытых глав для скачивания"
+                            return
+                        job.status = "exporting"
+                        job.completed = 0
+                        job.total = len(chapters)
+                        await lib.export(
+                            chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
+                        )
+                    job.result_path = Path(out_path)
+                    job.finished_at = time.monotonic()
+                    job.status = "done"
+            finally:
+                _active_count = max(0, _active_count - 1)
     except MangaLibError as exc:
+        _leave_waiting(job.id)
         logger.warning("Manga export job %s failed: %s", job.id, type(exc).__name__, exc_info=exc)
         job.status = "error"
         job.error = build_error_response(exc).content["detail"]
     except Exception:
+        _leave_waiting(job.id)
         logger.exception("Unexpected error in manga export job %s", job.id)
         job.status = "error"
         job.error = "Не удалось собрать файл, попробуйте позже"
