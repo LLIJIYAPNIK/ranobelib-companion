@@ -2,8 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Guided View Preview — __TITLE__</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Плавная манга — __TITLE__</title>
 <style>
   :root {
     --bg: #0c0c12;
@@ -19,12 +19,12 @@
   html, body {
     margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    overflow: hidden;
+    overflow: hidden; -webkit-tap-highlight-color: transparent;
   }
   .app { display: flex; flex-direction: column; height: 100%; }
   .topbar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 10px; padding: 10px 16px; background: var(--surface);
+    gap: 8px; padding: 10px 14px; background: var(--surface);
     border-bottom: 1px solid var(--border); z-index: 20;
   }
   .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
@@ -33,74 +33,128 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .brand small { color: var(--muted); font-size: 12px; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
   .btn, select {
     background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 11px; font-size: 13px; cursor: pointer;
+    border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer;
   }
   .btn:hover { border-color: var(--teal); }
   .btn.is-active {
     background: rgba(61,214,195,0.16); border-color: var(--teal); color: var(--teal);
   }
   .toggle {
-    display: inline-flex; align-items: center; gap: 6px;
+    display: inline-flex; align-items: center; gap: 5px;
     font-size: 12px; color: var(--muted); cursor: pointer;
   }
   .toggle input { accent-color: var(--teal); }
 
-  /* Guided View stage */
+  /* Workspace: Guided Stage + collapsible Desktop Minimap */
+  .guided-layout {
+    flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden;
+  }
+  .guided-layout[hidden] { display: none; }
+
   .stage-wrap {
-    position: relative; flex: 1; overflow: hidden; display: flex;
-    align-items: center; justify-content: center; user-select: none;
+    position: relative; flex: 1; min-width: 0; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; user-select: none;
     background: radial-gradient(circle at center, #141624 0%, #090a0f 100%);
   }
-  .stage-wrap[hidden] { display: none; }
   .viewport {
-    position: relative; width: 100%; height: 100%;
-    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: manipulation;
   }
   .canvas-frame {
     position: absolute; left: 0; top: 0;
     transform-origin: 0 0;
-    will-change: transform;
-    transition: transform var(--anim-ms, 480ms) cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform, opacity;
+    transition:
+      transform var(--anim-ms, 460ms) cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease;
   }
-  .canvas-frame.no-anim { transition: none; }
+  .canvas-frame.no-anim { transition: opacity 180ms ease; }
+  .canvas-frame.is-fading { opacity: 0.15; }
   .canvas-frame img {
     display: block; max-width: none; pointer-events: none;
     box-shadow: 0 18px 60px rgba(0,0,0,0.65);
+    image-rendering: -webkit-optimize-contrast;
   }
   .spotlight-svg {
     position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
-    transition: opacity 260ms ease;
   }
+  .spotlight-svg rect#spotShade { transition: opacity 240ms ease; }
   .spotlight-svg rect.panel-ring {
-    fill: none; stroke: rgba(61,214,195,0.65); stroke-width: 2;
+    fill: none; stroke: rgba(61,214,195,0.7); stroke-width: 2;
     vector-effect: non-scaling-stroke;
   }
+
+  /* Bottom HUD + Panel Dots */
   .hud-pill {
-    position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 12px;
-    padding: 8px 14px; border-radius: 999px;
-    background: rgba(21,22,33,0.9); border: 1px solid var(--border);
-    backdrop-filter: blur(10px); z-index: 15; font-size: 13px;
+    position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%;
+    transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 8px 14px; border-radius: 16px;
+    background: rgba(21,22,33,0.88); border: 1px solid var(--border);
+    backdrop-filter: blur(10px); z-index: 15; font-size: 12.5px;
+    max-width: calc(100% - 24px);
   }
+  .hud-pill__row { display: flex; align-items: center; gap: 10px; }
   .hud-pill strong { color: var(--teal); }
-  .nav-zone {
-    position: absolute; top: 0; bottom: 0; width: 22%; z-index: 10; cursor: pointer;
+  .panel-dots { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: center; }
+  .panel-dot {
+    width: 7px; height: 7px; border-radius: 999px; border: 0; padding: 0;
+    background: rgba(255,255,255,0.22); cursor: pointer; transition: all 180ms ease;
   }
-  .nav-zone--left { left: 0; }
-  .nav-zone--right { right: 0; }
+  .panel-dot.is-active { width: 20px; background: var(--teal); }
+  .panel-dot.is-done { background: rgba(61,214,195,0.45); }
+
   .hint-bar {
-    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
-    font-size: 12px; color: var(--muted); background: rgba(12,12,18,0.75);
-    padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); pointer-events: none;
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    font-size: 11.5px; color: var(--muted); background: rgba(12,12,18,0.72);
+    padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+    pointer-events: none; white-space: nowrap;
+  }
+
+  /* Desktop Minimap Sidebar */
+  .minimap-aside {
+    width: 264px; flex: 0 0 264px;
+    background: var(--surface); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 14px; overflow-y: auto; z-index: 12;
+  }
+  .minimap-aside[hidden] { display: none; }
+  .minimap-aside__head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  .minimap-box {
+    position: relative; border-radius: 10px; overflow: hidden;
+    background: #08090e; border: 1px solid var(--border);
+  }
+  .minimap-box img { display: block; width: 100%; height: auto; opacity: 0.72; }
+  .minimap-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .minimap-rect {
+    fill: rgba(255,255,255,0.04); stroke: rgba(255,255,255,0.28); stroke-width: 3;
+    cursor: pointer; transition: fill 150ms, stroke 150ms;
+  }
+  .minimap-rect:hover { fill: rgba(61,214,195,0.16); stroke: var(--teal); }
+  .minimap-rect.is-active { fill: rgba(61,214,195,0.22); stroke: var(--teal); stroke-width: 7; }
+  .minimap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .minimap-chip {
+    min-width: 34px; padding: 5px 8px; border-radius: 8px; font-size: 12px;
+    background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+    cursor: pointer; text-align: center;
+  }
+  .minimap-chip.is-active {
+    background: rgba(61,214,195,0.16); border-color: var(--teal); color: var(--teal); font-weight: 700;
+  }
+  .minimap-meta {
+    font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px;
+    border-top: 1px solid var(--border); padding-top: 10px;
   }
 
   /* Debug gallery */
   .debug-wrap {
     flex: 1; overflow-y: auto; padding: 18px;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px;
   }
   .debug-wrap[hidden] { display: none; }
   .debug-card {
@@ -119,6 +173,14 @@
   .debug-card__svg {
     position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
   }
+
+  @media (max-width: 1023px) {
+    .minimap-aside { display: none !important; }
+    #minimapBtn { display: none; }
+    .hint-bar { display: none; }
+    .topbar { padding: 8px 10px; }
+    .brand small { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -130,44 +192,65 @@
     </div>
     <div class="controls">
       <button type="button" class="btn is-active" id="modeGuided">✨ Плавная манга</button>
-      <button type="button" class="btn" id="modeDebug">🔍 Сетка кадров (Debug)</button>
+      <button type="button" class="btn" id="modeDebug">🔍 Сетка (Debug)</button>
       <select id="pageSelect" title="Выбрать страницу"></select>
-      <button type="button" class="btn" id="overviewBtn" title="Вся страница (O)">Вся страница</button>
+      <button type="button" class="btn" id="overviewBtn" title="Вся страница (O)">Вся стр.</button>
+      <button type="button" class="btn is-active" id="minimapBtn" title="Миникарта (M)">Миникарта</button>
       <select id="speedSelect" title="Плавность камеры">
-        <option value="320">Быстро (320ms)</option>
-        <option value="480" selected>Плавно (480ms)</option>
-        <option value="700">Кино (700ms)</option>
+        <option value="320">Быстро</option>
+        <option value="460" selected>Плавно</option>
+        <option value="680">Кино</option>
       </select>
-      <label class="toggle"><input type="checkbox" id="spotlightToggle" checked> Затемнять фон</label>
-      <label class="toggle"><input type="checkbox" id="ringToggle"> Рамка кадра</label>
+      <label class="toggle"><input type="checkbox" id="spotlightToggle" checked> Затемнение</label>
+      <label class="toggle"><input type="checkbox" id="overviewFirstToggle"> Обзор перед 1-м кадром</label>
     </div>
   </header>
 
-  <main class="stage-wrap" id="guidedWrap">
-    <div class="hint-bar">Клик / Пробел / Стрелки — следующий кадр · O — вся страница</div>
-    <div class="viewport" id="viewport">
-      <div class="canvas-frame" id="canvasFrame">
-        <img id="pageImg" alt="">
-        <svg class="spotlight-svg" id="spotlightSvg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
-          <defs>
-            <mask id="spotMask">
-              <rect x="0" y="0" width="1000" height="1000" fill="white"/>
-              <rect id="spotHole" x="0" y="0" width="1000" height="1000" rx="8" fill="black"/>
-            </mask>
-          </defs>
-          <rect id="spotShade" x="0" y="0" width="1000" height="1000" fill="rgba(8,9,14,0.74)" mask="url(#spotMask)"/>
-          <rect id="spotRing" class="panel-ring" x="0" y="0" width="1000" height="1000" rx="8" hidden/>
-        </svg>
+  <div class="guided-layout" id="guidedWrap">
+    <main class="stage-wrap">
+      <div class="hint-bar">Клик / Пробел / Стрелки — кадр · Двойной клик / O — вся страница · M — миникарта</div>
+      <div class="viewport" id="viewport">
+        <div class="canvas-frame" id="canvasFrame">
+          <img id="pageImg" alt="">
+          <svg class="spotlight-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+            <defs>
+              <mask id="spotMask">
+                <rect x="0" y="0" width="1000" height="1000" fill="white"/>
+                <rect id="spotHole" x="0" y="0" width="1000" height="1000" rx="8" fill="black"/>
+              </mask>
+            </defs>
+            <rect id="spotShade" x="0" y="0" width="1000" height="1000" fill="rgba(8,9,14,0.72)" mask="url(#spotMask)"/>
+            <rect id="spotRing" class="panel-ring" x="0" y="0" width="1000" height="1000" rx="8" hidden/>
+          </svg>
+        </div>
       </div>
-    </div>
-    <div class="nav-zone nav-zone--left" id="zoneLeft" title="Назад"></div>
-    <div class="nav-zone nav-zone--right" id="zoneRight" title="Вперёд"></div>
-    <div class="hud-pill">
-      <button type="button" class="btn" id="prevBtn">←</button>
-      <span id="statusText"></span>
-      <button type="button" class="btn" id="nextBtn">→</button>
-    </div>
-  </main>
+
+      <div class="hud-pill">
+        <div class="hud-pill__row">
+          <button type="button" class="btn" id="prevBtn">←</button>
+          <span id="statusText"></span>
+          <button type="button" class="btn" id="nextBtn">→</button>
+        </div>
+        <div class="panel-dots" id="panelDots"></div>
+      </div>
+    </main>
+
+    <aside class="minimap-aside" id="minimapAside" aria-label="Миникарта страницы">
+      <div class="minimap-aside__head">
+        <span>Миникарта страницы</span>
+        <span id="minimapCount"></span>
+      </div>
+      <div class="minimap-box">
+        <img id="minimapImg" alt="">
+        <svg class="minimap-svg" id="minimapSvg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="minimap-chips" id="minimapChips"></div>
+      <div class="minimap-meta">
+        <span id="zoomMeta"></span>
+        <span>Клик по кадру на миникарте — мгновенный переход.</span>
+      </div>
+    </aside>
+  </div>
 
   <section class="debug-wrap" id="debugWrap" hidden></section>
 </div>
@@ -190,13 +273,21 @@ const spotHole = document.getElementById("spotHole");
 const spotShade = document.getElementById("spotShade");
 const spotRing = document.getElementById("spotRing");
 const statusText = document.getElementById("statusText");
+const panelDots = document.getElementById("panelDots");
 const overviewBtn = document.getElementById("overviewBtn");
+const minimapBtn = document.getElementById("minimapBtn");
+const minimapAside = document.getElementById("minimapAside");
+const minimapImg = document.getElementById("minimapImg");
+const minimapSvg = document.getElementById("minimapSvg");
+const minimapChips = document.getElementById("minimapChips");
+const minimapCount = document.getElementById("minimapCount");
+const zoomMeta = document.getElementById("zoomMeta");
 const speedSelect = document.getElementById("speedSelect");
 const spotlightToggle = document.getElementById("spotlightToggle");
-const ringToggle = document.getElementById("ringToggle");
+const overviewFirstToggle = document.getElementById("overviewFirstToggle");
 
 titleName.textContent = DATA.title;
-metaInfo.textContent = `${DATA.model} · ${DATA.direction.toUpperCase()} · ${pages.length} стр. в превью`;
+metaInfo.textContent = `${DATA.model} · ${DATA.direction.toUpperCase()} · ${pages.length} стр.`;
 
 pages.forEach((p, idx) => {
   const opt = document.createElement("option");
@@ -206,8 +297,20 @@ pages.forEach((p, idx) => {
 });
 
 let pageIdx = 0;
-let panelIdx = -1;
+let panelIdx = 0;
 let mode = "guided";
+let minimapVisible = true;
+const preloaded = new Set();
+
+function preloadNearby(idx) {
+  for (const j of [idx + 1, idx + 2]) {
+    const p = pages[j];
+    if (!p || preloaded.has(p.src)) continue;
+    preloaded.add(p.src);
+    const img = new Image();
+    img.src = p.src;
+  }
+}
 
 function setMode(nextMode) {
   mode = nextMode;
@@ -218,6 +321,64 @@ function setMode(nextMode) {
   if (mode === "guided") requestAnimationFrame(() => applyCamera(true));
 }
 
+function renderPanelDotsAndMinimap() {
+  const p = pages[pageIdx];
+  if (!p) return;
+
+  panelDots.innerHTML = "";
+  p.panels.forEach((_, idx) => {
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = "panel-dot" + (idx === panelIdx ? " is-active" : idx < panelIdx ? " is-done" : "");
+    dot.title = `Кадр ${idx + 1}`;
+    dot.addEventListener("click", (e) => {
+      e.stopPropagation();
+      panelIdx = idx;
+      applyCamera(false);
+    });
+    panelDots.appendChild(dot);
+  });
+
+  minimapCount.textContent = `${p.panels.length} кадр.`;
+  minimapSvg.querySelectorAll("rect").forEach((r, idx) => {
+    r.classList.toggle("is-active", idx === panelIdx);
+  });
+  minimapChips.querySelectorAll("button").forEach((btn, idx) => {
+    btn.classList.toggle("is-active", idx === panelIdx);
+  });
+}
+
+function rebuildMinimap(p) {
+  minimapImg.src = p.src;
+  minimapSvg.innerHTML = "";
+  minimapChips.innerHTML = "";
+  const svgNS = "http://www.w3.org/2000/svg";
+
+  p.panels.forEach(([x, y, w, h], idx) => {
+    const rect = document.createElementNS(svgNS, "rect");
+    rect.setAttribute("class", "minimap-rect");
+    rect.setAttribute("x", (x * 1000).toFixed(1));
+    rect.setAttribute("y", (y * 1000).toFixed(1));
+    rect.setAttribute("width", (w * 1000).toFixed(1));
+    rect.setAttribute("height", (h * 1000).toFixed(1));
+    rect.addEventListener("click", () => {
+      panelIdx = idx;
+      applyCamera(false);
+    });
+    minimapSvg.appendChild(rect);
+
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "minimap-chip";
+    chip.textContent = String(idx + 1);
+    chip.addEventListener("click", () => {
+      panelIdx = idx;
+      applyCamera(false);
+    });
+    minimapChips.appendChild(chip);
+  });
+}
+
 function applyCamera(instant = false) {
   const p = pages[pageIdx];
   if (!p || !pageImg.naturalWidth || !pageImg.naturalHeight) return;
@@ -226,6 +387,7 @@ function applyCamera(instant = false) {
   const vh = viewport.clientHeight;
   const iw = pageImg.naturalWidth;
   const ih = pageImg.naturalHeight;
+  const isDesktop = vw >= 900;
 
   canvasFrame.style.width = iw + "px";
   canvasFrame.style.height = ih + "px";
@@ -240,10 +402,22 @@ function applyCamera(instant = false) {
     [rx, ry, rw, rh] = p.panels[Math.min(panelIdx, p.panels.length - 1)];
   }
 
-  const pad = isOverview ? 0.94 : 0.90;
   const boxW = rw * iw;
   const boxH = rh * ih;
-  const scale = Math.min((vw * pad) / boxW, (vh * pad) / boxH, 3.2);
+  let scale;
+  if (isOverview) {
+    scale = Math.min((vw * 0.94) / iw, (vh * 0.92) / ih, 1.5);
+  } else if (isDesktop) {
+    // Smart desktop zoom cap: keep scans razor-sharp (~1.48x max native pixels) and
+    // preserve surrounding dimmed page context instead of over-zooming into blur.
+    const targetW = Math.min(vw * 0.80, 960);
+    const targetH = Math.min(vh * 0.80, 780);
+    scale = Math.min(targetW / boxW, targetH / boxH, 1.48);
+  } else {
+    // Mobile: fill narrow screen cleanly so bubbles stay legible one-handed.
+    scale = Math.min((vw * 0.94) / boxW, (vh * 0.86) / boxH, 2.5);
+  }
+
   const cx = (rx + rw * 0.5) * iw;
   const cy = (ry + rh * 0.5) * ih;
   const tx = vw * 0.5 - cx * scale;
@@ -254,39 +428,45 @@ function applyCamera(instant = false) {
 
   if (isOverview || !spotlightToggle.checked) {
     spotShade.style.opacity = "0";
+    spotRing.setAttribute("hidden", "");
   } else {
     spotShade.style.opacity = "1";
     spotHole.setAttribute("x", (rx * 1000).toFixed(1));
     spotHole.setAttribute("y", (ry * 1000).toFixed(1));
     spotHole.setAttribute("width", (rw * 1000).toFixed(1));
     spotHole.setAttribute("height", (rh * 1000).toFixed(1));
-  }
-
-  if (!isOverview && ringToggle.checked) {
     spotRing.removeAttribute("hidden");
     spotRing.setAttribute("x", (rx * 1000).toFixed(1));
     spotRing.setAttribute("y", (ry * 1000).toFixed(1));
     spotRing.setAttribute("width", (rw * 1000).toFixed(1));
     spotRing.setAttribute("height", (rh * 1000).toFixed(1));
-  } else {
-    spotRing.setAttribute("hidden", "");
   }
 
-  const stepLabel = isOverview
-    ? "Вся страница"
-    : `Кадр ${panelIdx + 1} / ${p.panels.length}`;
+  const stepLabel = isOverview ? "Вся страница" : `Кадр ${panelIdx + 1} / ${p.panels.length}`;
   statusText.innerHTML = `${p.label} · <strong>${stepLabel}</strong>`;
+  zoomMeta.textContent = `Масштаб: ${(scale * 100).toFixed(0)}% · Скан: ${iw}×${ih}px`;
+  renderPanelDotsAndMinimap();
 }
 
-function loadPage(nextIdx, startPanel = 0) {
+function loadPage(nextIdx, startPanel = null) {
   if (!pages.length) return;
   pageIdx = Math.max(0, Math.min(pages.length - 1, nextIdx));
-  panelIdx = startPanel;
+  panelIdx = startPanel !== null ? startPanel : (overviewFirstToggle.checked ? -1 : 0);
   pageSelect.value = String(pageIdx);
   const p = pages[pageIdx];
-  pageImg.onload = () => applyCamera(true);
+  rebuildMinimap(p);
+  preloadNearby(pageIdx);
+
+  canvasFrame.classList.add("is-fading");
+  pageImg.onload = () => {
+    applyCamera(true);
+    requestAnimationFrame(() => canvasFrame.classList.remove("is-fading"));
+  };
   pageImg.src = p.src;
-  if (pageImg.complete && pageImg.naturalWidth) applyCamera(true);
+  if (pageImg.complete && pageImg.naturalWidth) {
+    applyCamera(true);
+    canvasFrame.classList.remove("is-fading");
+  }
 }
 
 function stepForward() {
@@ -296,7 +476,7 @@ function stepForward() {
     panelIdx += 1;
     applyCamera(false);
   } else if (pageIdx < pages.length - 1) {
-    loadPage(pageIdx + 1, 0);
+    loadPage(pageIdx + 1, null);
   }
 }
 
@@ -306,7 +486,7 @@ function stepBackward() {
   if (panelIdx > 0) {
     panelIdx -= 1;
     applyCamera(false);
-  } else if (panelIdx === 0) {
+  } else if (panelIdx === 0 && overviewFirstToggle.checked) {
     panelIdx = -1;
     applyCamera(false);
   } else if (pageIdx > 0) {
@@ -397,23 +577,68 @@ function buildDebugGallery() {
 
 modeGuidedBtn.addEventListener("click", () => setMode("guided"));
 modeDebugBtn.addEventListener("click", () => setMode("debug"));
-pageSelect.addEventListener("change", () => loadPage(Number(pageSelect.value), 0));
+pageSelect.addEventListener("change", () => loadPage(Number(pageSelect.value), null));
 overviewBtn.addEventListener("click", () => {
   panelIdx = panelIdx < 0 ? 0 : -1;
   applyCamera(false);
+});
+minimapBtn.addEventListener("click", () => {
+  minimapVisible = !minimapVisible;
+  minimapAside.hidden = !minimapVisible;
+  minimapBtn.classList.toggle("is-active", minimapVisible);
+  requestAnimationFrame(() => applyCamera(false));
 });
 speedSelect.addEventListener("change", () => {
   canvasFrame.style.setProperty("--anim-ms", speedSelect.value + "ms");
 });
 spotlightToggle.addEventListener("change", () => applyCamera(false));
-ringToggle.addEventListener("change", () => applyCamera(false));
-document.getElementById("prevBtn").addEventListener("click", stepBackward);
-document.getElementById("nextBtn").addEventListener("click", stepForward);
-document.getElementById("zoneLeft").addEventListener("click", stepBackward);
-document.getElementById("zoneRight").addEventListener("click", stepForward);
+document.getElementById("prevBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  stepBackward();
+});
+document.getElementById("nextBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  stepForward();
+});
+
+// Touch swipe + double-tap overview + one-handed tap zones
+let touchX = 0, touchY = 0, touchTs = 0, lastTapTs = 0, tapTimer = null;
+viewport.addEventListener("touchstart", (e) => {
+  if (e.touches.length === 1) {
+    touchX = e.touches[0].clientX;
+    touchY = e.touches[0].clientY;
+    touchTs = Date.now();
+  }
+}, { passive: true });
+viewport.addEventListener("touchend", (e) => {
+  if (e.changedTouches.length !== 1) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  const dy = e.changedTouches[0].clientY - touchY;
+  const dt = Date.now() - touchTs;
+  if (dt < 450 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    const forward = DATA.direction === "rtl" ? dx > 0 : dx < 0;
+    if (forward) stepForward();
+    else stepBackward();
+  }
+}, { passive: true });
+
 viewport.addEventListener("click", (e) => {
   if (e.target.closest("button")) return;
-  stepForward();
+  const now = Date.now();
+  if (now - lastTapTs < 280) {
+    window.clearTimeout(tapTimer);
+    lastTapTs = 0;
+    panelIdx = panelIdx < 0 ? 0 : -1;
+    applyCamera(false);
+    return;
+  }
+  lastTapTs = now;
+  const rect = viewport.getBoundingClientRect();
+  const relX = (e.clientX - rect.left) / (rect.width || 1);
+  tapTimer = window.setTimeout(() => {
+    if (relX < 0.25) stepBackward();
+    else stepForward();
+  }, 190);
 });
 
 window.addEventListener("keydown", (e) => {
@@ -427,6 +652,8 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key.toLowerCase() === "o") {
     panelIdx = panelIdx < 0 ? 0 : -1;
     applyCamera(false);
+  } else if (e.key.toLowerCase() === "m") {
+    minimapBtn.click();
   }
 });
 
@@ -435,7 +662,7 @@ window.addEventListener("resize", () => {
 });
 
 buildDebugGallery();
-loadPage(0, 0);
+loadPage(0, null);
 </script>
 </body>
 </html>
