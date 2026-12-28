@@ -37640,3 +37640,109 @@ body.mg-reader-page .main {
     margin-left: 24px;
   }
 }
+
+/* ==========================================================================
+   Anime Redesign (Webnovells Aurora Ink + Lamp harmony)
+   ========================================================================== */
+.an-rel-head__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.an-rel-head__main {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.an-rel-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding-top: 4px;
+}
+
+.an-lib-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+.an-lib-btn .catalog-lib__check {
+  display: none;
+}
+
+.an-lib-btn[aria-pressed="true"] {
+  background: var(--accent-soft, rgb(61 214 195 / 14%));
+  border-color: rgb(61 214 195 / 45%);
+  color: var(--accent);
+}
+
+.an-lib-btn[aria-pressed="true"] .catalog-lib__plus {
+  display: none;
+}
+
+.an-lib-btn[aria-pressed="true"] .catalog-lib__check {
+  display: inline-block;
+}
+
+.an-rel-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.an-rel-progress__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 12px/1.2 var(--font-ui);
+  color: var(--text-muted);
+}
+
+.an-rel-progress__top strong {
+  color: var(--text);
+}
+
+.an-rel-progress__track {
+  height: 5px;
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.an-rel-progress__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 220ms var(--ease);
+}
+
+.an-filters__group--mobile-sort {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .an-filters__group--mobile-sort {
+    display: block;
+  }
+
+  .an-rel-head__actions {
+    width: 100%;
+  }
+
+  .an-rel-head__actions .an-lib-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

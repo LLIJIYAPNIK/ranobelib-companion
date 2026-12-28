@@ -9,10 +9,29 @@
     <nav class="an-rel-crumb" aria-label="Навигация">
       <a class="hm-link" href="/anime">← Каталог аниме</a>
     </nav>
-    <h1 class="hm-title an-rel-head__title">{{ release.name.main }}</h1>
-    {% if release.name.english %}
-    <p class="an-rel-head__sub">{{ release.name.english }}</p>
-    {% endif %}
+    <div class="an-rel-head__row">
+      <div class="an-rel-head__main">
+        <h1 class="hm-title an-rel-head__title">{{ release.name.main }}</h1>
+        {% if release.name.english %}
+        <p class="an-rel-head__sub">{{ release.name.english }}</p>
+        {% endif %}
+      </div>
+      <div class="an-rel-head__actions">
+        {% set plus %}<svg class="catalog-lib__plus" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><svg class="catalog-lib__check" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endset %}
+        {% if current_user %}
+        <button
+          type="button"
+          class="wn-btn wn-btn--secondary an-lib-btn"
+          data-role="anime-release-library-toggle"
+          data-alias="{{ release.alias }}"
+          data-title-name="{{ release.name.main }}"
+          aria-pressed="{{ 'true' if in_library else 'false' }}"
+        >{{ plus }}<span data-role="anime-release-library-label">{{ 'В библиотеке' if in_library else 'В библиотеку' }}</span></button>
+        {% else %}
+        <a class="wn-btn wn-btn--secondary an-lib-btn" href="/login" data-role="auth-modal-trigger">{{ plus }}<span>В библиотеку</span></a>
+        {% endif %}
+      </div>
+    </div>
     <div class="an-rel-pills">
       {% if release.is_ongoing %}<span class="an-pill an-pill--ongoing">Онгоинг</span>{% endif %}
       {% if release.type %}<span class="an-pill">{{ release.type.description or release.type.value }}</span>{% endif %}
@@ -381,10 +400,22 @@
       {% endif %}
     </div>
 
-    <aside class="an-rel-facts hm-panel" aria-label="Сведения о релизе">
+    <aside class="an-rel-facts tp-lamp hm-panel" aria-label="Сведения о релизе">
       {% if cover_url %}
-      <div class="an-rel-facts__poster">
+      <div class="an-rel-facts__poster hm-cover">
         <img src="{{ cover_url }}" alt="Постер «{{ release.name.main }}»" loading="lazy">
+      </div>
+      {% endif %}
+      {% if episodes %}
+      {% set watch_pct = ((watched_count * 100) // (episodes | length)) if episodes else 0 %}
+      <div class="an-rel-progress" data-role="anime-release-progress">
+        <div class="an-rel-progress__top">
+          <span>Просмотрено</span>
+          <strong class="hm-num" data-role="anime-release-progress-count">{{ watched_count }} / {{ episodes | length }} эп.</strong>
+        </div>
+        <div class="an-rel-progress__track" aria-hidden="true">
+          <span class="an-rel-progress__fill" style="width: {{ watch_pct }}%"></span>
+        </div>
       </div>
       {% endif %}
       <dl class="an-facts-list">

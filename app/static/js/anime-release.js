@@ -25,4 +25,49 @@
       });
     });
   }
+
+  // Library toggle on the Anime release page (POST/DELETE /anime/{alias}/library).
+  const libBtns = Array.from(document.querySelectorAll('[data-role="anime-release-library-toggle"]'));
+  if (libBtns.length) {
+    const syncButtons = (inLib) => {
+      libBtns.forEach((btn) => {
+        btn.setAttribute("aria-pressed", inLib ? "true" : "false");
+        const label = btn.querySelector('[data-role="anime-release-library-label"]');
+        if (label) label.textContent = inLib ? "В библиотеке" : "В библиотеку";
+      });
+    };
+
+    libBtns.forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (btn.disabled) return;
+        const alias = btn.dataset.alias;
+        if (!alias) return;
+        const wasOn = btn.getAttribute("aria-pressed") === "true";
+        const nextOn = !wasOn;
+        libBtns.forEach((b) => {
+          b.disabled = true;
+        });
+        syncButtons(nextOn);
+        try {
+          const resp = await fetch(`/anime/${encodeURIComponent(alias)}/library`, {
+            method: nextOn ? "POST" : "DELETE",
+            headers: { Accept: "application/json" },
+          });
+          if (resp.status === 401) {
+            window.location.href = "/login";
+            return;
+          }
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          syncButtons(Boolean(data.in_library));
+        } catch (_err) {
+          syncButtons(wasOn);
+        } finally {
+          libBtns.forEach((b) => {
+            b.disabled = false;
+          });
+        }
+      });
+    });
+  }
 })();
