@@ -1,0 +1,20 @@
+# Isolated local ML dependencies for GPU panel detection (RTX 3070 / CUDA).
+# Install PyTorch CUDA first, then these packages:
+#   uv venv .venv-ml --python 3.12
+#   uv pip install --python .venv-ml\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#   uv pip install --python .venv-ml\Scripts\python.exe -r tools\manga_panels\requirements-ml.txt
+
+# Pinned for ragavsachdeva/magi trust_remote_code compatibility:
+transformers==4.43.4
+timm>=1.0.0
+einops>=0.7.0
+scipy>=1.11.0
+shapely>=2.0.0
+networkx>=3.2
+huggingface-hub>=0.23.0
+pillow>=10.0.0
+numpy>=1.26.0,<2.0.0
+tqdm>=4.66.0
+
+# Optional fast backend (--backend yolo):
+# ultralytics>=8.3.0
