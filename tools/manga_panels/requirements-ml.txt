@@ -11,9 +11,11 @@ einops>=0.7.0
 scipy>=1.11.0
 shapely>=2.0.0
 networkx>=3.2
+matplotlib>=3.8.0
+sentencepiece>=0.2.0
 huggingface-hub>=0.23.0
 pillow>=10.0.0
-numpy>=1.26.0,<2.0.0
+numpy>=1.26.0
 tqdm>=4.66.0
 
 # Optional fast backend (--backend yolo):
