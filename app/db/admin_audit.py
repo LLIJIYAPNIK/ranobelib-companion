@@ -69,6 +69,9 @@ MODERATION_DECISIONS = (
 DATA_EXPORT = "data_export"
 # PR 353: the same for the log's own CSV export.
 AUDIT_EXPORT = "audit_export"
+# AI manga panel layouts (Guided View).
+MANGA_PANELS_UPLOAD = "manga_panels_upload"
+MANGA_PANELS_DELETE = "manga_panels_delete"
 
 _dumps = partial(json.dumps, ensure_ascii=False, default=str)
 

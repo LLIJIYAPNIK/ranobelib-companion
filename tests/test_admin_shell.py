@@ -15,7 +15,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 import app.api.admin as admin_api
-from app.auth.admin import require_admin, require_admin_fetch
+from app.auth.admin import require_admin, require_admin_api, require_admin_fetch
 from app.config import get_settings
 from tests.test_admin_auth import PASSWORD, Clock, _client, _login
 from tests.test_admin_routes import _routes
@@ -71,6 +71,7 @@ def test_the_sidebar_lists_the_waves_screens_in_their_groups(admin: TestClient) 
     assert labels == [
         "Обзор",
         "Аналитика",
+        "Плавная манга",
         "Пользователи",
         "Комментарии",
         "Модерация",
@@ -110,6 +111,7 @@ def test_screens_from_later_prs_are_shown_but_not_links(admin: TestClient) -> No
         "/admin/analytics",
         "/admin/audit",
         "/admin/comments",
+        "/admin/manga-panels",
         "/admin/moderation",
         "/admin/system",
         "/admin/tables",
@@ -270,8 +272,10 @@ def test_every_admin_route_but_the_login_form_requires_the_admin() -> None:
     assert routes
     for route in routes:
         calls = set(_dependency_calls(route.dependant))
-        # PR 353: what the panel's scripts fetch is closed with a 404 instead of a redirect.
-        protected = require_admin in calls or require_admin_fetch in calls
+        # PR 353 / AI manga panels: fetch & CLI API routes answer 404 instead of redirecting.
+        protected = (
+            require_admin in calls or require_admin_fetch in calls or require_admin_api in calls
+        )
         if route.path == "/admin/login":
             assert not protected
         elif route.path == "/admin/logout":

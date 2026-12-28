@@ -10,6 +10,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.db.admin_data import _read_only
+
 MAX_CHAPTERS_PER_UPLOAD = 2000
 MAX_PAGES_PER_CHAPTER = 500
 MAX_PANELS_PER_PAGE = 40
@@ -219,9 +221,7 @@ async def get_chapter_panels(
     )
 
 
-async def list_panel_enabled_slugs(
-    conn: AsyncConnection, slug_urls: Sequence[str]
-) -> set[str]:
+async def list_panel_enabled_slugs(conn: AsyncConnection, slug_urls: Sequence[str]) -> set[str]:
     """Return the subset of ``slug_urls`` that have at least one annotated chapter."""
     cleaned = [s for s in slug_urls if s]
     if not cleaned:
@@ -242,9 +242,7 @@ async def has_manga_panels(conn: AsyncConnection, slug_url: str) -> bool:
     return (await cur.fetchone()) is not None
 
 
-async def get_manga_panel_summary(
-    conn: AsyncConnection, slug_url: str
-) -> MangaPanelSummary | None:
+async def get_manga_panel_summary(conn: AsyncConnection, slug_url: str) -> MangaPanelSummary | None:
     cur = await conn.execute(
         """
         SELECT
@@ -276,22 +274,23 @@ async def get_manga_panel_summary(
 
 
 async def list_manga_panel_summaries(conn: AsyncConnection) -> list[MangaPanelSummary]:
-    cur = await conn.execute(
-        """
-        SELECT
-            slug_url,
-            MAX(direction) AS direction,
-            MAX(model_name) AS model_name,
-            COUNT(*) AS chapter_count,
-            COALESCE(SUM(page_count), 0) AS page_count,
-            COALESCE(SUM(panel_count), 0) AS panel_count,
-            MAX(updated_at) AS updated_at
-        FROM manga_panel_layouts
-        GROUP BY slug_url
-        ORDER BY MAX(updated_at) DESC, slug_url ASC
-        """
-    )
-    rows = await cur.fetchall()
+    async with _read_only(conn):
+        cur = await conn.execute(
+            """
+            SELECT
+                slug_url,
+                MAX(direction) AS direction,
+                MAX(model_name) AS model_name,
+                COUNT(*) AS chapter_count,
+                COALESCE(SUM(page_count), 0) AS page_count,
+                COALESCE(SUM(panel_count), 0) AS panel_count,
+                MAX(updated_at) AS updated_at
+            FROM manga_panel_layouts
+            GROUP BY slug_url
+            ORDER BY MAX(updated_at) DESC, slug_url ASC
+            """
+        )
+        rows = await cur.fetchall()
     return [
         MangaPanelSummary(
             slug_url=row["slug_url"],
