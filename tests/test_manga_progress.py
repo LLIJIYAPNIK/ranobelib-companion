@@ -37,10 +37,12 @@ def test_is_chapter_finished_threshold() -> None:
 
 
 def test_manga_library_guest_page_prompts_sign_in() -> None:
-    res = client.get("/manga/library")
-    assert res.status_code == 200
-    assert "Моя манга" in res.text
-    assert 'href="/login"' in res.text
+    res = client.get("/manga/library", follow_redirects=False)
+    assert res.status_code == 302
+    assert res.headers["location"] == "/library?kind=manga"
+    followed = client.get("/manga/library", follow_redirects=True)
+    assert followed.status_code == 200
+    assert 'href="/login"' in followed.text
 
 
 def test_manga_progress_and_library_endpoints_require_auth() -> None:

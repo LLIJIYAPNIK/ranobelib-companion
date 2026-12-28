@@ -37746,3 +37746,109 @@ body.mg-reader-page .main {
     justify-content: center;
   }
 }
+
+/* ==========================================================================
+   Unified Library & Home Format Badges + Format Filter Pills (PR 2)
+   ========================================================================== */
+.lb-kinds {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--r-full);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.lb-kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.lb-kinds__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: 600 13px/1 var(--font-ui);
+  padding: 7px 12px;
+  border-radius: var(--r-full);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.lb-kinds__btn:hover {
+  color: var(--text);
+}
+
+.lb-kinds__btn[aria-checked="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.lb-kinds__btn .hm-num {
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.lb-kind {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  padding: 3px 7px;
+  border-radius: var(--r-sm);
+  background: rgb(12 12 18 / 78%);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgb(255 255 255 / 14%);
+  font: 700 10px/1.1 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #e8ecf4;
+  pointer-events: none;
+}
+
+.lb-kind--manga {
+  border-color: rgb(61 214 195 / 42%);
+  color: #6ce8d8;
+}
+
+.lb-kind--anime {
+  border-color: rgb(167 139 250 / 48%);
+  color: #c4b5fd;
+}
+
+.lb-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  width: fit-content;
+  margin-bottom: 6px;
+  padding: 3px 9px;
+  border-radius: var(--r-full);
+  font: 700 11px/1.2 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.lb-kind-pill--manga {
+  background: rgb(61 214 195 / 12%);
+  border-color: rgb(61 214 195 / 35%);
+  color: var(--accent);
+}
+
+.lb-kind-pill--anime {
+  background: rgb(139 92 246 / 14%);
+  border-color: rgb(167 139 250 / 38%);
+  color: #c4b5fd;
+}

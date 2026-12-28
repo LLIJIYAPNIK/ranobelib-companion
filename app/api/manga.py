@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from mangalib import Chapter, ChapterBranch, MangaLibError, Page, Title, Volume
+from mangalib import Chapter, ChapterBranch, Page, Title, Volume
 from psycopg import AsyncConnection
 from psycopg import Error as PsycopgError
 from psycopg_pool import PoolClosed, PoolTimeout
@@ -37,7 +37,6 @@ from app.db.manga_panels import get_chapter_panels, has_manga_panels
 from app.db.manga_progress import (
     MangaLibraryEntry,
     get_manga_entry,
-    list_manga_library,
     list_read_chapters,
     manga_library_slugs,
     record_manga_progress,
@@ -511,57 +510,9 @@ class _MangaProgressPayload(BaseModel):
 
 
 @router.get("/library")
-async def manga_library_page(
-    request: Request,
-    user: Annotated[User | None, Depends(get_current_user)],
-) -> HTMLResponse:
-    """Personal manga library tab («Моя манга»)."""
-    items: list[MangaLibraryViewItem] = []
-    if user is not None:
-        async with connection() as conn:
-            entries = await list_manga_library(conn, user.id)
-        for entry in entries:
-            try:
-                title = await get_manga_info(entry.slug_url)
-                name = title.rus_name or title.name
-                cov = cover_url(title)
-                type_label = title.country.name if title.country else None
-                status_label = title.status.label if title.status else None
-            except MangaLibError:
-                name = entry.slug_url
-                cov = None
-                type_label = None
-                status_label = None
-            continue_href: str | None = None
-            if entry.last_read_volume and entry.last_read_number:
-                base = _chapter_href(entry.slug_url, entry.last_read_volume, entry.last_read_number)
-                continue_href = (
-                    f"{base}?page={entry.last_read_page}" if entry.last_read_page > 1 else base
-                )
-            items.append(
-                MangaLibraryViewItem(
-                    slug_url=entry.slug_url,
-                    name=name,
-                    cover_url=cov,
-                    type_label=type_label,
-                    status_label=status_label,
-                    last_read_volume=entry.last_read_volume,
-                    last_read_number=entry.last_read_number,
-                    last_read_page=entry.last_read_page,
-                    last_read_page_total=entry.last_read_page_total,
-                    continue_href=continue_href,
-                )
-            )
-    return templates.TemplateResponse(
-        request,
-        "manga/library.html",
-        {
-            "active_nav": "manga",
-            "active_tab": "library",
-            "library_count": len(items),
-            "items": items,
-        },
-    )
+async def manga_library_page() -> RedirectResponse:
+    """Unified personal library redirect (Ranobe + Manga + Anime live together at /library)."""
+    return RedirectResponse("/library?kind=manga", status_code=302)
 
 
 @router.get("/random")

@@ -28,7 +28,13 @@
   const phone = window.matchMedia("(max-width: 767px)");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const HOVER_INTENT_MS = 90;
-  const view = { tab: "all", query: "", sort: "recent" };
+  const kindBox = titles.querySelector('[data-role="library-kind-tabs"]');
+  const initialKind = kindBox?.dataset.initialKind || "all";
+  const view = { tab: "all", kind: initialKind, query: "", sort: "recent" };
+
+  const matchesFilter = (item) =>
+    (view.kind === "all" || (item.dataset.mediaKind || "ranobe") === view.kind) &&
+    (!view.query || item.dataset.name.includes(view.query));
 
   // A cover image swapped by fading the next one in over the last once it has loaded,
   // so it never dips to nothing in between (as home-flow.js does).
@@ -146,7 +152,7 @@
         box.append(...items);
       }
       for (const item of section.querySelectorAll('[data-role="library-item"]')) {
-        item.hidden = Boolean(view.query) && !item.dataset.name.includes(view.query);
+        item.hidden = !matchesFilter(item);
       }
       const list = shown();
       count.textContent = String(list.length);
@@ -251,13 +257,15 @@
       key,
       section,
       apply,
-      matching: () => books().filter((book) => !view.query || book.dataset.name.includes(view.query)).length,
+      books,
+      matching: () => books().filter(matchesFilter).length,
       first: () => shown()[0],
     };
   }
 
   // --- The controls. ---
   const tools = titles.querySelector('[data-role="library-tools"]');
+  const kindTabs = kindBox ? [...kindBox.querySelectorAll("[data-kind-tab]")] : [];
   const tabs = [...tools.querySelectorAll("[data-shelf-tab]")];
   const search = tools.querySelector('[data-role="library-search"]');
   const sortBox = tools.querySelector('[data-role="library-sort"]');
@@ -267,15 +275,16 @@
   const none = titles.querySelector('[data-role="library-none"]');
   tools.hidden = false;
 
+  const KIND_NAMES = { all: "библиотеке", ranobe: "ранобэ", manga: "манге", anime: "аниме" };
   // A tab's name without its count, for «На полке «Дочитаны» нет «…».».
   const tabName = (key) =>
     tabs.find((tab) => tab.dataset.shelfTab === key)?.firstChild.textContent.trim() || "";
   // What an empty tab says, the search aside.
   const NOTHING = {
     all: "Пока пусто.",
-    reading: "Сейчас нет начатых тайтлов: откройте главу — тайтл встанет на эту полку.",
+    reading: "Сейчас нет начатых тайтлов: откройте главу или серию — тайтл встанет на эту полку.",
     new: "Все тайтлы в библиотеке уже начаты.",
-    done: "Дочитанных тайтлов пока нет.",
+    done: "Завершённых тайтлов пока нет.",
   };
 
   function render(restart = true) {
@@ -284,9 +293,14 @@
     visible.forEach((shelf, i) => shelf.section.classList.toggle("lb-shelf--small", i > 0));
     none.hidden = visible.length > 0;
     if (!visible.length) {
-      if (!view.query) none.textContent = NOTHING[view.tab];
-      else if (view.tab === "all") none.textContent = `В библиотеке нет «${view.query}».`;
-      else none.textContent = `На полке «${tabName(view.tab)}» нет «${view.query}».`;
+      if (view.query) {
+        if (view.tab === "all") none.textContent = `В ${KIND_NAMES[view.kind] || "библиотеке"} нет «${view.query}».`;
+        else none.textContent = `На полке «${tabName(view.tab)}» нет «${view.query}».`;
+      } else if (view.kind !== "all" && view.tab === "all") {
+        none.textContent = `В разделе «${KIND_NAMES[view.kind]}» пока ничего не добавлено.`;
+      } else {
+        none.textContent = NOTHING[view.tab];
+      }
     }
     const counts = Object.fromEntries(shelves.map((shelf) => [shelf.key, shelf.matching()]));
     counts.all = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -294,9 +308,48 @@
       // A shelf the server didn't render (it had no titles) counts 0.
       tab.querySelector('[data-role="tab-count"]').textContent = String(counts[tab.dataset.shelfTab] ?? 0);
     }
+    if (kindTabs.length) {
+      const kCounts = { all: 0, ranobe: 0, manga: 0, anime: 0 };
+      for (const shelf of shelves) {
+        for (const book of shelf.books()) {
+          if (view.query && !book.dataset.name.includes(view.query)) continue;
+          const k = book.dataset.mediaKind || "ranobe";
+          kCounts.all += 1;
+          if (k in kCounts) kCounts[k] += 1;
+        }
+      }
+      for (const kt of kindTabs) {
+        const badge = kt.querySelector('[data-role="kind-count"]');
+        if (badge) badge.textContent = String(kCounts[kt.dataset.kindTab] ?? 0);
+      }
+    }
     // The page's glow: the first shelf on show's book in front.
     const lead = visible[0]?.first();
     if (lead) glow(coverOf(lead));
+  }
+
+  function pickKind(tab, focus = false) {
+    view.kind = tab.dataset.kindTab;
+    for (const other of kindTabs) {
+      other.setAttribute("aria-checked", String(other === tab));
+      other.tabIndex = other === tab ? 0 : -1;
+    }
+    const url = new URL(window.location.href);
+    if (view.kind === "all") url.searchParams.delete("kind");
+    else url.searchParams.set("kind", view.kind);
+    window.history.replaceState(null, "", url.pathname + url.search);
+    if (focus) tab.focus();
+    render();
+  }
+  for (const kt of kindTabs) kt.addEventListener("click", () => pickKind(kt));
+  if (kindBox) {
+    kindBox.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const atIdx = kindTabs.findIndex((t) => t.getAttribute("aria-checked") === "true");
+      pickKind(kindTabs[(atIdx + step + kindTabs.length) % kindTabs.length], true);
+    });
   }
 
   function pickTab(tab, focus = false) {
