@@ -297,16 +297,16 @@ async def test_manga_export_cache_hit_and_queued_duplicate_reuse(
             job1 = manga_export.start_manga_export_job("7965--chainsaw-man", "cbz")
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-            # Second identical request queues behind job1
+            # Second identical request attaches to the in-flight job instead of queuing a duplicate
             job2 = manga_export.start_manga_export_job("7965--chainsaw-man", "cbz")
-            assert job2.status == "queued"
+            assert job2 is job1
+            assert manga_export.get_manga_queue_position(job2.id) == 0
 
             gate.set()
             await asyncio.gather(*list(manga_export._tasks.values()))
 
             assert sdk_calls == 1
             assert job1.status == "done" and job1.cached is False
-            assert job2.status == "done" and job2.cached is True
             assert job1.result_path is not None and job1.result_path.exists()
 
             # Serving a cached file must NOT delete it from cache
@@ -326,6 +326,40 @@ async def test_manga_export_cache_hit_and_queued_duplicate_reuse(
             dl3 = client.get(body3["file_url"])
             assert dl3.status_code == 200
             assert dl3.content == b"PK\x03\x04cached-archive"
+    finally:
+        manga_export.reset_manga_export_state()
+        get_settings.cache_clear()
+
+
+async def test_manga_export_reuses_ready_uncached_oversized_job(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import time
+
+    from app.config import get_settings
+
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_TTL_SECONDS", "0")
+    get_settings.cache_clear()
+    manga_export.reset_manga_export_state()
+
+    out = tmp_path / "4115--initial-d.cbz"
+    out.write_bytes(b"PK\x03\x04huge-cbz")
+    ready_job = manga_export.MangaExportJob(
+        id="ready-huge",
+        slug_url="4115--initial-d",
+        fmt="cbz",
+        status="done",
+        completed=731,
+        total=731,
+        result_path=out,
+        delete_after_serve=True,
+        finished_at=time.monotonic(),
+    )
+    manga_export._jobs[ready_job.id] = ready_job
+    try:
+        reused = manga_export.start_manga_export_job("4115--initial-d", "cbz")
+        assert reused is ready_job
+        assert reused.result_path == out
     finally:
         manga_export.reset_manga_export_state()
         get_settings.cache_clear()
