@@ -212,8 +212,7 @@ def test_reader_preserves_selected_branch_id_across_adjacent_chapters_and_seamle
     # Next chapter (ch 2) has open branch 24030 -> preserved on both href and seamless data URL
     assert 'data-next-url="/manga/7965--chainsaw-man/chapters/1/2?branch_id=24030"' in html
     assert (
-        'data-next-data-url="/manga/7965--chainsaw-man/chapters/1/2/data?branch_id=24030"'
-        in html
+        'data-next-data-url="/manga/7965--chainsaw-man/chapters/1/2/data?branch_id=24030"' in html
     )
     # Ch 3 has branch 24030 closed and two other open branches -> must NOT blindly carry 24030
     assert 'href="/manga/7965--chainsaw-man/chapters/1/3"' in html
@@ -243,7 +242,9 @@ def test_reader_exposes_ai_panels_and_guided_view_elements() -> None:
     assert 'data-has-ai-panels="1"' in html
     assert "✨ Плавная" in html
     assert 'data-role="mr-minimap"' in html
+    assert 'data-role="mr-guided-bar"' in html
     assert 'data-role="mr-panel-dots"' in html
+    assert 'data-role="mr-overview-quick"' in html
     assert 'data-role="mr-spotlight-toggle"' in html
     assert 'data-role="mr-overview-first-toggle"' in html
 
@@ -258,5 +259,12 @@ def test_reader_exposes_ai_panels_and_guided_view_elements() -> None:
         "rebuildMinimapForPage",
         "ensureSpotlightOverlay",
         "overviewFirst",
+        "lastSwipeTs",
+        "ResizeObserver",
     ):
         assert token in js
+
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+    assert ".mg-paged__frame:not(.is-guided-ai) .mg-page-img" in css
+    assert ".mg-webtoon[hidden]" in css
+    assert ".mg-hud__btn[hidden]" in css

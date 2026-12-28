@@ -27,8 +27,11 @@
   const hudTop = root.querySelector('[data-role="mr-hud-top"]');
   const hudBottom = root.querySelector('[data-role="mr-hud-bottom"]');
   const chapterLabelEl = root.querySelector('[data-role="mr-chapter-label"]');
+  const mobileSubEl = root.querySelector('[data-role="mr-mobile-sub"]');
   const toastEl = root.querySelector('[data-role="mr-toast"]');
+  const guidedBarEl = root.querySelector('[data-role="mr-guided-bar"]');
   const zonePillEl = root.querySelector('[data-role="mr-zone-pill"]');
+  const overviewQuickBtn = root.querySelector('[data-role="mr-overview-quick"]');
   const stageEl = root.querySelector('[data-role="mr-stage"]');
   const webtoonEl = root.querySelector('[data-role="mr-webtoon"]');
   const pagedEl = root.querySelector('[data-role="mr-paged"]');
@@ -302,6 +305,9 @@
     if (counterEl) {
       counterEl.textContent = `${clamped} / ${safeTotal}`;
     }
+    if (mobileSubEl) {
+      mobileSubEl.textContent = `Стр. ${clamped} из ${safeTotal}`;
+    }
     root.dispatchEvent(
       new CustomEvent("mg:pagechange", {
         detail: {
@@ -408,9 +414,11 @@
       minimapQuickBtn.classList.toggle("is-active", prefs.minimap);
       minimapQuickBtn.setAttribute("aria-pressed", prefs.minimap ? "true" : "false");
     }
+    const minimapOpen = showMinimapBtn && prefs.minimap;
     if (minimapEl) {
-      minimapEl.hidden = !(showMinimapBtn && prefs.minimap);
+      minimapEl.hidden = !minimapOpen;
     }
+    root.classList.toggle("mg-reader--minimap-open", Boolean(minimapOpen));
     if (minimapSvg) {
       minimapSvg.querySelectorAll("rect").forEach((r, idx) => {
         r.classList.toggle("is-active", idx === panStep);
@@ -481,14 +489,17 @@
       if (!viewportEl || !img || !img.naturalWidth || !img.naturalHeight) {
         return;
       }
-      const vw = viewportEl.clientWidth || window.innerWidth;
-      const vh = viewportEl.clientHeight || window.innerHeight;
+      const vRect = viewportEl.getBoundingClientRect();
+      const vw = vRect.width || viewportEl.clientWidth || window.innerWidth;
+      const vh = vRect.height || viewportEl.clientHeight || window.innerHeight;
       const iw = img.naturalWidth;
       const ih = img.naturalHeight;
       const isDesktop = vw >= 900;
 
+      // Clear aspect-ratio from slot so native pixel dimensions match the transform space 1:1.
       frameEl.style.width = `${iw}px`;
       frameEl.style.height = `${ih}px`;
+      slot.style.aspectRatio = "";
       slot.style.width = `${iw}px`;
       slot.style.height = `${ih}px`;
       img.style.width = `${iw}px`;
@@ -501,24 +512,29 @@
         [rx, ry, rw, rh] = panels[Math.min(panStep, panels.length - 1)];
       }
 
-      const boxW = rw * iw;
-      const boxH = rh * ih;
+      const boxW = Math.max(1, rw * iw);
+      const boxH = Math.max(1, rh * ih);
+      const topSafe = isDesktop ? 68 : 58;
+      const bottomSafe = isDesktop ? 112 : 108;
+      const availW = Math.max(120, vw);
+      const availH = Math.max(120, vh - topSafe - bottomSafe);
       let scale;
       if (isOverview) {
-        scale = Math.min((vw * 0.94) / iw, (vh * 0.92) / ih, 1.5);
+        scale = Math.min((availW * 0.96) / iw, (availH * 0.96) / ih, 1.5);
       } else if (isDesktop) {
         // Smart desktop zoom cap (~1.48x native pixels) keeps scans crisp with dimmed page context.
-        const targetW = Math.min(vw * 0.80, 960);
-        const targetH = Math.min(vh * 0.80, 780);
+        const targetW = Math.min(availW * 0.84, 960);
+        const targetH = Math.min(availH * 0.92, 740);
         scale = Math.min(targetW / boxW, targetH / boxH, 1.48);
       } else {
-        scale = Math.min((vw * 0.94) / boxW, (vh * 0.86) / boxH, 2.5);
+        scale = Math.min((availW * 0.94) / boxW, (availH * 0.94) / boxH, 2.6);
       }
 
       const cx = (rx + rw * 0.5) * iw;
       const cy = (ry + rh * 0.5) * ih;
+      const centerY = topSafe + availH * 0.5;
       const tx = vw * 0.5 - cx * scale;
-      const ty = vh * 0.5 - cy * scale;
+      const ty = centerY - cy * scale;
       frameEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
 
       const svg = ensureSpotlightOverlay(slot);
@@ -545,10 +561,16 @@
         }
       }
 
+      if (guidedBarEl) guidedBarEl.hidden = false;
+      if (overviewQuickBtn) {
+        overviewQuickBtn.hidden = false;
+        overviewQuickBtn.classList.toggle("is-active", isOverview);
+        overviewQuickBtn.setAttribute("aria-pressed", isOverview ? "true" : "false");
+      }
       if (zonePillEl) {
         zonePillEl.textContent = isOverview
-          ? "Вся страница"
-          : `Кадр ${panStep + 1} / ${panels.length}`;
+          ? "Вся стр."
+          : `${panStep + 1} / ${panels.length}`;
         zonePillEl.hidden = false;
       }
       return;
@@ -564,7 +586,9 @@
     });
     frameEl.querySelectorAll(".mg-spotlight-svg").forEach((el) => el.remove());
     if (panelDotsEl) panelDotsEl.hidden = true;
+    if (overviewQuickBtn) overviewQuickBtn.hidden = true;
     if (minimapEl) minimapEl.hidden = true;
+    root.classList.remove("mg-reader--minimap-open");
     if (minimapQuickBtn) minimapQuickBtn.hidden = true;
 
     if (mode !== "webtoon" && prefs.tapPan && sheet) {
@@ -572,12 +596,14 @@
       const zone = zones[Math.min(Math.max(0, panStep), zones.length - 1)];
       frameEl.classList.add("is-tappan-anim");
       frameEl.style.transform = `scale(${zone.scale}) translate3d(${zone.x}%, ${zone.y}%, 0)`;
+      if (guidedBarEl) guidedBarEl.hidden = false;
       if (zonePillEl) {
         zonePillEl.textContent = `Tap-Pan · ${zone.label}`;
         zonePillEl.hidden = false;
       }
       return;
     }
+    if (guidedBarEl) guidedBarEl.hidden = true;
     if (zonePillEl) zonePillEl.hidden = true;
     frameEl.classList.remove("is-tappan-anim");
     if (zoomScale > 1.01) {
@@ -1006,6 +1032,7 @@
     if (mode === "webtoon") {
       if (pagedEl) pagedEl.hidden = true;
       if (webtoonEl) webtoonEl.hidden = false;
+      if (guidedBarEl) guidedBarEl.hidden = true;
       if (zonePillEl) zonePillEl.hidden = true;
       renderWebtoon();
     } else {
@@ -1055,14 +1082,15 @@
     let isDraggingPan = false;
     let dragOriginX = 0;
     let dragOriginY = 0;
-    let lastTapTs = 0;
-    let tapTimer = null;
+    let lastSwipeTs = 0;
+    let lastCenterTapTs = 0;
+    let centerTapTimer = null;
 
     const dist = (t1, t2) => Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
 
     viewportEl.addEventListener("touchstart", (event) => {
       if (event.touches.length === 2) {
-        window.clearTimeout(tapTimer);
+        window.clearTimeout(centerTapTimer);
         pinchStartDist = dist(event.touches[0], event.touches[1]);
         pinchStartScale = zoomScale;
         return;
@@ -1105,6 +1133,7 @@
       if (event.touches.length < 2) pinchStartDist = 0;
       if (isDraggingPan) {
         isDraggingPan = false;
+        lastSwipeTs = Date.now();
         return;
       }
       if (event.changedTouches.length !== 1 || zoomScale > 1.01) return;
@@ -1112,8 +1141,8 @@
       const dx = t.clientX - touchStartX;
       const dy = t.clientY - touchStartY;
       const dt = Date.now() - touchStartTime;
-      if (dt < 450 && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-        // Horizontal swipe
+      if (dt < 500 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        lastSwipeTs = Date.now();
         const swipeForward = prefs.direction === "rtl" ? dx > 0 : dx < 0;
         if (swipeForward) stepForward();
         else stepBackward();
@@ -1122,50 +1151,60 @@
 
     viewportEl.addEventListener("click", (event) => {
       if (event.target.closest("button, a")) return;
+      if (Date.now() - lastSwipeTs < 380) return;
       if (popoverOpen) {
         closePopover();
         return;
       }
+      if (zoomScale > 1.05) {
+        // Double-tap resets manual zoom anywhere.
+        const now = Date.now();
+        if (now - lastCenterTapTs < 300) {
+          lastCenterTapTs = 0;
+          resetManualZoom();
+        } else {
+          lastCenterTapTs = now;
+        }
+        return;
+      }
+
+      const rect = viewportEl.getBoundingClientRect();
+      const relX = (event.clientX - rect.left) / (rect.width || 1);
+
+      // Left (< 28%) and Right (> 72%) zones step IMMEDIATELY (0ms lag, supports rapid taps).
+      if (relX < 0.28 || relX > 0.72) {
+        window.clearTimeout(centerTapTimer);
+        lastCenterTapTs = 0;
+        const clickedLeft = relX < 0.28;
+        const goForward = prefs.direction === "rtl" ? clickedLeft : !clickedLeft;
+        if (goForward) stepForward();
+        else stepBackward();
+        return;
+      }
+
+      // Center zone (28%..72%): double-tap toggles full-page overview / manual zoom; single tap toggles HUD.
       const now = Date.now();
-      if (now - lastTapTs < 280) {
-        window.clearTimeout(tapTimer);
-        lastTapTs = 0;
+      if (now - lastCenterTapTs < 280) {
+        window.clearTimeout(centerTapTimer);
+        lastCenterTapTs = 0;
         if (isAiGuidedActive()) {
           panStep = panStep < 0 ? 0 : -1;
           applyFrameTransform();
           return;
         }
         if (!prefs.tapPan) {
-          if (zoomScale > 1.05) {
-            resetManualZoom();
-          } else {
-            zoomScale = 2.1;
-            const rect = viewportEl.getBoundingClientRect();
-            panX = (rect.left + rect.width / 2 - event.clientX) * 0.7;
-            panY = (rect.top + rect.height / 2 - event.clientY) * 0.7;
-            applyFrameTransform();
-          }
+          zoomScale = 2.1;
+          panX = (rect.left + rect.width / 2 - event.clientX) * 0.7;
+          panY = (rect.top + rect.height / 2 - event.clientY) * 0.7;
+          applyFrameTransform();
           return;
         }
       }
-      lastTapTs = now;
-
-      const handleSingleTap = () => {
-        if (zoomScale > 1.05) return;
-        const rect = viewportEl.getBoundingClientRect();
-        const relX = (event.clientX - rect.left) / (rect.width || 1);
-        if (relX >= 0.3 && relX <= 0.7) {
-          toggleHud();
-          return;
-        }
-        const clickedLeft = relX < 0.3;
-        const goForward = prefs.direction === "rtl" ? clickedLeft : !clickedLeft;
-        if (goForward) stepForward();
-        else stepBackward();
-      };
-
-      window.clearTimeout(tapTimer);
-      tapTimer = window.setTimeout(handleSingleTap, 200);
+      lastCenterTapTs = now;
+      window.clearTimeout(centerTapTimer);
+      centerTapTimer = window.setTimeout(() => {
+        toggleHud();
+      }, 210);
     });
   }
 
@@ -1342,19 +1381,37 @@
     applyFrameTransform();
   }
 
+  function toggleOverview() {
+    if (!isAiGuidedActive()) return;
+    panStep = panStep < 0 ? 0 : -1;
+    applyFrameTransform();
+  }
+
   if (minimapQuickBtn) minimapQuickBtn.addEventListener("click", toggleMinimap);
   if (overviewBtn) {
     overviewBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!isAiGuidedActive()) return;
-      panStep = panStep < 0 ? 0 : -1;
-      applyFrameTransform();
+      toggleOverview();
+    });
+  }
+  if (overviewQuickBtn) {
+    overviewQuickBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleOverview();
     });
   }
 
-  window.addEventListener("resize", () => {
+  const onViewportResize = () => {
     if (isAiGuidedActive()) applyFrameTransform({ instant: true });
-  });
+  };
+  window.addEventListener("resize", onViewportResize);
+  window.addEventListener("orientationchange", onViewportResize);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", onViewportResize);
+  }
+  if (typeof ResizeObserver === "function" && viewportEl) {
+    new ResizeObserver(onViewportResize).observe(viewportEl);
+  }
 
   if (warmToggle) {
     warmToggle.addEventListener("change", () => {
