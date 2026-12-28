@@ -110,4 +110,22 @@ def test_install_is_offered_only_from_settings_and_never_as_a_banner() -> None:
 
 
 def test_manifest_is_not_in_the_public_api_schema() -> None:
-    assert "/manifest.webmanifest" not in client.get("/openapi.json").json()["paths"]
+    paths = client.get("/openapi.json").json()["paths"]
+    assert "/manifest.webmanifest" not in paths
+    assert "/robots.txt" not in paths
+
+
+def test_robots_txt_blocks_ai_scrapers_and_export_endpoints() -> None:
+    response = client.get("/robots.txt")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    body = response.text
+    for expected in (
+        "User-agent: GPTBot",
+        "User-agent: Reflectionbot",
+        "Disallow: /*/export",
+        "Disallow: /*/download/",
+        "Disallow: /manga/*/pages/",
+    ):
+        assert expected in body
+    assert "admin" not in body.lower()

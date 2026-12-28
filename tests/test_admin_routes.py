@@ -162,9 +162,11 @@ def test_admin_pages_keep_the_sites_security_headers(client: TestClient) -> None
 
 
 def test_nothing_on_the_site_points_at_the_admin_panel(client: TestClient) -> None:
-    # No robots.txt/sitemap (a "Disallow: /admin" would itself advertise the panel) -
-    # admin responses carry X-Robots-Tag: noindex instead - and no page links to it.
-    assert client.get("/robots.txt").status_code == 404
+    # robots.txt must never mention /admin (a "Disallow: /admin" would itself advertise
+    # the panel; admin responses carry X-Robots-Tag: noindex instead), and no page links
+    # to it.
+    robots = client.get("/robots.txt")
+    assert "admin" not in robots.text.lower()
     assert client.get("/sitemap.xml").status_code == 404
     templates = Path(__file__).parents[1] / "app/templates"
     for template in templates.rglob("*.html"):

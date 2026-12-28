@@ -127,3 +127,40 @@ async def offline_page(request: Request) -> HTMLResponse:
     """«Нет соединения» - precached by the service worker, which serves it for a page
     that couldn't load. The same for everyone (no user data), so caching it is safe."""
     return templates.TemplateResponse(request, "offline.html")
+
+
+ROBOTS_TXT = """\
+User-agent: GPTBot
+Disallow: /
+
+User-agent: Reflectionbot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: Amazonbot
+Disallow: /
+
+User-agent: *
+Disallow: /*/export
+Disallow: /*/download/
+Disallow: /manga/*/pages/
+Disallow: /offline/
+"""
+
+
+@router.get("/robots.txt", include_in_schema=False)
+async def robots_txt() -> Response:
+    """Keep crawlers and AI scrapers off heavy export/download and image-proxy endpoints."""
+    return Response(
+        ROBOTS_TXT,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
