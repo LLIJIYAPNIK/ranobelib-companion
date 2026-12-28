@@ -36675,6 +36675,13 @@ body.mg-reader-page .main {
 }
 
 /* Normal paged / double-page sizing — strictly excluded when .is-guided-ai is active */
+.mg-paged__frame.is-double:not(.is-guided-ai) {
+  width: 100%;
+  height: 100%;
+  padding: 0 8px;
+  box-sizing: border-box;
+}
+
 .mg-paged__frame:not(.is-guided-ai) .mg-page-slot {
   width: auto;
   max-width: 100%;
@@ -36682,8 +36689,29 @@ body.mg-reader-page .main {
   background: transparent;
 }
 
+.mg-paged__frame:not(.is-guided-ai) .mg-page-slot.is-loading,
+.mg-paged__frame:not(.is-guided-ai) .mg-page-slot.is-error {
+  min-width: min(300px, 76vw);
+  min-height: min(440px, 62dvh);
+  background: var(--r-surface);
+  border-radius: var(--r-md);
+}
+
 .mg-paged__frame.is-double:not(.is-guided-ai) .mg-page-slot {
-  max-width: 49.5%;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(50% - 2px);
+  max-height: 100dvh;
+}
+
+.mg-paged__frame.is-double:not(.is-guided-ai) .mg-page-slot.is-loading,
+.mg-paged__frame.is-double:not(.is-guided-ai) .mg-page-slot.is-error {
+  min-width: min(300px, 44vw);
+  min-height: min(440px, 62dvh);
+}
+
+.mg-paged__frame.is-guided-pending {
+  opacity: 1;
 }
 
 .mg-paged__frame:not(.is-guided-ai) .mg-page-img {
@@ -36698,8 +36726,15 @@ body.mg-reader-page .main {
   max-width: 100%;
 }
 
-.mg-reader[data-fit="width"] .mg-paged__frame:not(.is-double):not(.is-guided-ai) .mg-page-img {
+.mg-reader[data-fit="width"] .mg-paged__frame:not(.is-double):not(.is-spread):not(.is-guided-ai) .mg-page-img {
   width: min(100%, 960px);
+  max-height: 100dvh;
+  object-fit: contain;
+}
+
+.mg-paged__frame.is-spread:not(.is-guided-ai) .mg-page-img {
+  width: auto;
+  max-width: 100%;
   max-height: 100dvh;
   object-fit: contain;
 }
