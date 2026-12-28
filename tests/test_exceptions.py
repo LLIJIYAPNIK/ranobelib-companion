@@ -143,9 +143,7 @@ def test_rate_limit() -> None:
     response = _client_raising(RateLimitError(retry_after=30)).get("/raise")
 
     assert response.status_code == 429
-    assert response.json() == {
-        "detail": "ranobelib сейчас ограничивает запросы, попробуйте позже"
-    }
+    assert response.json() == {"detail": "ranobelib сейчас ограничивает запросы, попробуйте позже"}
 
 
 class _UnmappedError(RanobeLibError):
@@ -211,9 +209,7 @@ def test_aniliberty_rate_limit() -> None:
     response = _client_raising(exc).get("/raise")
 
     assert response.status_code == 429
-    assert response.json() == {
-        "detail": "AniLiberty сейчас ограничивает запросы, попробуйте позже"
-    }
+    assert response.json() == {"detail": "AniLiberty сейчас ограничивает запросы, попробуйте позже"}
 
 
 def test_aniliberty_access_blocked() -> None:
@@ -248,9 +244,7 @@ def test_aniliberty_server_and_transport_errors() -> None:
     for exc in (server_exc, transport_exc):
         response = _client_raising(exc).get("/raise")
         assert response.status_code == 502
-        assert response.json() == {
-            "detail": "Источник аниме временно недоступен, попробуйте позже"
-        }
+        assert response.json() == {"detail": "Источник аниме временно недоступен, попробуйте позже"}
         assert "aniliberty.top" not in response.text
 
 
@@ -308,9 +302,7 @@ def test_mangalib_page_download_error_maps_to_502_without_leaking_urls() -> None
     response = _client_raising(exc).get("/raise")
 
     assert response.status_code == 502
-    assert response.json() == {
-        "detail": "Не удалось загрузить страницу манги, попробуйте позже"
-    }
+    assert response.json() == {"detail": "Не удалось загрузить страницу манги, попробуйте позже"}
     assert "imgslib.link" not in response.text
     assert "403" not in response.text
 
@@ -339,3 +331,45 @@ def test_multiple_translations_logs_info_without_traceback(caplog) -> None:
     assert records[0].levelno == logging.INFO
     assert records[0].exc_info is None
     assert "MultipleTranslationsError on GET /raise" in records[0].getMessage()
+
+
+def test_httpx_read_timeout_maps_to_504_json_and_html() -> None:
+    import httpx
+    from fastapi import Request
+    from fastapi.staticfiles import StaticFiles
+
+    from app.static_assets import STATIC_DIR
+
+    exc = httpx.ReadTimeout("timed out reading https://api.cdnlibs.org/api/manga")
+    json_res = _client_raising(exc).get("/raise")
+    assert json_res.status_code == 504
+    assert json_res.json() == {
+        "detail": "Источник временно не отвечает, попробуйте обновить страницу"
+    }
+    assert "cdnlibs" not in json_res.text
+
+    app = FastAPI()
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    register_exception_handlers(app)
+
+    @app.get("/raise")
+    async def raise_it(request: Request) -> None:
+        request.state.current_user = None
+        raise exc
+
+    html_res = TestClient(app, raise_server_exceptions=False).get(
+        "/raise", headers={"Accept": "text/html"}
+    )
+    assert html_res.status_code == 504
+    assert "text/html" in html_res.headers["content-type"]
+    assert "Источник временно не отвечает" in html_res.text
+
+
+def test_httpx_connect_error_maps_to_502_without_leaking_host() -> None:
+    import httpx
+
+    exc = httpx.ConnectError("failed connecting to https://api.cdnlibs.org")
+    res = _client_raising(exc).get("/raise")
+    assert res.status_code == 502
+    assert res.json() == {"detail": "Не удалось связаться с источником, попробуйте позже"}
+    assert "cdnlibs" not in res.text
