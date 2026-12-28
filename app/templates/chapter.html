@@ -172,7 +172,7 @@
   <ul class="reader-menu__list">
     {% for fmt in export_formats %}
     <li>
-      <a class="reader-menu__item" href="{{ export_url }}?fmt={{ fmt }}{% if branch_id %}&branch_id={{ branch_id }}{% endif %}">
+      <a class="reader-menu__item" href="{{ export_url }}?fmt={{ fmt }}{% if branch_id %}&branch_id={{ branch_id }}{% endif %}" rel="nofollow">
         <b>{{ fmt | upper }}</b>{% if FORMAT_NOTES[fmt] %}<span>{{ FORMAT_NOTES[fmt] }}</span>{% endif %}
       </a>
     </li>
