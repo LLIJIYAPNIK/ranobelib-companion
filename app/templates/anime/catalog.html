@@ -1,10 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Аниме — RanobeLib Companion{% endblock %}
 {% block content %}
+{#
+  Anime catalog in the exact Webnovells Aurora Ink visual language (matching Ranobe & Manga):
+  cinema 2:3 cover wall + sticky Lamp on desktop (GET /anime/{alias}/lamp), editorial section
+  tabs, mobile hero cover strip (first 8) + 3-column grid + bottom sheet quick-view & filters.
+#}
 {% set first_cover = items[0].cover_url if items else none %}
 {% set filter_count = filters.active_filter_count %}
-<main class="hm hm--anime an-page" data-role="anime-catalog-page">
-  {% if first_cover %}<img class="hm-ambient" src="{{ first_cover }}" alt="" aria-hidden="true">{% endif %}
+{% set has_filters = refs.publish_statuses or refs.production_statuses or refs.types or refs.seasons or years_desc or refs.age_ratings or refs.genres %}
+{% set stage = items[:8] if section and items | length > 8 else [] %}
+{% set sort_labels = {} %}
+{% for opt in refs.sorting %}{% set _ = sort_labels.update({opt.value: (opt.label or opt.value)}) %}{% endfor %}
+<main
+  class="hm hm--catalog catalog-page wn-catalog library-tabs-content{% if stage %} cg--staged{% endif %}"
+  data-mode="{{ 'editorial' if editorial else 'results' }}"
+  data-role="anime-catalog-page"
+>
+  {% if first_cover %}<img class="hm-ambient" src="{{ first_cover }}" alt="" aria-hidden="true" data-role="anime-ambient">{% endif %}
 
   <header class="hm-head cg-head hm-rise">
     <div class="an-head__title">
@@ -16,9 +29,9 @@
     {% include "anime/_switch.html" %}
   </header>
 
-  <header class="an-toolbar hm-rise" style="--i: 1">
-    <form class="an-toolbar__form" id="anime-search-form" method="get" action="/anime">
-      <label class="ui-input-group an-toolbar__search">
+  <header class="catalog-toolbar" data-role="anime-toolbar">
+    <form class="catalog-toolbar__form" id="anime-search-form" method="get" action="/anime">
+      <label class="ui-input-group catalog-toolbar__search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
         <input
           class="ui-input"
@@ -30,8 +43,9 @@
           enterkeyhint="search"
           data-role="anime-search-input"
         >
+        <kbd class="wn-catalog__kbd" aria-hidden="true">/</kbd>
         <button
-          class="an-toolbar__clear"
+          class="catalog-toolbar__clear"
           type="button"
           data-role="anime-search-clear"
           aria-label="Очистить поиск"
@@ -39,18 +53,19 @@
         ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
       </label>
       {% if refs.sorting %}
-      <span class="ui-select an-toolbar__sort">
+      <span class="ui-select catalog-toolbar__sort{% if listed_sorting != filters.default_sorting %} catalog-toolbar__sort--active{% endif %}">
         <select name="sorting" class="toc__export-format" aria-label="Сортировка" data-role="anime-sort">
           {% for opt in refs.sorting %}
-          <option value="{{ opt.value }}"{% if opt.value == filters.sorting %} selected{% endif %}>{{ opt.label or opt.value }}</option>
+          <option value="{{ opt.value }}"{% if opt.value == listed_sorting %} selected{% endif %}>{{ opt.label or opt.value }}</option>
           {% endfor %}
         </select>
       </span>
       {% endif %}
     </form>
 
+    {% if has_filters %}
     <button
-      class="ui-btn an-toolbar__filters"
+      class="ui-btn catalog-toolbar__filters"
       type="button"
       data-role="anime-filters-toggle"
       aria-expanded="false"
@@ -60,16 +75,41 @@
       Фильтры
       {% if filter_count %}<span class="ui-badge ui-badge--accent" aria-label="выбрано: {{ filter_count }}">{{ filter_count }}</span>{% endif %}
     </button>
+    {% endif %}
 
-    <a class="catalog-toolbar__random an-toolbar__random" href="/anime/random" title="Случайное аниме" aria-label="Случайное аниме">
+    {# Mobile sheet buttons (shown <= 767px by anime-catalog.js, matching ranobe & manga) #}
+    <button
+      class="catalog-toolbar__sheet-sort"
+      type="button"
+      data-role="anime-sheet-open"
+      aria-haspopup="dialog"
+      aria-label="Сортировка: {{ sort_labels.get(listed_sorting, listed_sorting) }}"
+      hidden
+    >
+      <span>{{ sort_labels.get(listed_sorting, listed_sorting) }}</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <button
+      class="catalog-toolbar__sheet-filters"
+      type="button"
+      data-role="anime-sheet-open"
+      aria-haspopup="dialog"
+      hidden
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4"/></svg>
+      Фильтры
+      {% if filter_count %}<span class="catalog-toolbar__sheet-count" aria-label="выбрано: {{ filter_count }}">{{ filter_count }}</span>{% endif %}
+    </button>
+
+    <a class="catalog-toolbar__random" href="/anime/random" title="Случайное аниме" aria-label="Случайное аниме">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/><circle cx="15" cy="9" r="1.2" fill="currentColor"/><circle cx="9" cy="15" r="1.2" fill="currentColor"/></svg>
       <span>Случайное</span>
     </a>
 
-    <button class="ui-btn ui-btn--primary an-toolbar__submit" type="submit" form="anime-search-form">Искать</button>
+    <button class="ui-btn ui-btn--primary catalog-toolbar__submit" type="submit" form="anime-search-form">Искать</button>
 
     {% if criteria_chips %}
-    <div class="catalog-criteria an-criteria" data-role="anime-criteria">
+    <div class="catalog-criteria" data-role="anime-criteria">
       <span class="catalog-criteria__label" aria-hidden="true">Условия</span>
       <ul class="catalog-criteria__chips" aria-label="Активные фильтры">
         {% for chip in criteria_chips %}
@@ -81,61 +121,132 @@
         </li>
         {% endfor %}
       </ul>
-      <a class="catalog-criteria__reset" href="/anime" data-role="anime-criteria-reset">Сбросить всё</a>
+      <a class="catalog-criteria__reset" href="/anime" data-role="anime-criteria-reset">Сбросить<span class="catalog-criteria__reset-all"> всё</span></a>
+      <span class="catalog-criteria__status">Показаны результаты</span>
     </div>
     {% endif %}
   </header>
 
   {% if refs.genres %}
-  <nav class="cg-genres an-genres hm-rise" style="--i: 2" aria-label="Жанры аниме" data-role="anime-genre-bar">
-    <div class="cg-genres__row">
+  <nav class="cg-genres" aria-label="Жанры аниме" data-role="anime-genre-bar">
+    <div class="cg-genres__row" data-role="anime-genre-bar-row" data-no-tab-swipe>
       {% for genre in refs.genres %}
       {% set on = genre.id in filters.genres %}
       <a class="cg-chip" href="{{ genre_links[genre.id] }}"{% if on %} aria-current="true"{% endif %} draggable="false">{{ genre.name }}</a>
       {% endfor %}
     </div>
+    {% if has_filters %}
+    <button type="button" class="cg-chip cg-chip--all" data-role="anime-genre-bar-all">Все жанры<span class="hm-num">{{ refs.genres | length }}</span></button>
+    {% endif %}
   </nav>
   {% endif %}
 
   {% if random_empty %}
-  <p class="ui-notice an-notice" role="status">Не удалось подобрать случайное аниме, попробуйте ещё раз.</p>
+  <p class="catalog-page__hint" role="status">Не удалось подобрать случайное аниме, попробуйте ещё раз.</p>
   {% endif %}
 
-  <section class="an-results hm-rise" style="--i: 3" aria-labelledby="anime-catalog-title">
-    {% if items %}
-    <div
-      class="an-grid"
-      data-role="anime-grid"
-      data-query="{{ cards_query }}"
-      data-next-page="{{ page + 1 if has_next_page else '' }}"
-    >
-      {% include "anime/_catalog_cards.html" %}
-    </div>
-
-    <div class="an-more" data-role="anime-more"{% if not has_next_page %} hidden{% endif %}>
-      <button type="button" class="wn-btn wn-btn--secondary an-more__btn" data-role="anime-load-more">
-        Загрузить ещё
-      </button>
-      <p class="an-more__error" data-role="anime-load-error" role="alert" hidden></p>
-      {% if next_href %}
-      <noscript>
-        <a class="wn-btn wn-btn--secondary" href="{{ next_href }}">Следующая страница</a>
-      </noscript>
-      {% endif %}
-    </div>
-    {% else %}
-    <div class="catalog-empty an-empty" data-role="anime-empty" role="status">
-      <span class="catalog-empty__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8.5 11h5"/></svg></span>
-      <h2 class="catalog-empty__title">Ничего не нашлось</h2>
-      {% if filters.has_active_criteria %}
-      <p class="catalog-empty__text">По выбранным условиям аниме нет. Попробуйте изменить запрос или ослабить фильтры.</p>
-      <a class="catalog-empty__reset" href="/anime">Сбросить поиск и фильтры</a>
+  <div class="catalog-layout cg-split">
+    <section class="catalog-layout__results cg-wall" aria-labelledby="anime-wall-title">
+      {% if sections %}
+      <nav class="cg-sections" aria-label="Разделы каталога аниме" data-no-tab-swipe>
+        {% for s in sections %}
+        <a class="cg-sections__tab" href="/anime{% if s.key != 'fresh' %}?section={{ s.key }}{% endif %}"{% if s.key == section.key %} aria-current="page"{% endif %}>
+          <b>{{ s.title }}</b><small>{{ s.note }}</small>
+        </a>
+        {% endfor %}
+      </nav>
+      <h2 class="cg-sr" id="anime-wall-title">{{ section.title }}</h2>
       {% else %}
-      <p class="catalog-empty__text">Каталог временно пуст.</p>
+      <h2 class="cg-sr" id="anime-wall-title">Результаты</h2>
       {% endif %}
-    </div>
+
+      {% if stage %}
+      <div class="cg-stage" data-role="anime-stage" data-no-tab-swipe>
+        <img class="hl-art cg-stage__art" src="{{ first_cover }}" alt="" aria-hidden="true" data-role="anime-stage-art">
+        <div class="cg-stage__row" data-role="anime-stage-row">
+          {% for item in stage %}
+          {% set status_tag = "Онгоинг" if item.is_ongoing else none %}
+          {% set ep_tag = (item.episodes_total ~ ' эп.') if item.episodes_total else none %}
+          {% set facts = [status_tag, item.type_label, ep_tag, (item.year | string) if item.year else none] | select | join(" · ") %}
+          <a
+            class="hm-cover cg-stage__book{% if loop.first %} is-mid{% endif %}"
+            href="/anime/{{ item.alias }}"
+            data-role="anime-stage-book"
+            data-alias="{{ item.alias }}"
+            data-name="{{ item.name }}"
+            data-facts="{{ facts }}"
+            draggable="false"
+          >
+            {% if item.cover_url %}<img src="{{ item.cover_url }}" alt="" draggable="false"{% if loop.index > 2 %} loading="lazy"{% endif %}>{% endif %}
+          </a>
+          {% endfor %}
+        </div>
+        {% set first_status = "Онгоинг" if stage[0].is_ongoing else none %}
+        {% set first_ep = (stage[0].episodes_total ~ ' эп.') if stage[0].episodes_total else none %}
+        {% set first_facts = [first_status, stage[0].type_label, first_ep, (stage[0].year | string) if stage[0].year else none] | select | join(" · ") %}
+        <div class="cg-stage__info" data-role="anime-stage-info" aria-live="polite">
+          <div class="cg-stage__top">
+            <h3 class="cg-stage__name" data-role="anime-stage-name">{{ stage[0].name }}</h3>
+            <span class="cg-stage__pos hm-num" data-role="anime-stage-pos">1 / {{ stage | length }}</span>
+          </div>
+          <p class="cg-stage__facts hm-num" data-role="anime-stage-facts">{{ first_facts }}</p>
+        </div>
+      </div>
+      <h3 class="cg-more">Ещё в разделе</h3>
+      {% endif %}
+
+      {% if not items and not random_empty %}
+      <div class="catalog-empty" data-role="anime-empty" role="status">
+        <span class="catalog-empty__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8.5 11h5"/></svg></span>
+        <h2 class="catalog-empty__title">Ничего не нашлось</h2>
+        {% if filters.has_active_criteria %}
+        <p class="catalog-empty__text">По выбранным условиям аниме нет. Попробуйте изменить запрос или ослабить фильтры.</p>
+        <a class="catalog-empty__reset" href="/anime">Сбросить поиск и фильтры</a>
+        {% else %}
+        <p class="catalog-empty__text">Каталог временно пуст.</p>
+        {% endif %}
+      </div>
+      {% elif items %}
+      <div
+        class="catalog-grid"
+        data-role="anime-grid"
+        data-query="{{ cards_query }}"
+        data-next-page="{{ page + 1 if has_next_page else '' }}"
+      >
+        {% include "anime/_catalog_cards.html" %}
+      </div>
+
+      <div class="catalog-more" data-role="anime-more"{% if not has_next_page %} hidden{% endif %}>
+        <button type="button" class="ui-btn ui-btn--secondary" data-role="anime-load-more">Загрузить ещё</button>
+        <p class="catalog-more__error" data-role="anime-load-error" role="alert" hidden></p>
+        {% if next_href %}
+        <noscript>
+          <a class="ui-btn ui-btn--secondary" href="{{ next_href }}">Следующая страница</a>
+        </noscript>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+
+    {% if items %}
+    <aside class="cg-lamp" data-role="anime-lamp" aria-label="Выбранное аниме" aria-live="polite" hidden>
+      <div class="cg-lamp__slot" data-role="anime-lamp-slot"></div>
+      <div class="cg-lamp__skel" data-role="anime-lamp-skel" aria-hidden="true" hidden>
+        <div class="cg-lamp__top">
+          <div class="cg-lamp__cover cg-lamp__sk-box"></div>
+          <div class="cg-lamp__side">
+            <span class="cg-lamp__sk-line" style="width: 78%"></span>
+            <span class="cg-lamp__sk-line" style="width: 52%"></span>
+            <span class="cg-lamp__sk-line" style="width: 90%; margin-top: 14px"></span>
+          </div>
+        </div>
+        <span class="cg-lamp__sk-line cg-lamp__sk-title"></span>
+        <span class="cg-lamp__sk-line"></span>
+        <span class="cg-lamp__sk-line" style="width: 82%"></span>
+      </div>
+    </aside>
     {% endif %}
-  </section>
+  </div>
 
   <div class="an-filters-scrim" data-role="anime-filters-scrim" hidden></div>
   <aside
@@ -155,7 +266,21 @@
       ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
 
-    <div class="an-filters__body">
+    <div class="an-filters__body" data-role="anime-filters-body">
+      {% if refs.sorting %}
+      <section class="an-filters__group an-filters__group--mobile-sort">
+        <h3 class="an-filters__label">Сортировка</h3>
+        <div class="an-filters__options">
+          {% for opt in refs.sorting %}
+          <label class="ui-checkbox an-filters__option">
+            <input type="radio" name="sorting" value="{{ opt.value }}" form="anime-search-form"{% if opt.value == listed_sorting %} checked{% endif %}>
+            <span>{{ opt.label or opt.value }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
       {% if refs.publish_statuses %}
       <section class="an-filters__group">
         <h3 class="an-filters__label">Статус выхода</h3>

@@ -1,36 +1,40 @@
+{# Webnovells cinema 2:3 catalog cards for Anime — unified visual grammar with Ranobe & Manga. #}
+{% macro anime_library_toggle(alias, name) -%}
+{% set plus %}<svg class="catalog-lib__plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><svg class="catalog-lib__check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endset %}
+{% if in_library is not defined or in_library is none %}
+<a class="catalog-card__action" href="/login" data-role="auth-modal-trigger" aria-label="Войдите, чтобы добавить «{{ name }}» в библиотеку" title="Добавить в библиотеку"><span class="catalog-card__action-chip">{{ plus }}</span></a>
+{% else %}
+{% set on = alias in in_library %}
+<button
+  type="button"
+  class="catalog-card__action"
+  data-role="anime-card-library-toggle"
+  data-alias="{{ alias }}"
+  data-title-name="{{ name }}"
+  aria-pressed="{{ 'true' if on else 'false' }}"
+  aria-label="{{ ('«' ~ name ~ '» в библиотеке — убрать') if on else ('Добавить «' ~ name ~ '» в библиотеку') }}"
+  title="{{ 'В библиотеке — убрать' if on else 'Добавить в библиотеку' }}"
+><span class="catalog-card__action-chip">{{ plus }}</span></button>
+{% endif %}
+{%- endmacro %}
 {% for item in items %}
-<article class="an-card" data-role="anime-card" data-alias="{{ item.alias }}">
-  <a class="an-card__link" href="/anime/{{ item.alias }}" title="{{ item.name }}" draggable="false">
-    <span class="an-card__media">
-      {% if item.cover_url %}
-      <img class="an-card__img" src="{{ item.cover_url }}" alt="" loading="lazy" draggable="false">
-      {% else %}
-      <span class="an-card__placeholder" aria-hidden="true">{{ item.name }}</span>
-      {% endif %}
-      <span class="an-card__badges">
-        {% if item.is_ongoing %}
-        <span class="an-pill an-pill--ongoing">Онгоинг</span>
-        {% endif %}
-        {% if item.type_label %}
-        <span class="an-pill">{{ item.type_label }}</span>
+{% set status_tag = "Онгоинг" if item.is_ongoing else none %}
+{% set ep_tag = (item.episodes_total ~ ' эп.') if item.episodes_total else none %}
+{% set facts = [status_tag, item.type_label, ep_tag, (item.year | string) if item.year else none] | select | join(" · ") %}
+<div class="catalog-card" data-role="anime-card" data-alias="{{ item.alias }}">
+  <a class="catalog-card__link" href="/anime/{{ item.alias }}" title="{{ item.name }}" draggable="false">
+    <span class="catalog-card__media">
+      <span class="catalog-card__cover">
+        {% if item.cover_url %}
+        <img class="catalog-card__img" src="{{ item.cover_url }}" alt="" loading="lazy" draggable="false">
         {% endif %}
       </span>
-      {% if item.episodes_total or item.year %}
-      <span class="an-card__foot hm-num">
-        {% if item.episodes_total %}{{ item.episodes_total }} эп.{% endif %}
-        {% if item.episodes_total and item.year %} · {% endif %}
-        {% if item.year %}{{ item.year }}{% endif %}
-      </span>
-      {% endif %}
     </span>
-    <span class="an-card__body">
-      <span class="an-card__title">{{ item.name }}</span>
-      {% if item.genres %}
-      <span class="an-card__meta">{{ item.genres | join(" · ") }}</span>
-      {% elif item.english_name %}
-      <span class="an-card__meta">{{ item.english_name }}</span>
-      {% endif %}
+    <span class="catalog-card__body">
+      <span class="catalog-card__title">{{ item.name }}</span>
+      {% if facts %}<span class="catalog-card__meta hm-num">{{ facts }}</span>{% endif %}
     </span>
   </a>
-</article>
+  {{ anime_library_toggle(item.alias, item.name) }}
+</div>
 {% endfor %}
