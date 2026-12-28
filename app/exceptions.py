@@ -17,6 +17,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from aniliberty import (
     AccessBlockedError as AniLibertyAccessBlockedError,
 )
@@ -171,11 +172,38 @@ def build_aniliberty_error_response(exc: AniLibertyError) -> ErrorResponse:
     return ErrorResponse(500, {"detail": "Внутренняя ошибка, попробуйте позже"})
 
 
+def build_httpx_error_response(exc: httpx.HTTPError) -> ErrorResponse:
+    """Turn a raw ``httpx`` timeout or transport error into a clean 504/502 response."""
+    if isinstance(exc, httpx.TimeoutException):
+        return ErrorResponse(
+            504,
+            {"detail": "Источник временно не отвечает, попробуйте обновить страницу"},
+        )
+    return ErrorResponse(
+        502,
+        {"detail": "Не удалось связаться с источником, попробуйте позже"},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach the SDK error -> HTTP mappings to `app`. Route handlers must not catch
     SDK errors themselves — this is the single place that does."""
     app.add_exception_handler(RanobeLibError, _handle_ranobelib_error)
     app.add_exception_handler(AniLibertyError, _handle_aniliberty_error)
+    app.add_exception_handler(httpx.HTTPError, _handle_httpx_error)
+
+
+async def _handle_httpx_error(request: Request, exc: httpx.HTTPError) -> Response:
+    logger.warning("%s on %s %s", type(exc).__name__, request.method, request.url.path)
+    error = build_httpx_error_response(exc)
+    if _wants_html(request):
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"status_code": error.status_code, "detail": error.content["detail"]},
+            status_code=error.status_code,
+        )
+    return JSONResponse(status_code=error.status_code, content=error.content)
 
 
 async def _handle_aniliberty_error(request: Request, exc: AniLibertyError) -> Response:
