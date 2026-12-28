@@ -36907,6 +36907,14 @@ a.an-franchise__card:hover {
   color: var(--wn-danger);
 }
 
+.mg-export-bar__hint {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--wn-text-muted);
+}
+
 .mg-vol__right {
   display: inline-flex;
   align-items: center;

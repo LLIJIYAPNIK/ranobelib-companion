@@ -57,7 +57,12 @@
       </div>
 
       {% if export_formats and open_chapters_count %}
-      <div class="mg-export-bar" data-role="manga-export-panel" data-slug="{{ title.slug_url }}">
+      <div
+        class="mg-export-bar"
+        data-role="manga-export-panel"
+        data-slug="{{ title.slug_url }}"
+        data-open-chapters="{{ open_chapters_count }}"
+      >
         <span class="ui-select mg-export-bar__select">
           <select class="toc__export-format" aria-label="Формат экспорта" data-role="manga-export-format">
             {% for fmt in export_formats %}
@@ -72,6 +77,11 @@
           Оценить вес
         </button>
         <span class="mg-export-bar__status hm-num" data-role="manga-export-status" role="status" aria-live="polite" hidden></span>
+        {% if open_chapters_count >= 50 %}
+        <p class="mg-export-bar__hint" data-role="manga-large-title-hint">
+          Большой тайтл ({{ open_chapters_count }} гл.): полная сборка занимает ~{{ (open_chapters_count * 4 // 60) or 1 }}–{{ ((open_chapters_count * 5 + 59) // 60) }} мин из-за лимитов источника. По томам ниже — намного быстрее.
+        </p>
+        {% endif %}
       </div>
       {% endif %}
 
