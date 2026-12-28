@@ -129,6 +129,42 @@ def require_admin_fetch(request: Request) -> None:
         raise HTTPException(status_code=404)
 
 
+def _extract_bearer_or_header_password(request: Request) -> str | None:
+    auth = request.headers.get("authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        if token:
+            return token
+    alt = request.headers.get("x-admin-password", "").strip()
+    return alt or None
+
+
+def require_admin_api(request: Request) -> None:
+    """Admin auth for CLI / programmatic admin API endpoints (e.g. manga panel uploads).
+
+    Accepts either an active admin session cookie or ``Authorization: Bearer <ADMIN_PASSWORD>``
+    (with the same IP lockout protection as ``/admin/login``). Unauthorized callers get 404
+    so the admin API isn't advertised to scanners.
+    """
+    if is_admin(request):
+        return
+    ip = client_ip(request)
+    wait = login_locked_for(ip)
+    if wait > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Слишком много попыток. Повторите через {int(wait) + 1} с.",
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+    candidate = _extract_bearer_or_header_password(request)
+    if candidate is None:
+        raise HTTPException(status_code=404)
+    if not password_matches(candidate):
+        record_failed_login(ip)
+        raise HTTPException(status_code=404)
+    reset_failed_logins(ip)
+
+
 # --- login throttling (per IP) ---------------------------------------------------------
 # In-memory, process-wide - same single-process MVP treatment as app/auth/rate_limit.py.
 # The first _FREE_FAILURES wrong passwords cost nothing; every one after that locks the IP

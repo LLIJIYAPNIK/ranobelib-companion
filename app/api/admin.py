@@ -9,6 +9,8 @@ but the login form behind ``require_admin`` (app/auth/admin.py). The data pages 
 
 from __future__ import annotations
 
+import gzip
+import json
 import logging
 import math
 import time
@@ -22,7 +24,18 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
-from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Path, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import AsyncConnection
 from psycopg.errors import QueryCanceled
@@ -160,6 +173,7 @@ from app.auth.admin import (
     password_matches,
     record_failed_login,
     require_admin,
+    require_admin_api,
     require_admin_enabled,
     require_admin_fetch,
     reset_failed_logins,
@@ -262,6 +276,12 @@ from app.db.manga_comments import (
     purge_manga_comment,
     show_manga_comment,
 )
+from app.db.manga_panels import (
+    delete_manga_panel_layout,
+    list_manga_panel_summaries,
+    upsert_manga_panel_layout,
+    validate_panel_layout_payload,
+)
 from app.db.notifications import notify_user_title_hidden
 from app.db.reports import ACTIONED, DISMISSED, reopen_reports, resolve_reports
 from app.db.user_titles import (
@@ -360,6 +380,7 @@ class NavItem:
 ADMIN_NAV: tuple[NavItem, ...] = (
     NavItem("overview", "Обзор", "dashboard", "/admin"),
     NavItem("analytics", "Аналитика", "chart", "/admin/analytics", "Контент"),
+    NavItem("manga_panels", "Плавная манга", "book-open", "/admin/manga-panels", "Контент"),
     NavItem("users", "Пользователи", "users", "/admin/users", "Сообщество"),
     NavItem("comments", "Комментарии", "comments", "/admin/comments", "Сообщество"),
     NavItem("moderation", "Модерация", "shield-alert", "/admin/moderation", "Сообщество"),
@@ -2255,6 +2276,121 @@ async def admin_login(
     start_admin_session(request)
     await _audit_login_event(request, admin_audit.LOGIN)
     return RedirectResponse("/admin", status_code=303)
+
+
+_MAX_PANEL_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def _decode_panel_upload_bytes(raw_bytes: bytes, *, content_encoding: str = "") -> object:
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Пустой файл разметки")
+    if len(raw_bytes) > _MAX_PANEL_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Файл разметки превышает лимит 25 МБ")
+    data = raw_bytes
+    if content_encoding.strip().lower() == "gzip" or data[:2] == b"\x1f\x8b":
+        try:
+            data = gzip.decompress(data)
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail="Некорректный gzip-архив") from exc
+        if len(data) > _MAX_PANEL_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413, detail="Распакованный JSON превышает лимит 25 МБ"
+            )
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Некорректный JSON разметки") from exc
+
+
+@router.get("/manga-panels", response_model=None)
+async def admin_manga_panels_page(request: Request, _: Admin, conn: Connection) -> HTMLResponse:
+    summaries = await list_manga_panel_summaries(conn)
+    return _page(request, "admin/manga_panels.html", "manga_panels", summaries=summaries)
+
+
+@router.post("/manga-panels/upload", response_model=None, dependencies=WRITES)
+async def admin_manga_panels_upload_form(
+    request: Request,
+    _: Admin,
+    conn: Connection,
+    file: Annotated[UploadFile, File()],
+    csrf: Csrf = "",
+    replace: Annotated[bool, Form()] = False,
+) -> RedirectResponse:
+    check_csrf(request, csrf)
+    raw_bytes = await file.read(_MAX_PANEL_UPLOAD_BYTES + 1)
+    try:
+        payload = _decode_panel_upload_bytes(raw_bytes)
+        validated = validate_panel_layout_payload(payload)
+    except HTTPException as exc:
+        push_toast(request, str(exc.detail), tone="danger")
+        return RedirectResponse("/admin/manga-panels", status_code=303)
+    except ValueError as exc:
+        push_toast(request, str(exc), tone="danger")
+        return RedirectResponse("/admin/manga-panels", status_code=303)
+
+    summary = await upsert_manga_panel_layout(conn, validated, replace_existing=replace)
+    push_toast(
+        request,
+        f"Загружено для {summary.slug_url}: {summary.chapter_count} гл., "
+        f"{summary.page_count} стр., {summary.panel_count} кадров",
+    )
+    return RedirectResponse("/admin/manga-panels", status_code=303)
+
+
+@router.post("/manga-panels/{slug_url}/delete", response_model=None, dependencies=WRITES)
+async def admin_manga_panels_delete_form(
+    request: Request,
+    slug_url: Annotated[str, Path(max_length=256)],
+    _: Admin,
+    conn: Connection,
+    csrf: Csrf = "",
+) -> RedirectResponse:
+    check_csrf(request, csrf)
+    deleted = await delete_manga_panel_layout(conn, slug_url)
+    push_toast(request, f"Удалена разметка {slug_url} ({deleted} гл.)")
+    return RedirectResponse("/admin/manga-panels", status_code=303)
+
+
+@router.post("/api/manga/{slug_url}/panels", response_model=None)
+async def admin_api_upload_manga_panels(
+    request: Request,
+    slug_url: Annotated[str, Path(max_length=256)],
+    _: Annotated[None, Depends(require_admin_api)],
+    conn: Connection,
+    replace: Annotated[bool, Query()] = False,
+) -> JSONResponse:
+    raw_bytes = await request.body()
+    payload = _decode_panel_upload_bytes(
+        raw_bytes, content_encoding=request.headers.get("content-encoding", "")
+    )
+    try:
+        validated = validate_panel_layout_payload(payload, expected_slug_url=slug_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    summary = await upsert_manga_panel_layout(conn, validated, replace_existing=replace)
+    return JSONResponse(
+        {
+            "slug_url": summary.slug_url,
+            "direction": summary.direction,
+            "model": summary.model_name,
+            "chapter_count": summary.chapter_count,
+            "page_count": summary.page_count,
+            "panel_count": summary.panel_count,
+            "updated_at": summary.updated_at,
+        }
+    )
+
+
+@router.delete("/api/manga/{slug_url}/panels", response_model=None)
+async def admin_api_delete_manga_panels(
+    slug_url: Annotated[str, Path(max_length=256)],
+    _: Annotated[None, Depends(require_admin_api)],
+    conn: Connection,
+) -> JSONResponse:
+    deleted = await delete_manga_panel_layout(conn, slug_url)
+    return JSONResponse({"slug_url": slug_url, "deleted_chapters": deleted})
 
 
 @router.post("/logout", response_model=None)
