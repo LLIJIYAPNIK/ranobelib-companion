@@ -3,6 +3,7 @@ __pycache__/
 *.egg-info/
 .venv/
 .venv-ml/
+manga-cbz/
 tools/manga_panels/output/
 .pytest_cache/
 .ruff_cache/
