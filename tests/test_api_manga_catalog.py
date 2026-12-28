@@ -123,3 +123,18 @@ def test_manga_catalog_js_uses_mobile_bottom_sheet() -> None:
     js = (ROOT / "app/static/js/manga-catalog.js").read_text(encoding="utf-8")
     assert "window.bottomSheet.open(" in js
     assert "/manga/cards?" in js
+    assert "/lamp" in js
+    assert "wn-catalog--sheet" in js
+
+
+def test_manga_title_lamp_renders_metadata_and_guided_badge() -> None:
+    with (
+        patch("app.api.manga.get_manga_info", AsyncMock(return_value=_title())),
+        patch("app.api.manga._has_title_panels", AsyncMock(return_value=True)),
+    ):
+        resp = client.get("/manga/7965--chainsaw-man/lamp")
+
+    assert resp.status_code == 200
+    assert "Человек-бензопила" in resp.text
+    assert 'href="/manga/7965--chainsaw-man"' in resp.text
+    assert "Плавное чтение" in resp.text

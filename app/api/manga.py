@@ -93,6 +93,23 @@ MANGA_MIN_CHAPTERS_OPTIONS: tuple[int, ...] = (50, 100, 300)
 
 
 @dataclass(frozen=True)
+class MangaCatalogSection:
+    key: str
+    title: str
+    note: str
+    sort: str
+
+
+MANGA_SECTIONS: tuple[MangaCatalogSection, ...] = (
+    MangaCatalogSection("fresh", "Свежие главы", "недавно обновлялись", "last_chapter_at"),
+    MangaCatalogSection("popular", "Популярное", "больше всего просмотров", "views"),
+    MangaCatalogSection("top", "Высокий рейтинг", "лучшие оценки", "rate_avg"),
+    MangaCatalogSection("new", "Новинки", "недавно в каталоге", "created_at"),
+)
+_SECTIONS_BY_KEY = {s.key: s for s in MANGA_SECTIONS}
+
+
+@dataclass(frozen=True)
 class MangaCard:
     slug_url: str
     name: str
@@ -326,6 +343,7 @@ async def manga_catalog(
     user: Annotated[User | None, Depends(get_current_user)],
     query: str | None = None,
     sort: str | None = None,
+    section: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
     countries: Annotated[list[int] | None, Query()] = None,
     statuses: Annotated[list[int] | None, Query()] = None,
@@ -343,19 +361,26 @@ async def manga_catalog(
         statuses=statuses,
         min_chapters=min_chapters,
     )
+    editorial = not filters.has_active_criteria
+    active_section = (
+        _SECTIONS_BY_KEY.get(section or "fresh", MANGA_SECTIONS[0]) if editorial else None
+    )
+    effective_sort = active_section.sort if active_section is not None else filters.sort
     page_data = await list_manga_catalog(
         page=page,
         query=filters.query or None,
-        sort=filters.sort,
+        sort=effective_sort,
         genres=filters.genres,
         countries=filters.countries,
         statuses=filters.statuses,
         min_chapters=filters.min_chapters,
     )
-    library_count = 0
+    in_library: set[str] | None = None
+    library_count: int | None = None
     if user is not None:
         async with connection() as conn:
-            library_count = len(await manga_library_slugs(conn, user.id))
+            in_library = await manga_library_slugs(conn, user.id)
+        library_count = len(in_library)
     items = [_to_card(t) for t in page_data.items]
     genre_links = {
         g.id: (
@@ -375,6 +400,15 @@ async def manga_catalog(
     }
     all_types_href = _catalog_href(filters, clear_countries=True)
     next_href = _catalog_href(filters, page=page + 1) if page_data.has_next_page else None
+    cards_filters = _NormalizedFilters(
+        query=filters.query,
+        sort=effective_sort,
+        default_sort=filters.default_sort,
+        genres=filters.genres,
+        countries=filters.countries,
+        statuses=filters.statuses,
+        min_chapters=filters.min_chapters,
+    )
     random_qs = _cards_query_string(filters)
     random_href = f"/manga/random?{random_qs}" if filters.has_active_criteria else "/manga/random"
 
@@ -385,6 +419,11 @@ async def manga_catalog(
             "active_nav": "manga",
             "active_tab": "catalog",
             "library_count": library_count,
+            "in_library": in_library,
+            "editorial": editorial,
+            "sections": MANGA_SECTIONS if editorial else (),
+            "section": active_section,
+            "listed_sort": effective_sort,
             "refs": refs,
             "filters": filters,
             "sort_options": MANGA_SORT_OPTIONS,
@@ -393,7 +432,7 @@ async def manga_catalog(
             "page": page_data.page,
             "has_next_page": page_data.has_next_page,
             "next_href": next_href,
-            "cards_query": _cards_query_string(filters),
+            "cards_query": _cards_query_string(cards_filters),
             "criteria_chips": _build_criteria_chips(filters, refs),
             "genre_links": genre_links,
             "type_links": type_links,
@@ -407,6 +446,7 @@ async def manga_catalog(
 @router.get("/cards")
 async def manga_catalog_cards(
     request: Request,
+    user: Annotated[User | None, Depends(get_current_user)],
     query: str | None = None,
     sort: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
@@ -434,11 +474,15 @@ async def manga_catalog_cards(
         statuses=filters.statuses,
         min_chapters=filters.min_chapters,
     )
+    in_library: set[str] | None = None
+    if user is not None:
+        async with connection() as conn:
+            in_library = await manga_library_slugs(conn, user.id)
     items = [_to_card(t) for t in page_data.items]
     response = templates.TemplateResponse(
         request,
         "manga/_catalog_cards.html",
-        {"items": items},
+        {"items": items, "in_library": in_library},
     )
     if page_data.has_next_page:
         response.headers["X-Next-Page"] = str(page_data.page + 1)
@@ -581,6 +625,10 @@ class MangaVolumeItem:
     chapters: list[MangaChapterItem]
     open_count: int
     closed_count: int
+    read_count: int = 0
+    read_percent: int = 0
+    done: bool = False
+    is_current: bool = False
 
 
 def _format_unlock(dt: datetime | None) -> str | None:
@@ -679,9 +727,7 @@ def _build_manga_volumes(
     result: list[MangaVolumeItem] = []
     for vol in volumes:
         items = [
-            _build_manga_chapter_item(
-                slug_url, ch, preferred_branch_id=preferred_branch_id
-            )
+            _build_manga_chapter_item(slug_url, ch, preferred_branch_id=preferred_branch_id)
             for ch in vol.chapters
         ]
         open_count = sum(1 for item in items if item.is_open)
@@ -749,13 +795,38 @@ async def save_manga_progress(
     )
 
 
+@router.get("/{slug_url}/lamp")
+async def manga_title_lamp(
+    request: Request,
+    slug_url: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> HTMLResponse:
+    """Catalog spotlight lamp / mobile quick-view sheet for a manga title."""
+    title = await get_manga_info(slug_url)
+    in_library: set[str] | None = None
+    if user is not None:
+        async with connection() as conn:
+            in_library = await manga_library_slugs(conn, user.id)
+    has_ai_panels = await _has_title_panels(title.slug_url)
+    return templates.TemplateResponse(
+        request,
+        "manga/_title_lamp.html",
+        {
+            "title": title,
+            "cover_url": cover_url(title),
+            "in_library": in_library,
+            "has_ai_panels": has_ai_panels,
+        },
+    )
+
+
 @router.get("/{slug_url}")
 async def manga_title_page(
     request: Request,
     slug_url: str,
     user: Annotated[User | None, Depends(get_current_user)],
 ) -> HTMLResponse:
-    """Manga title page: metadata, volumes/chapters with closed markers, related titles."""
+    """Manga title page: Webnovells Lamp layout, volume shelf, chapters, related titles."""
     (title, volumes), related = await asyncio.gather(
         get_manga_info_and_toc(slug_url),
         manga_relations(slug_url),
@@ -769,8 +840,44 @@ async def manga_title_page(
 
     has_ai_panels = await _has_title_panels(title.slug_url)
 
-    volume_items = _build_manga_volumes(title.slug_url, volumes)
+    last_read_key = (
+        (entry.last_read_volume, entry.last_read_number)
+        if entry is not None and entry.last_read_volume and entry.last_read_number
+        else None
+    )
+    raw_volumes = _build_manga_volumes(title.slug_url, volumes)
+    volume_items: list[MangaVolumeItem] = []
+    for vol in raw_volumes:
+        ch_count = len(vol.chapters)
+        r_count = sum(1 for ch in vol.chapters if (vol.number, ch.number) in read_chapters)
+        r_pct = round(r_count * 100 / ch_count) if ch_count else 0
+        is_cur = bool(last_read_key is not None and last_read_key[0] == vol.number)
+        volume_items.append(
+            MangaVolumeItem(
+                number=vol.number,
+                chapters=vol.chapters,
+                open_count=vol.open_count,
+                closed_count=vol.closed_count,
+                read_count=r_count,
+                read_percent=r_pct,
+                done=bool(ch_count and r_count >= ch_count),
+                is_current=is_cur,
+            )
+        )
+
     all_chapters = [ch for vol in volume_items for ch in vol.chapters]
+    total_chapters = len(all_chapters)
+    read_total = sum(vol.read_count for vol in volume_items)
+    progress_percent = (
+        round(read_total * 100 / total_chapters)
+        if total_chapters and (read_total > 0 or last_read_key is not None)
+        else None
+    )
+    longest_volume = max((len(vol.chapters) for vol in volume_items), default=1)
+    start_volume = next((v for v in volume_items if v.is_current), None) or (
+        volume_items[0] if volume_items else None
+    )
+
     first_open = next((ch for ch in all_chapters if ch.is_open), None)
     main_name = title.rus_name or title.name
     sub_name = title.eng_name if title.eng_name and title.eng_name != main_name else None
@@ -779,6 +886,7 @@ async def manga_title_page(
 
     continue_href: str | None = None
     continue_label: str | None = None
+    last_read_chapter: MangaChapterItem | None = None
     if entry is not None and entry.last_read_volume and entry.last_read_number:
         matched_ch = next(
             (
@@ -788,6 +896,7 @@ async def manga_title_page(
             ),
             None,
         )
+        last_read_chapter = matched_ch
         base = (
             matched_ch.href
             if matched_ch is not None
@@ -813,17 +922,19 @@ async def manga_title_page(
             "cover_url": cover_url(title),
             "is_webtoon": is_webtoon_type(title),
             "volumes": volume_items,
-            "total_chapters": len(all_chapters),
+            "start_volume": start_volume,
+            "longest_volume": longest_volume,
+            "total_chapters": total_chapters,
             "open_chapters_count": sum(1 for ch in all_chapters if ch.is_open),
+            "read_total": read_total,
+            "progress_percent": progress_percent,
             "first_open": first_open,
+            "last_read_chapter": last_read_chapter,
+            "last_read_page": entry.last_read_page if entry is not None else 0,
             "relation_groups": _relation_groups_for_manga(related),
             "in_library": bool(entry is not None and entry.in_library),
             "read_chapters": read_chapters,
-            "last_read_key": (
-                (entry.last_read_volume, entry.last_read_number)
-                if entry is not None and entry.last_read_volume and entry.last_read_number
-                else None
-            ),
+            "last_read_key": last_read_key,
             "continue_href": continue_href,
             "continue_label": continue_label,
             "export_formats": available_manga_export_formats(),
@@ -886,9 +997,7 @@ def _find_adjacent_open_chapters(
     *,
     preferred_branch_id: int | None = None,
 ) -> tuple[MangaChapterItem | None, MangaChapterItem | None, list[MangaChapterItem]]:
-    vol_items = _build_manga_volumes(
-        slug_url, volumes, preferred_branch_id=preferred_branch_id
-    )
+    vol_items = _build_manga_volumes(slug_url, volumes, preferred_branch_id=preferred_branch_id)
     flat = [ch for vol in vol_items for ch in vol.chapters]
     idx = next(
         (
@@ -1347,9 +1456,7 @@ async def get_manga_comments_route(
             "chapter_count": chapter_count,
             "page_count": page_count,
             "page_counts": {str(k): v for k, v in by_page.items()},
-            "comments": [
-                _serialize_manga_comment(c, viewer_user_id=viewer_id) for c in comments
-            ],
+            "comments": [_serialize_manga_comment(c, viewer_user_id=viewer_id) for c in comments],
         }
     )
 
