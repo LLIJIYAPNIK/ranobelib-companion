@@ -1,0 +1,54 @@
+{#
+  Manga catalog lamp (/manga/{slug}/lamp, manga-catalog.js): exact Webnovells Lamp markup
+  matching _title_lamp.html (ranobe) — cover, facts, Guided View badge when AI panels exist,
+  genres, summary, «Открыть мангу» and «В библиотеку» toggle.
+#}
+{% set display_name = title.rus_name or title.name %}
+{% macro chapters_word(n) -%}
+{{ n }} {% if n % 10 == 1 and n % 100 != 11 %}глава{% elif n % 10 in [2, 3, 4] and n % 100 not in [12, 13, 14] %}главы{% else %}глав{% endif %}
+{%- endmacro %}
+{% set facts = [title.status.label if title.status else none, title.country.name if title.country else none, title.age_restriction.label if title.age_restriction else none] | select | join(" · ") %}
+<div class="cg-lamp__body" data-role="manga-lamp-body" data-slug-url="{{ title.slug_url }}" data-cover="{{ cover_url or '' }}">
+  <div class="cg-lamp__top">
+    <a class="hm-cover cg-lamp__cover" href="/manga/{{ title.slug_url }}" tabindex="-1" aria-hidden="true">
+      {% if cover_url %}<img src="{{ cover_url }}" alt="">{% endif %}
+    </a>
+    <div class="cg-lamp__side">
+      <p class="cg-lamp__facts">
+        {{ facts }}
+        {% if title.chapter_count %}<br><b>{{ chapters_word(title.chapter_count) }}</b>{% endif %}
+      </p>
+      {% if has_ai_panels %}
+      <p class="mg-lamp__guided">✨ Плавное чтение</p>
+      {% endif %}
+      {% if title.genres %}
+      <ul class="cg-lamp__genres" aria-label="Жанры">
+        {% for genre in title.genres[:5] %}<li>{{ genre.name }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+  <h3 class="cg-lamp__name">{{ display_name }}</h3>
+  {% if title.summary %}<p class="cg-lamp__summary">{{ title.summary }}</p>{% endif %}
+  <div class="cg-lamp__actions">
+    <a class="hm-go" href="/manga/{{ title.slug_url }}">
+      <span class="hm-go__label">Открыть мангу<small>оглавление и чтение</small></span>
+      <svg class="hm-go__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </a>
+    {% set plus %}<svg class="catalog-lib__plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><svg class="catalog-lib__check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endset %}
+    {% if in_library is none %}
+    <a class="cg-lamp__lib" href="/login" aria-label="Войдите, чтобы добавить «{{ display_name }}» в библиотеку">{{ plus }}<span>В библиотеку</span></a>
+    {% else %}
+    {% set on = title.slug_url in in_library %}
+    <button
+      type="button"
+      class="cg-lamp__lib"
+      data-role="manga-card-library-toggle"
+      data-slug-url="{{ title.slug_url }}"
+      data-title-name="{{ display_name }}"
+      aria-pressed="{{ 'true' if on else 'false' }}"
+      aria-label="{{ ('«' ~ display_name ~ '» в библиотеке — убрать') if on else ('Добавить «' ~ display_name ~ '» в библиотеку') }}"
+    >{{ plus }}<span data-role="manga-card-library-label">{{ 'В библиотеке' if on else 'В библиотеку' }}</span></button>
+    {% endif %}
+  </div>
+</div>
