@@ -151,6 +151,54 @@ async def get_episode_progress(
     return _row_to_progress(row) if row is not None else None
 
 
+@dataclass(frozen=True)
+class AnimeReleaseProgressSummary:
+    release_alias: str
+    last_episode_id: str
+    last_episode_ordinal: str
+    last_position_seconds: int
+    last_duration_seconds: int
+    last_is_watched: bool
+    last_updated_at: str
+    watched_episodes: int
+
+
+async def list_user_anime_progress_summaries(
+    conn: AsyncConnection, user_id: int
+) -> dict[str, AnimeReleaseProgressSummary]:
+    """Aggregate watch progress per release for a user (latest touched episode + watched count)."""
+    cursor = await conn.execute(
+        "SELECT release_alias, episode_id, episode_ordinal, position_seconds, "
+        "duration_seconds, is_watched, updated_at "
+        "FROM anime_watch_progress "
+        "WHERE user_id = %s "
+        "ORDER BY updated_at DESC",
+        (user_id,),
+    )
+    rows = await cursor.fetchall()
+    latest: dict[str, dict[str, Any]] = {}
+    watched_counts: dict[str, int] = {}
+    for row in rows:
+        alias = row["release_alias"]
+        if alias not in latest:
+            latest[alias] = row
+        if row["is_watched"]:
+            watched_counts[alias] = watched_counts.get(alias, 0) + 1
+    return {
+        alias: AnimeReleaseProgressSummary(
+            release_alias=alias,
+            last_episode_id=row["episode_id"],
+            last_episode_ordinal=row["episode_ordinal"],
+            last_position_seconds=row["position_seconds"],
+            last_duration_seconds=row["duration_seconds"],
+            last_is_watched=bool(row["is_watched"]),
+            last_updated_at=row["updated_at"],
+            watched_episodes=watched_counts.get(alias, 0),
+        )
+        for alias, row in latest.items()
+    }
+
+
 def _row_to_progress(row: dict[str, Any]) -> AnimeEpisodeProgress:
     return AnimeEpisodeProgress(
         user_id=row["user_id"],

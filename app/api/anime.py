@@ -23,6 +23,8 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from psycopg import AsyncConnection
+from psycopg import Error as PsycopgError
+from psycopg_pool import PoolClosed, PoolTimeout
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user, require_current_user
@@ -40,13 +42,18 @@ from app.db.anime_comments import (
     edit_anime_comment,
     list_anime_comments,
 )
+from app.db.anime_library import (
+    anime_library_aliases,
+    get_anime_library_entry,
+    set_anime_in_library,
+)
 from app.db.anime_progress import (
     AnimeEpisodeProgress,
     list_release_progress,
     set_episode_watched,
     upsert_progress,
 )
-from app.db.connection import connection, get_connection
+from app.db.connection import connection, get_connection, pool_stats
 from app.db.users import User
 from app.markdown_render import render_comment_body
 from app.services.anime import (
@@ -70,6 +77,66 @@ router = APIRouter(prefix="/anime")
 
 _CATALOG_LIMIT = 24
 _DEFAULT_SORTING = "FRESH_AT_DESC"
+
+
+@dataclass(frozen=True)
+class AnimeCatalogSection:
+    key: str
+    title: str
+    note: str
+    sorting: str
+    publish_statuses: tuple[str, ...] = ()
+    types: tuple[str, ...] = ()
+
+
+_DEFAULT_ANIME_SECTION = "fresh"
+_ANIME_SECTIONS: tuple[AnimeCatalogSection, ...] = (
+    AnimeCatalogSection("fresh", "Свежие обновления", "новые серии и релизы", _DEFAULT_SORTING),
+    AnimeCatalogSection("rating", "Высокий рейтинг", "лучшие оценки зрителей", "RATING_DESC"),
+    AnimeCatalogSection(
+        "ongoing",
+        "Онгоинги",
+        "выходят прямо сейчас",
+        _DEFAULT_SORTING,
+        publish_statuses=("IS_ONGOING",),
+    ),
+    AnimeCatalogSection(
+        "movies",
+        "Фильмы",
+        "полнометражное аниме",
+        "RATING_DESC",
+        types=("MOVIE",),
+    ),
+)
+
+
+def _anime_sections_for(refs: CatalogReferences) -> list[AnimeCatalogSection]:
+    valid_sorts = {opt.value for opt in refs.sorting}
+    valid_pub = {s.value for s in refs.publish_statuses}
+    valid_types = {t.value for t in refs.types}
+    out: list[AnimeCatalogSection] = []
+    for sec in _ANIME_SECTIONS:
+        if sec.sorting != _DEFAULT_SORTING and valid_sorts and sec.sorting not in valid_sorts:
+            continue
+        if sec.publish_statuses and any(s not in valid_pub for s in sec.publish_statuses):
+            continue
+        if sec.types and any(t not in valid_types for t in sec.types):
+            continue
+        out.append(sec)
+    return out or [_ANIME_SECTIONS[0]]
+
+
+async def _anime_library_aliases_for(user: User | None) -> set[str] | None:
+    """Return the signed-in user's saved anime aliases, or ``None`` for guests."""
+    if user is None:
+        return None
+    if pool_stats()[2] == 0:
+        return set()
+    try:
+        async with connection() as conn:
+            return await anime_library_aliases(conn, user.id)
+    except (PsycopgError, PoolClosed, PoolTimeout, RuntimeError):
+        return set()
 
 _WEEKDAYS: tuple[tuple[int, str, str], ...] = (
     (1, "Понедельник", "Пн"),
@@ -496,8 +563,10 @@ def _build_criteria_chips(
 @router.get("")
 async def anime_catalog(
     request: Request,
+    user: Annotated[User | None, Depends(get_current_user)],
     query: str | None = None,
     sorting: str | None = None,
+    section: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
     types: Annotated[list[str] | None, Query()] = None,
     seasons: Annotated[list[str] | None, Query()] = None,
@@ -523,21 +592,40 @@ async def anime_catalog(
         year_from=year_from,
         year_to=year_to,
     )
+    editorial = not filters.has_active_criteria
+    sections = _anime_sections_for(refs) if editorial else []
+    active_section: AnimeCatalogSection | None = None
+    if editorial and sections:
+        active_section = next((s for s in sections if s.key == section), sections[0])
+
+    listed_sorting = active_section.sorting if active_section is not None else filters.sorting
+    listed_pub = (
+        list(active_section.publish_statuses)
+        if active_section is not None and active_section.publish_statuses
+        else filters.publish_statuses
+    )
+    listed_types = (
+        list(active_section.types)
+        if active_section is not None and active_section.types
+        else filters.types
+    )
+
     page_data = await list_catalog_releases(
         genres=filters.genres,
-        types=filters.types,
+        types=listed_types,
         seasons=filters.seasons,
         year_from=filters.year_from,
         year_to=filters.year_to,
         search=filters.query or None,
-        sorting=filters.sorting,
+        sorting=listed_sorting,
         age_ratings=filters.age_ratings,
-        publish_statuses=filters.publish_statuses,
+        publish_statuses=listed_pub,
         production_statuses=filters.production_statuses,
         page=page,
         limit=_CATALOG_LIMIT,
     )
     items = [_to_card(r) for r in page_data.items]
+    in_library = await _anime_library_aliases_for(user)
     genre_links = {
         g.id: (
             _catalog_href(filters, drop_genre=g.id)
@@ -546,10 +634,24 @@ async def anime_catalog(
         )
         for g in refs.genres
     }
-    next_href = (
-        _catalog_href(filters, page=page_data.page + 1) if page_data.has_next_page else None
+    section_extra = (
+        f"section={active_section.key}"
+        if active_section is not None and active_section.key != _DEFAULT_ANIME_SECTION
+        else ""
     )
-    cards_query = _catalog_href(filters).partition("?")[2]
+    base_cards_query = _catalog_href(filters).partition("?")[2]
+    cards_query = (
+        "&".join(p for p in (base_cards_query, section_extra) if p)
+        if editorial
+        else base_cards_query
+    )
+    if page_data.has_next_page:
+        if editorial and section_extra:
+            next_href: str | None = f"/anime?{section_extra}&page={page_data.page + 1}"
+        else:
+            next_href = _catalog_href(filters, page=page_data.page + 1)
+    else:
+        next_href = None
     years_desc = sorted(refs.years, reverse=True)
 
     return templates.TemplateResponse(
@@ -559,6 +661,7 @@ async def anime_catalog(
             "active_nav": "anime",
             "active_tab": "catalog",
             "items": items,
+            "in_library": in_library,
             "page": page_data.page,
             "total": page_data.total,
             "total_pages": page_data.total_pages,
@@ -568,6 +671,10 @@ async def anime_catalog(
             "refs": refs,
             "years_desc": years_desc,
             "filters": filters,
+            "editorial": editorial,
+            "sections": sections,
+            "section": active_section,
+            "listed_sorting": listed_sorting,
             "criteria_chips": _build_criteria_chips(filters, refs),
             "genre_links": genre_links,
             "random_empty": random_empty,
@@ -578,8 +685,10 @@ async def anime_catalog(
 @router.get("/cards")
 async def anime_catalog_cards(
     request: Request,
+    user: Annotated[User | None, Depends(get_current_user)],
     query: str | None = None,
     sorting: str | None = None,
+    section: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
     types: Annotated[list[str] | None, Query()] = None,
     seasons: Annotated[list[str] | None, Query()] = None,
@@ -604,25 +713,43 @@ async def anime_catalog_cards(
         year_from=year_from,
         year_to=year_to,
     )
+    active_section: AnimeCatalogSection | None = None
+    if not filters.has_active_criteria and section:
+        sections = _anime_sections_for(refs)
+        active_section = next((s for s in sections if s.key == section), None)
+
+    listed_sorting = active_section.sorting if active_section is not None else filters.sorting
+    listed_pub = (
+        list(active_section.publish_statuses)
+        if active_section is not None and active_section.publish_statuses
+        else filters.publish_statuses
+    )
+    listed_types = (
+        list(active_section.types)
+        if active_section is not None and active_section.types
+        else filters.types
+    )
+
     page_data = await list_catalog_releases(
         genres=filters.genres,
-        types=filters.types,
+        types=listed_types,
         seasons=filters.seasons,
         year_from=filters.year_from,
         year_to=filters.year_to,
         search=filters.query or None,
-        sorting=filters.sorting,
+        sorting=listed_sorting,
         age_ratings=filters.age_ratings,
-        publish_statuses=filters.publish_statuses,
+        publish_statuses=listed_pub,
         production_statuses=filters.production_statuses,
         page=page,
         limit=_CATALOG_LIMIT,
     )
     items = [_to_card(r) for r in page_data.items]
+    in_library = await _anime_library_aliases_for(user)
     response = templates.TemplateResponse(
         request,
         "anime/_catalog_cards.html",
-        {"items": items},
+        {"items": items, "in_library": in_library},
     )
     if page_data.has_next_page:
         response.headers["X-Next-Page"] = str(page_data.page + 1)
@@ -1058,6 +1185,48 @@ async def anime_episode_master_playlist(
     )
 
 
+@router.post("/{alias}/library")
+async def add_anime_to_library(
+    alias: str,
+    user: Annotated[User, Depends(require_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Add an anime release to the signed-in visitor's personal library."""
+    entry = await set_anime_in_library(conn, user.id, alias, in_library=True)
+    return JSONResponse({"release_alias": entry.release_alias, "in_library": entry.in_library})
+
+
+@router.delete("/{alias}/library")
+async def remove_anime_from_library(
+    alias: str,
+    user: Annotated[User, Depends(require_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Remove an anime release from the personal library without erasing watch progress."""
+    entry = await set_anime_in_library(conn, user.id, alias, in_library=False)
+    return JSONResponse({"release_alias": entry.release_alias, "in_library": entry.in_library})
+
+
+@router.get("/{alias}/lamp")
+async def anime_lamp(
+    request: Request,
+    alias: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> HTMLResponse:
+    """Catalog Lamp fragment for an anime release (matching /titles & /manga lamp)."""
+    release = await get_release(alias)
+    in_library = await _anime_library_aliases_for(user)
+    return templates.TemplateResponse(
+        request,
+        "anime/_title_lamp.html",
+        {
+            "release": release,
+            "cover_url": poster_url(release.poster),
+            "in_library": in_library,
+        },
+    )
+
+
 @router.post("/{alias}/progress")
 async def save_anime_progress(
     alias: str,
@@ -1260,9 +1429,13 @@ async def anime_release_page(
     franchises_raw = await get_release_franchises(release)
 
     progress_rows: list[AnimeEpisodeProgress] = []
+    in_library = False
     if user is not None:
         async with connection() as conn:
             progress_rows = await list_release_progress(conn, user.id, release.alias)
+            if hasattr(conn, "execute"):
+                lib_entry = await get_anime_library_entry(conn, user.id, release.alias)
+                in_library = bool(lib_entry is not None and lib_entry.in_library)
     progress_by_episode = {row.episode_id: row for row in progress_rows}
 
     sorted_episodes = sorted(release.episodes, key=lambda ep: (ep.sort_order, ep.ordinal))
@@ -1316,6 +1489,7 @@ async def anime_release_page(
             "franchises": franchises,
             "team_groups": team_groups,
             "watched_count": watched_count,
+            "in_library": in_library,
             "explicit_episode": bool(episode),
         },
     )
