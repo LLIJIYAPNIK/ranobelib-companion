@@ -176,7 +176,10 @@ async def _build_manga_item(
         if entry.last_read_volume and entry.last_read_number:
             pos = f"Том {entry.last_read_volume} · Глава {entry.last_read_number}"
             if entry.last_read_page > 1:
-                pos += f" · стр. {entry.last_read_page}"
+                if entry.last_read_page_total > 0:
+                    pos += f" · стр. {entry.last_read_page} / {entry.last_read_page_total}"
+                else:
+                    pos += f" · стр. {entry.last_read_page}"
             meta_parts.append(pos)
         if total_chapters:
             meta_parts.append(f"{read_count} из {total_chapters} гл.")
