@@ -42,15 +42,26 @@
     if (button.hasAttribute("title")) {
       button.title = on ? "В библиотеке — убрать" : "Добавить в библиотеку";
     }
-    const label = button.querySelector('[data-role="catalog-library-label"]');
+    const label = button.querySelector(
+      '[data-role="catalog-library-label"], [data-role="manga-card-library-label"], [data-role="anime-card-library-label"]'
+    );
     if (label) label.textContent = on ? "В библиотеке" : "В библиотеку";
   }
 
   // Every toggle of the title, and the lamp's cache (catalog-spotlight.js).
   function setAll(slug, on) {
+    const raw = slug.includes(":") ? slug.slice(slug.indexOf(":") + 1) : slug;
+    const keySet = new Set([slug, raw].filter(Boolean));
     document
-      .querySelectorAll('[data-role="catalog-library-toggle"]')
-      .forEach((b) => b.dataset.slugUrl === slug && setState(b, on));
+      .querySelectorAll(
+        '[data-role="catalog-library-toggle"], [data-role="manga-card-library-toggle"], [data-role="anime-card-library-toggle"]'
+      )
+      .forEach((b) => {
+        const id = b.dataset.slugUrl || b.dataset.alias || "";
+        if (keySet.has(id) || keySet.has(`manga:${id}`) || keySet.has(`anime:${id}`)) {
+          setState(b, on);
+        }
+      });
     document.dispatchEvent(new CustomEvent("catalog:library", { detail: { slug, on } }));
   }
 
@@ -60,30 +71,62 @@
   }
 
   document.addEventListener("click", async (event) => {
-    const button = event.target.closest('[data-role="catalog-library-toggle"]');
+    const button = event.target.closest(
+      '[data-role="catalog-library-toggle"], [data-role="manga-card-library-toggle"], [data-role="anime-card-library-toggle"]'
+    );
     if (!button || button.getAttribute("aria-busy") === "true") return;
-    const slug = button.dataset.slugUrl;
-    const wasOn = button.getAttribute("aria-pressed") === "true";
+    // Let dedicated manga/anime catalog pages handle their own buttons when not on /catalog.
+    const role = button.dataset.role;
+    if (
+      role !== "catalog-library-toggle" &&
+      !document.querySelector('[data-role="catalog-page"]')
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
 
-    setAll(slug, !wasOn);
+    const wasOn = button.getAttribute("aria-pressed") === "true";
+    let url;
+    let method;
+    let key;
+    if (role === "manga-card-library-toggle") {
+      const slug = button.dataset.slugUrl;
+      url = `/manga/${encodeURIComponent(slug)}/library`;
+      method = wasOn ? "DELETE" : "POST";
+      key = `manga:${slug}`;
+    } else if (role === "anime-card-library-toggle") {
+      const alias = button.dataset.alias;
+      url = `/anime/${encodeURIComponent(alias)}/library`;
+      method = wasOn ? "DELETE" : "POST";
+      key = `anime:${alias}`;
+    } else {
+      const slug = button.dataset.slugUrl;
+      url = wasOn
+        ? button.dataset.removeUrl || `/library/${encodeURIComponent(slug)}/remove`
+        : button.dataset.addUrl || `/library/${encodeURIComponent(slug)}/add`;
+      method = wasOn
+        ? button.dataset.removeMethod || "POST"
+        : button.dataset.addMethod || "POST";
+      key = slug;
+    }
+
+    setAll(key, !wasOn);
     bumpCount(wasOn ? -1 : 1);
     button.setAttribute("aria-busy", "true");
     try {
-      const response = await fetch(
-        `/library/${encodeURIComponent(slug)}/${wasOn ? "remove" : "add"}`,
-        { method: "POST", headers: { Accept: "application/json" } }
-      );
+      const response = await fetch(url, { method, headers: { Accept: "application/json" } });
       const json = (response.headers.get("content-type") || "").includes("application/json");
       if (response.ok && json) return;
-      setAll(slug, wasOn);
+      setAll(key, wasOn);
       bumpCount(wasOn ? 1 : -1);
-      if (response.ok && !json) {
+      if (response.status === 401 || (response.ok && !json)) {
         window.location.assign("/login");
         return;
       }
       showToast("Не удалось обновить библиотеку");
     } catch {
-      setAll(slug, wasOn);
+      setAll(key, wasOn);
       bumpCount(wasOn ? 1 : -1);
       showToast("Не удалось обновить библиотеку");
     } finally {

@@ -21,16 +21,18 @@
 
   <header class="hm-head cg-head hm-rise">
     <div class="an-head__title">
-      <h1 class="hm-title" id="anime-catalog-title">Аниме</h1>
+      <h1 class="hm-title" id="anime-catalog-title">Каталог</h1>
       {% if total is not none %}
       <span class="an-head__count hm-num" data-role="anime-total-count">{{ total }} {{ plural(total, "релиз", "релиза", "релизов") }}</span>
       {% endif %}
     </div>
-    {% include "anime/_switch.html" %}
+    {% include "_library_switch.html" %}
   </header>
+  {% include "_catalog_kind_bar.html" %}
 
   <header class="catalog-toolbar" data-role="anime-toolbar">
-    <form class="catalog-toolbar__form" id="anime-search-form" method="get" action="/anime">
+    <form class="catalog-toolbar__form" id="anime-search-form" method="get" action="/catalog">
+      <input type="hidden" name="kind" value="anime">
       <label class="ui-input-group catalog-toolbar__search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
         <input
@@ -121,7 +123,7 @@
         </li>
         {% endfor %}
       </ul>
-      <a class="catalog-criteria__reset" href="/anime" data-role="anime-criteria-reset">Сбросить<span class="catalog-criteria__reset-all"> всё</span></a>
+      <a class="catalog-criteria__reset" href="/catalog?kind=anime" data-role="anime-criteria-reset">Сбросить<span class="catalog-criteria__reset-all"> всё</span></a>
       <span class="catalog-criteria__status">Показаны результаты</span>
     </div>
     {% endif %}
@@ -150,7 +152,7 @@
       {% if sections %}
       <nav class="cg-sections" aria-label="Разделы каталога аниме" data-no-tab-swipe>
         {% for s in sections %}
-        <a class="cg-sections__tab" href="/anime{% if s.key != 'fresh' %}?section={{ s.key }}{% endif %}"{% if s.key == section.key %} aria-current="page"{% endif %}>
+        <a class="cg-sections__tab" href="/catalog?kind=anime{% if s.key != 'fresh' %}&section={{ s.key }}{% endif %}"{% if s.key == section.key %} aria-current="page"{% endif %}>
           <b>{{ s.title }}</b><small>{{ s.note }}</small>
         </a>
         {% endfor %}
@@ -201,7 +203,7 @@
         <h2 class="catalog-empty__title">Ничего не нашлось</h2>
         {% if filters.has_active_criteria %}
         <p class="catalog-empty__text">По выбранным условиям аниме нет. Попробуйте изменить запрос или ослабить фильтры.</p>
-        <a class="catalog-empty__reset" href="/anime">Сбросить поиск и фильтры</a>
+        <a class="catalog-empty__reset" href="/catalog?kind=anime">Сбросить поиск и фильтры</a>
         {% else %}
         <p class="catalog-empty__text">Каталог временно пуст.</p>
         {% endif %}
@@ -393,7 +395,7 @@
     </div>
 
     <div class="an-filters__foot">
-      <a class="wn-btn wn-btn--secondary" href="/anime">Сбросить</a>
+      <a class="wn-btn wn-btn--secondary" href="/catalog?kind=anime">Сбросить</a>
       <button class="wn-btn wn-btn--primary" type="submit" form="anime-search-form">Применить</button>
     </div>
   </aside>

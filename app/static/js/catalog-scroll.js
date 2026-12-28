@@ -76,6 +76,7 @@
     loading = true;
 
     const params = new URLSearchParams({ page: String(nextPage) });
+    if (grid.dataset.kind) params.set("kind", grid.dataset.kind);
     if (grid.dataset.query) params.set("query", grid.dataset.query);
     if (grid.dataset.sort) params.set("sort", grid.dataset.sort);
     if (grid.dataset.genres) {

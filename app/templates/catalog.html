@@ -17,7 +17,7 @@
 #}
 {% set filter_count = statuses | length + (1 if min_chapters else 0) + genres | length + countries | length %}
 {% set has_filters = all_statuses or all_genres or all_countries %}
-{% set first_cover = (items[0].cover.default or items[0].cover.md or items[0].cover.thumbnail) if items else none %}
+{% set first_cover = (items[0].cover_url if items and items[0].kind is defined else (items[0].cover.default or items[0].cover.md or items[0].cover.thumbnail)) if items else none %}
 {# The phone's strip: a section's first eight, when it has more than that to follow. #}
 {% set stage = items[:8] if section and items | length > 8 else [] %}
 <main class="hm hm--catalog catalog-page wn-catalog library-tabs-content{% if stage %} cg--staged{% endif %}" data-mode="{{ 'editorial' if editorial else 'results' }}" data-role="catalog-page">
@@ -26,10 +26,12 @@
     <h1 class="hm-title" id="catalog-title">Каталог</h1>
     {% include "_library_switch.html" %}
   </header>
+  {% include "_catalog_kind_bar.html" %}
   <header class="catalog-toolbar" data-role="catalog-scroll-header">
     {# The form is display: contents - its fields sit in the toolbar row next to the
        filters toggle, which stays outside it (PR 111), and «Искать» joins via form=. #}
     <form class="catalog-toolbar__form" id="catalog-search-form" method="get" action="/catalog">
+      {% if catalog_kind is defined and catalog_kind == "ranobe" %}<input type="hidden" name="kind" value="ranobe">{% endif %}
       <label class="ui-input-group catalog-toolbar__search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
         <input
@@ -168,15 +170,36 @@
         <img class="hl-art cg-stage__art" src="{{ first_cover }}" alt="" aria-hidden="true" data-role="catalog-stage-art">
         <div class="cg-stage__row" data-role="catalog-stage-row">
           {% for title in stage %}
-          {% set cover = title.cover.default or title.cover.md or title.cover.thumbnail %}
-          <a class="hm-cover cg-stage__book{% if loop.first %} is-mid{% endif %}" href="/titles/{{ title.slug_url }}" data-role="catalog-stage-book" data-slug-url="{{ title.slug_url }}" data-name="{{ title.rus_name or title.name }}" data-facts="{{ [title.status.label if title.status else none, title.country.name if title.country else none] | select | join(' · ') }}" draggable="false">
-            {% if cover %}<img src="{{ cover }}" alt="" draggable="false"{% if loop.index > 2 %} loading="lazy"{% endif %}>{% endif %}
+          {% if title.kind is defined %}
+            {% set s_cover = title.cover_url %}
+            {% set s_href = title.href %}
+            {% set s_lamp = title.lamp_url %}
+            {% set s_slug = title.item_key %}
+            {% set s_name = title.name %}
+            {% set s_facts = title.facts %}
+            {% set s_kind = title.kind %}
+            {% set s_kind_label = title.kind_label %}
+          {% else %}
+            {% set s_cover = title.cover.default or title.cover.md or title.cover.thumbnail %}
+            {% set s_href = "/titles/" ~ title.slug_url %}
+            {% set s_lamp = "/titles/" ~ title.slug_url ~ "/lamp" %}
+            {% set s_slug = title.slug_url %}
+            {% set s_name = title.rus_name or title.name %}
+            {% set s_facts = [title.status.label if title.status else none, title.country.name if title.country else none] | select | join(' · ') %}
+            {% set s_kind = "ranobe" %}
+            {% set s_kind_label = "Ранобэ" %}
+          {% endif %}
+          <a class="hm-cover cg-stage__book{% if loop.first %} is-mid{% endif %}" href="{{ s_href }}" data-role="catalog-stage-book" data-slug-url="{{ s_slug }}" data-href="{{ s_href }}" data-lamp-url="{{ s_lamp }}" data-name="{{ s_name }}" data-facts="{{ s_facts }}" draggable="false">
+            {% if s_cover %}<img src="{{ s_cover }}" alt="" draggable="false"{% if loop.index > 2 %} loading="lazy"{% endif %}>{% endif %}
+            {% if show_kind_badge %}<span class="lb-kind lb-kind--{{ s_kind }}">{{ s_kind_label }}</span>{% endif %}
           </a>
           {% endfor %}
         </div>
+        {% set st0_name = stage[0].name if stage[0].kind is defined else (stage[0].rus_name or stage[0].name) %}
+        {% set st0_facts = stage[0].facts if stage[0].kind is defined else ([stage[0].status.label if stage[0].status else none, stage[0].country.name if stage[0].country else none] | select | join(' · ')) %}
         <div class="cg-stage__info" data-role="catalog-stage-info" aria-live="polite">
-          <div class="cg-stage__top"><h3 class="cg-stage__name" data-role="catalog-stage-name">{{ stage[0].rus_name or stage[0].name }}</h3><span class="cg-stage__pos hm-num" data-role="catalog-stage-pos">1 / {{ stage | length }}</span></div>
-          <p class="cg-stage__facts" data-role="catalog-stage-facts">{{ [stage[0].status.label if stage[0].status else none, stage[0].country.name if stage[0].country else none] | select | join(' · ') }}</p>
+          <div class="cg-stage__top"><h3 class="cg-stage__name" data-role="catalog-stage-name">{{ st0_name }}</h3><span class="cg-stage__pos hm-num" data-role="catalog-stage-pos">1 / {{ stage | length }}</span></div>
+          <p class="cg-stage__facts" data-role="catalog-stage-facts">{{ st0_facts }}</p>
         </div>
       </div>
       <h3 class="cg-more">Ещё в разделе</h3>
@@ -201,6 +224,7 @@
       <div
         class="catalog-grid"
         data-role="catalog-grid"
+        data-kind="{{ catalog_kind | default('all') }}"
         data-query="{{ query or '' }}"
         data-sort="{{ listed.sort }}"
         data-genres="{{ genres | join(',') }}"

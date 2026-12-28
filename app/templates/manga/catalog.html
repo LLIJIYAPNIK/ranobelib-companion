@@ -19,12 +19,14 @@
   {% if first_cover %}<img class="hm-ambient" src="{{ first_cover }}" alt="" aria-hidden="true" data-role="manga-ambient">{% endif %}
 
   <header class="hm-head cg-head hm-rise">
-    <h1 class="hm-title" id="manga-catalog-title">Манга</h1>
-    {% include "manga/_switch.html" %}
+    <h1 class="hm-title" id="manga-catalog-title">Каталог</h1>
+    {% include "_library_switch.html" %}
   </header>
+  {% include "_catalog_kind_bar.html" %}
 
   <header class="catalog-toolbar" data-role="manga-toolbar">
-    <form class="catalog-toolbar__form" id="manga-search-form" method="get" action="/manga">
+    <form class="catalog-toolbar__form" id="manga-search-form" method="get" action="/catalog">
+      <input type="hidden" name="kind" value="manga">
       <label class="ui-input-group catalog-toolbar__search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
         <input
@@ -113,7 +115,7 @@
         </li>
         {% endfor %}
       </ul>
-      <a class="catalog-criteria__reset" href="/manga" data-role="manga-criteria-reset">Сбросить<span class="catalog-criteria__reset-all"> всё</span></a>
+      <a class="catalog-criteria__reset" href="/catalog?kind=manga" data-role="manga-criteria-reset">Сбросить<span class="catalog-criteria__reset-all"> всё</span></a>
       <span class="catalog-criteria__status">Показаны результаты</span>
     </div>
     {% endif %}
@@ -149,7 +151,7 @@
       {% if sections %}
       <nav class="cg-sections" aria-label="Разделы каталога манги" data-no-tab-swipe>
         {% for s in sections %}
-        <a class="cg-sections__tab" href="/manga{% if s.key != 'fresh' %}?section={{ s.key }}{% endif %}"{% if s.key == section.key %} aria-current="page"{% endif %}>
+        <a class="cg-sections__tab" href="/catalog?kind=manga{% if s.key != 'fresh' %}&section={{ s.key }}{% endif %}"{% if s.key == section.key %} aria-current="page"{% endif %}>
           <b>{{ s.title }}</b><small>{{ s.note }}</small>
         </a>
         {% endfor %}
@@ -196,7 +198,7 @@
         <h2 class="catalog-empty__title">Ничего не нашлось</h2>
         {% if filters.has_active_criteria %}
         <p class="catalog-empty__text">По выбранным условиям манги нет. Попробуйте изменить запрос или ослабить фильтры.</p>
-        <a class="catalog-empty__reset" href="/manga">Сбросить поиск и фильтры</a>
+        <a class="catalog-empty__reset" href="/catalog?kind=manga">Сбросить поиск и фильтры</a>
         {% else %}
         <p class="catalog-empty__text">Каталог временно пуст.</p>
         {% endif %}
