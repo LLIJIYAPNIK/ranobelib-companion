@@ -6,7 +6,7 @@
 
   const PREFS_KEY = "wn_manga_reader_prefs_v1";
   const mobileQuery = window.matchMedia("(max-width: 767px)");
-  const wideQuery = window.matchMedia("(min-width: 900px)");
+  const wideQuery = window.matchMedia("(min-width: 900px), (orientation: landscape) and (min-width: 700px)");
   const desktopMinimapQuery = window.matchMedia("(min-width: 1024px)");
   const hasAiPanelsChapter = root.dataset.hasAiPanels === "1";
 
@@ -221,19 +221,27 @@
   }
 
   // --- Page preloading & resilient <img> factory --------------------------------------
-  const preloaded = new Set();
+  const preloaded = new Map();
+  const MAX_PRELOAD_REFS = 16;
   function preloadPages(pages, fromIndex, count = 4) {
     for (let i = fromIndex; i < Math.min(pages.length, fromIndex + count); i += 1) {
       const url = pages[i]?.url;
       if (!url || preloaded.has(url)) continue;
-      preloaded.add(url);
       const img = new Image();
       img.decoding = "async";
       img.src = url;
+      preloaded.set(url, img);
+      if (preloaded.size > MAX_PRELOAD_REFS) {
+        const oldestKey = preloaded.keys().next().value;
+        if (oldestKey !== undefined) preloaded.delete(oldestKey);
+      }
     }
   }
 
-  function buildPageSlot(page, { eager = false, chapterMeta = null } = {}) {
+  function buildPageSlot(
+    page,
+    { eager = false, chapterMeta = null, onLoad = null, onError = null } = {}
+  ) {
     const figure = document.createElement("figure");
     figure.className = "mg-page-slot";
     figure.dataset.pageNumber = String(page.number);
@@ -254,7 +262,6 @@
     img.decoding = "async";
     img.loading = eager ? "eager" : "lazy";
     img.draggable = false;
-    img.src = page.url;
 
     const retryWrap = document.createElement("div");
     retryWrap.className = "mg-page-retry";
@@ -270,26 +277,39 @@
       e.stopPropagation();
       retryCount += 1;
       retryWrap.hidden = true;
+      figure.classList.remove("is-error");
       figure.classList.add("is-loading");
       const sep = page.url.includes("?") ? "&" : "?";
       img.src = `${page.url}${sep}retry=${retryCount}`;
     });
     retryWrap.append(retryText, retryBtn);
 
-    figure.classList.add("is-loading");
-    img.addEventListener("load", () => {
-      figure.classList.remove("is-loading");
+    const markLoaded = () => {
+      figure.classList.remove("is-loading", "is-error");
       retryWrap.hidden = true;
       if (!page.width && img.naturalWidth && img.naturalHeight) {
         figure.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
       }
-    });
-    img.addEventListener("error", () => {
+      if (typeof onLoad === "function") onLoad(img, figure);
+    };
+
+    const markErrored = () => {
       figure.classList.remove("is-loading");
+      figure.classList.add("is-error");
       retryWrap.hidden = false;
-    });
+      if (typeof onError === "function") onError(img, figure);
+    };
+
+    // Attach listeners BEFORE setting img.src so cached images never miss load/error.
+    figure.classList.add("is-loading");
+    img.addEventListener("load", markLoaded);
+    img.addEventListener("error", markErrored);
+    img.src = page.url;
 
     figure.append(img, retryWrap);
+    if (img.complete && img.naturalWidth > 0) {
+      figure.classList.remove("is-loading", "is-error");
+    }
     return figure;
   }
 
@@ -480,15 +500,22 @@
       const page = sheet[0];
       const slot = frameEl.querySelector(".mg-page-slot");
       const img = slot?.querySelector(".mg-page-img");
-      frameEl.classList.add("is-guided-ai");
       frameEl.classList.remove("is-tappan-anim");
       frameEl.classList.toggle("no-anim", instant);
 
       syncGuidedDotsAndMinimap(page);
 
       if (!viewportEl || !img || !img.naturalWidth || !img.naturalHeight) {
+        // Keep the loading spinner or error card centered instead of collapsing to (0,0).
+        frameEl.classList.remove("is-guided-ai");
+        frameEl.classList.toggle("is-guided-pending", !slot?.classList.contains("is-error"));
+        frameEl.style.width = "";
+        frameEl.style.height = "";
+        frameEl.style.transform = "";
         return;
       }
+      frameEl.classList.remove("is-guided-pending");
+      frameEl.classList.add("is-guided-ai");
       const vRect = viewportEl.getBoundingClientRect();
       const vw = vRect.width || viewportEl.clientWidth || window.innerWidth;
       const vh = vRect.height || viewportEl.clientHeight || window.innerHeight;
@@ -577,7 +604,7 @@
     }
 
     // Leave AI Guided View styling cleanly when off or when page has no AI panels.
-    frameEl.classList.remove("is-guided-ai", "no-anim", "is-fading");
+    frameEl.classList.remove("is-guided-ai", "is-guided-pending", "no-anim", "is-fading");
     frameEl.style.width = "";
     frameEl.style.height = "";
     frameEl.querySelectorAll(".mg-page-slot, .mg-page-img").forEach((el) => {
@@ -672,25 +699,34 @@
 
     frameEl.innerHTML = "";
     frameEl.classList.toggle("is-double", sheet.length > 1);
+    frameEl.classList.toggle("is-spread", sheet.length === 1 && Boolean(sheet[0].is_spread));
     frameEl.classList.toggle("is-rtl", prefs.direction === "rtl");
 
     if (aiGuided) {
       frameEl.classList.add("is-fading");
       rebuildMinimapForPage(sheet[0]);
+    } else {
+      frameEl.classList.remove("is-fading", "is-guided-pending");
     }
 
     sheet.forEach((page) => {
-      const slot = buildPageSlot(page, { eager: true });
-      if (aiGuided) {
-        const img = slot.querySelector(".mg-page-img");
-        if (img) {
-          const onReady = () => {
-            applyFrameTransform({ instant: true });
-            window.requestAnimationFrame(() => frameEl.classList.remove("is-fading"));
-          };
-          img.addEventListener("load", onReady, { once: true });
-        }
-      }
+      const slot = buildPageSlot(page, {
+        eager: true,
+        onLoad: aiGuided
+          ? () => {
+              applyFrameTransform({ instant: true });
+              window.requestAnimationFrame(() => frameEl.classList.remove("is-fading"));
+            }
+          : null,
+        onError: aiGuided
+          ? () => {
+              frameEl.classList.remove("is-guided-ai", "is-guided-pending", "is-fading");
+              frameEl.style.width = "";
+              frameEl.style.height = "";
+              frameEl.style.transform = "";
+            }
+          : null,
+      });
       frameEl.appendChild(slot);
     });
 
@@ -699,7 +735,7 @@
     if (aiGuided) {
       const img = frameEl.querySelector(".mg-page-img");
       if (img && img.complete && img.naturalWidth) {
-        frameEl.classList.remove("is-fading");
+        frameEl.classList.remove("is-fading", "is-guided-pending");
       }
     }
 
@@ -1282,7 +1318,14 @@
   if (modeChips) {
     modeChips.querySelectorAll("button").forEach((btn) => {
       btn.addEventListener("click", () => {
-        prefs.mode = btn.dataset.mode;
+        const chosenMode = btn.dataset.mode;
+        prefs.mode = chosenMode;
+        if (chosenMode === "double" && prefs.tapPan) {
+          prefs.tapPan = false;
+          showToast("Режим «Разворот» — плавный обход выключен");
+        } else if (chosenMode === "double" && !wideQuery.matches) {
+          showToast("Разворот доступен на широком экране или в альбомной ориентации");
+        }
         savePrefs();
         mountMode();
       });
