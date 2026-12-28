@@ -566,6 +566,7 @@ class MangaChapterItem:
     open_branches_count: int
     total_branches_count: int
     branches: list[MangaBranchItem]
+    selected_branch_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -600,7 +601,12 @@ def _chapter_href(slug_url: str, volume: str, number: str, branch_id: int | None
     return base
 
 
-def _build_manga_chapter_item(slug_url: str, chapter: Chapter) -> MangaChapterItem:
+def _build_manga_chapter_item(
+    slug_url: str,
+    chapter: Chapter,
+    *,
+    preferred_branch_id: int | None = None,
+) -> MangaChapterItem:
     branch_items: list[MangaBranchItem] = []
     for branch in chapter.branches:
         unlock = (
@@ -628,11 +634,17 @@ def _build_manga_chapter_item(slug_url: str, chapter: Chapter) -> MangaChapterIt
         unlock_label = unlocks[0] if unlocks else "Закрыта"
 
     # Never silently pick a translation when multiple open branches exist (CLAUDE.md rule):
-    # leave branch_id unset so the reader triggers MultipleTranslationsError -> choose_translation.
-    if len(open_branches) == 1 and len(branch_items) > 1:
-        href = open_branches[0].href
-    else:
-        href = _chapter_href(slug_url, chapter.volume, chapter.number)
+    # leave branch_id unset unless the reader already chose a branch that is open here,
+    # or only a single open branch exists among multiple branches.
+    selected_branch_id: int | None = None
+    if preferred_branch_id is not None:
+        matched = next((b for b in open_branches if b.branch_id == preferred_branch_id), None)
+        if matched is not None:
+            selected_branch_id = matched.branch_id
+    if selected_branch_id is None and len(open_branches) == 1 and len(branch_items) > 1:
+        selected_branch_id = open_branches[0].branch_id
+
+    href = _chapter_href(slug_url, chapter.volume, chapter.number, selected_branch_id)
 
     dates = [b.created_at for b in chapter.branches if b.created_at is not None]
     date_label = max(dates).strftime("%d.%m.%Y") if dates else None
@@ -648,13 +660,24 @@ def _build_manga_chapter_item(slug_url: str, chapter: Chapter) -> MangaChapterIt
         open_branches_count=len(open_branches),
         total_branches_count=len(branch_items),
         branches=branch_items,
+        selected_branch_id=selected_branch_id,
     )
 
 
-def _build_manga_volumes(slug_url: str, volumes: list[Volume]) -> list[MangaVolumeItem]:
+def _build_manga_volumes(
+    slug_url: str,
+    volumes: list[Volume],
+    *,
+    preferred_branch_id: int | None = None,
+) -> list[MangaVolumeItem]:
     result: list[MangaVolumeItem] = []
     for vol in volumes:
-        items = [_build_manga_chapter_item(slug_url, ch) for ch in vol.chapters]
+        items = [
+            _build_manga_chapter_item(
+                slug_url, ch, preferred_branch_id=preferred_branch_id
+            )
+            for ch in vol.chapters
+        ]
         open_count = sum(1 for item in items if item.is_open)
         result.append(
             MangaVolumeItem(
@@ -749,8 +772,24 @@ async def manga_title_page(
     continue_href: str | None = None
     continue_label: str | None = None
     if entry is not None and entry.last_read_volume and entry.last_read_number:
-        base = _chapter_href(title.slug_url, entry.last_read_volume, entry.last_read_number)
-        continue_href = f"{base}?page={entry.last_read_page}" if entry.last_read_page > 1 else base
+        matched_ch = next(
+            (
+                ch
+                for ch in all_chapters
+                if ch.volume == entry.last_read_volume and ch.number == entry.last_read_number
+            ),
+            None,
+        )
+        base = (
+            matched_ch.href
+            if matched_ch is not None
+            else _chapter_href(title.slug_url, entry.last_read_volume, entry.last_read_number)
+        )
+        if entry.last_read_page > 1:
+            sep = "&" if "?" in base else "?"
+            continue_href = f"{base}{sep}page={entry.last_read_page}"
+        else:
+            continue_href = base
         page_hint = f" · стр. {entry.last_read_page}" if entry.last_read_page > 1 else ""
         continue_label = f"Продолжить · Глава {entry.last_read_number}{page_hint}"
 
@@ -835,8 +874,12 @@ def _find_adjacent_open_chapters(
     volumes: list[Volume],
     current_volume: str,
     current_number: str,
+    *,
+    preferred_branch_id: int | None = None,
 ) -> tuple[MangaChapterItem | None, MangaChapterItem | None, list[MangaChapterItem]]:
-    vol_items = _build_manga_volumes(slug_url, volumes)
+    vol_items = _build_manga_volumes(
+        slug_url, volumes, preferred_branch_id=preferred_branch_id
+    )
     flat = [ch for vol in vol_items for ch in vol.chapters]
     idx = next(
         (
@@ -895,7 +938,11 @@ async def manga_chapter_reader(
         slug_url, volume, number, branch_id=branch_id
     )
     prev_ch, next_ch, flat_chapters = _find_adjacent_open_chapters(
-        title.slug_url, volumes, chapter.volume, chapter.number
+        title.slug_url,
+        volumes,
+        chapter.volume,
+        chapter.number,
+        preferred_branch_id=branch_id,
     )
     pages = _serialize_reader_pages(
         title.slug_url, chapter.volume, chapter.number, chapter.pages, branch_id=branch_id
@@ -903,7 +950,12 @@ async def manga_chapter_reader(
     webtoon = is_webtoon_type(title)
     main_name = title.rus_name or title.name
     next_data_url = (
-        _chapter_data_href(title.slug_url, next_ch.volume, next_ch.number)
+        _chapter_data_href(
+            title.slug_url,
+            next_ch.volume,
+            next_ch.number,
+            branch_id=next_ch.selected_branch_id,
+        )
         if next_ch is not None
         else ""
     )
@@ -966,7 +1018,11 @@ async def manga_chapter_data(
         slug_url, volume, number, branch_id=branch_id
     )
     _, next_ch, _ = _find_adjacent_open_chapters(
-        title.slug_url, volumes, chapter.volume, chapter.number
+        title.slug_url,
+        volumes,
+        chapter.volume,
+        chapter.number,
+        preferred_branch_id=branch_id,
     )
     pages = _serialize_reader_pages(
         title.slug_url, chapter.volume, chapter.number, chapter.pages, branch_id=branch_id
@@ -983,7 +1039,12 @@ async def manga_chapter_data(
                 f"Том {next_ch.volume} · Глава {next_ch.number}" if next_ch is not None else ""
             ),
             "next_data_url": (
-                _chapter_data_href(title.slug_url, next_ch.volume, next_ch.number)
+                _chapter_data_href(
+                    title.slug_url,
+                    next_ch.volume,
+                    next_ch.number,
+                    branch_id=next_ch.selected_branch_id,
+                )
                 if next_ch is not None
                 else ""
             ),

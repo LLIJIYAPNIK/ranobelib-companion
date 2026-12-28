@@ -322,3 +322,20 @@ def test_mangalib_error_shares_libsocial_handler() -> None:
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Тайтл не найден, проверьте ссылку"}
+
+
+def test_multiple_translations_logs_info_without_traceback(caplog) -> None:
+    import logging
+
+    exc = MultipleTranslationsError(
+        "221116--yeonae-ribyu", volume="1", number="65", branches=[_branch(1), _branch(2)]
+    )
+    with caplog.at_level(logging.INFO, logger="app.exceptions"):
+        response = _client_raising(exc).get("/raise")
+
+    assert response.status_code == 409
+    records = [r for r in caplog.records if r.name == "app.exceptions"]
+    assert len(records) == 1
+    assert records[0].levelno == logging.INFO
+    assert records[0].exc_info is None
+    assert "MultipleTranslationsError on GET /raise" in records[0].getMessage()
