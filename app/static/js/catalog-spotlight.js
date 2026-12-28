@@ -54,25 +54,45 @@
   // One fetch per title. A failed one is forgotten, so the next point retries it; a
   // «В библиотеку» flip makes the kept copy stale (catalog-library-toggle.js).
   const kept = new Map();
-  function details(slug) {
-    if (!kept.has(slug)) {
-      const request = fetch(`/titles/${encodeURIComponent(slug)}/lamp`).then((r) =>
-        r.ok ? r.text() : Promise.reject(new Error(String(r.status)))
-      );
-      request.catch(() => kept.delete(slug));
-      kept.set(slug, request);
+  const lampUrlOf = (el, slug) => el?.dataset.lampUrl || `/titles/${encodeURIComponent(slug)}/lamp`;
+  const hrefOf = (el, slug) => el?.dataset.href || `/titles/${encodeURIComponent(slug)}`;
+
+  function details(slug, lampUrl) {
+    const defaultUrl = `/titles/${encodeURIComponent(slug)}/lamp`;
+    const isCustom = Boolean(lampUrl && lampUrl !== defaultUrl);
+    const key = isCustom ? lampUrl : slug;
+    if (!kept.has(key)) {
+      const request = (
+        isCustom ? fetch(lampUrl) : fetch(`/titles/${encodeURIComponent(slug)}/lamp`)
+      ).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))));
+      request.catch(() => kept.delete(key));
+      if (isCustom) kept.set(key, request);
+      else kept.set(slug, request);
     }
-    return kept.get(slug);
+    return kept.get(key);
   }
   document.addEventListener("catalog:library", (event) => kept.delete(event.detail.slug));
+  document.addEventListener("catalog:library", (event) => {
+    const slug = event.detail.slug || "";
+    const raw = slug.includes(":") ? slug.slice(slug.indexOf(":") + 1) : slug;
+    if (raw) kept.delete(raw);
+    for (const k of [...kept.keys()]) {
+      if (
+        (raw && (k.includes(encodeURIComponent(raw)) || k.includes(raw))) ||
+        (slug && k.includes(slug))
+      ) {
+        kept.delete(k);
+      }
+    }
+  });
 
   const escapeHtml = (s) =>
     s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   // When the details don't come: the name, and the way to the title page.
-  const fallback = (slug, name) =>
+  const fallback = (href, name) =>
     `<div class="cg-lamp__body cg-lamp__body--missing"><h3 class="cg-lamp__name">${escapeHtml(name)}</h3>` +
     '<p class="cg-lamp__summary">Не удалось загрузить описание.</p>' +
-    `<div class="cg-lamp__actions"><a class="hm-go" href="/titles/${encodeURIComponent(slug)}"><span class="hm-go__label">Открыть тайтл</span></a></div></div>`;
+    `<div class="cg-lamp__actions"><a class="hm-go" href="${escapeHtml(href)}"><span class="hm-go__label">Открыть тайтл</span></a></div></div>`;
   const nameOf = (card) => card.querySelector(".catalog-card__title")?.textContent.trim() || "";
 
   // ---- The lamp ----
@@ -90,8 +110,9 @@
     card.classList.add("is-lit");
     litCard = card;
     const slug = card.dataset.slugUrl;
-    if (slug === lit) return;
-    lit = slug;
+    const url = lampUrlOf(card, slug);
+    if (url === lit) return;
+    lit = url;
     const cover = coverOf(card);
     glow(cover);
     lampArt(cover);
@@ -99,13 +120,13 @@
     inner.classList.add("is-out");
     let html;
     try {
-      html = await details(slug);
+      html = await details(slug, url);
     } catch {
-      html = fallback(slug, nameOf(card));
+      html = fallback(hrefOf(card, slug), nameOf(card));
     }
     const wait = Math.max(0, FADE_MS - (performance.now() - started));
     window.setTimeout(() => {
-      if (lit !== slug) return;
+      if (lit !== url) return;
       inner.innerHTML = html;
       inner.classList.remove("is-out");
     }, wait);
@@ -144,9 +165,10 @@
   page.append(sheet);
   let sheetFor = null;
 
-  async function openSheet(slug, name, opener) {
+  async function openSheet(slug, name, opener, el) {
     if (!window.bottomSheet) return false;
-    sheetFor = slug;
+    const url = lampUrlOf(el, slug);
+    sheetFor = url;
     sheet.innerHTML =
       '<div class="cg-lamp__body" aria-busy="true"><div class="cg-lamp__top">' +
       '<span class="ui-skeleton ui-skeleton--cover cg-lamp__cover"></span>' +
@@ -155,11 +177,11 @@
     window.bottomSheet.open({ title: "О тайтле", content: sheet, opener });
     let html;
     try {
-      html = await details(slug);
+      html = await details(slug, url);
     } catch {
-      html = fallback(slug, name);
+      html = fallback(hrefOf(el, slug), name);
     }
-    if (sheetFor === slug) sheet.innerHTML = html;
+    if (sheetFor === url) sheet.innerHTML = html;
     return true;
   }
 
@@ -170,7 +192,7 @@
     const card = link?.closest('[data-role="catalog-card"]');
     if (!card || !window.bottomSheet) return;
     event.preventDefault();
-    openSheet(card.dataset.slugUrl, nameOf(card), link);
+    openSheet(card.dataset.slugUrl, nameOf(card), link, card);
   });
 
   // ---- The strip (phones) ----
@@ -223,7 +245,7 @@
       event.preventDefault();
       const i = books.indexOf(book);
       if (i === mid) {
-        openSheet(book.dataset.slugUrl, book.dataset.name, book);
+        openSheet(book.dataset.slugUrl, book.dataset.name, book, book);
         return;
       }
       row.scrollTo({ left: book.offsetLeft + book.offsetWidth / 2 - row.clientWidth / 2, behavior: "smooth" });

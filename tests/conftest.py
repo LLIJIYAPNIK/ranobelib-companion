@@ -71,3 +71,20 @@ def _no_live_popular_titles(monkeypatch: pytest.MonkeyPatch) -> None:
         return []
 
     monkeypatch.setattr("app.api.home.popular_titles", no_popular)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_unified_extras(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent unrelated Ranobe catalog/suggest tests from hitting mangalib.me or
+    aniliberty.top over the network; unified catalog tests patch these explicitly."""
+
+    async def no_extra_cards(**_kwargs: object) -> tuple[list[object], bool]:
+        return [], False
+
+    async def no_extra_suggest(_query: str, _limit: int = 3) -> list[object]:
+        return []
+
+    monkeypatch.setattr("app.api.library.fetch_manga_unified_items", no_extra_cards)
+    monkeypatch.setattr("app.api.library.fetch_anime_unified_items", no_extra_cards)
+    monkeypatch.setattr("app.api.library.suggest_manga_items", no_extra_suggest)
+    monkeypatch.setattr("app.api.library.suggest_anime_items", no_extra_suggest)

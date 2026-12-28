@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
@@ -10,11 +11,13 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from psycopg import AsyncConnection
+from psycopg import Error as PsycopgError
 from ranobelib import RanobeLibError
 from ranobelib.models import Genre, Label
 
 from app.auth.dependencies import get_current_user, require_current_user
 from app.book_focus import BookFocus, book_focus
+from app.db.anime_library import anime_library_aliases
 from app.db.connection import connection, get_connection
 from app.db.library import (
     LibraryEntry,
@@ -26,6 +29,7 @@ from app.db.library import (
     remove_entry,
     set_default_translation_index,
 )
+from app.db.manga_progress import manga_library_slugs
 from app.db.user_titles import UserTitle, list_user_titles
 from app.db.users import User
 from app.reading_progress import reading_progress_percent
@@ -40,6 +44,15 @@ from app.services.catalog import (
     suggest_titles,
 )
 from app.services.client import open_client
+from app.services.unified_catalog import (
+    fetch_anime_unified_items,
+    fetch_manga_unified_items,
+    interleave_suggestions,
+    interleave_unified_items,
+    ranobe_title_to_unified,
+    suggest_anime_items,
+    suggest_manga_items,
+)
 from app.services.unified_library import enrich_ranobe_item, merge_unified_library_items
 from app.templating import templates
 
@@ -328,59 +341,120 @@ def _added_label(added_at: str, today: date) -> str:
     return label
 
 
+def _parse_int_list(values: list[str]) -> list[int]:
+    out: list[int] = []
+    for raw in values:
+        try:
+            out.append(int(raw))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _parse_non_negative_int(raw: str | None) -> int:
+    if raw is None or not raw.strip():
+        return 0
+    try:
+        val = int(raw.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Некорректное число глав") from exc
+    if val < 0:
+        raise HTTPException(status_code=422, detail="Число глав не может быть отрицательным")
+    return val
+
+
+async def _unified_library_sets(
+    user: User | None,
+) -> tuple[set[str] | None, set[str] | None, set[str] | None, int | None]:
+    """Return ``(ranobe_slugs, manga_slugs, anime_aliases, total_count)`` for ``user``."""
+    if user is None:
+        return None, None, None, None
+    ranobe_set = await _in_library(user)
+    if ranobe_set is None:
+        return None, None, None, None
+    manga_set: set[str] = set()
+    anime_set: set[str] = set()
+    try:
+        async with connection() as conn:
+            if hasattr(conn, "execute"):
+                manga_set = await manga_library_slugs(conn, user.id)
+                anime_set = await anime_library_aliases(conn, user.id)
+    except (PsycopgError, AttributeError, RuntimeError):
+        pass
+    total = len(ranobe_set) + len(manga_set) + len(anime_set)
+    return ranobe_set, manga_set, anime_set, total
+
+
 @catalog_router.get("", response_model=None)
 async def show_catalog(
     request: Request,
     user: Annotated[User | None, Depends(get_current_user)],
+    kind: str | None = None,
     query: str | None = None,
     sort: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
     countries: Annotated[list[int] | None, Query()] = None,
     tags: Annotated[list[int] | None, Query()] = None,
     statuses: Annotated[list[int] | None, Query()] = None,
-    min_chapters: Annotated[int, Query(ge=0)] = 0,
+    min_chapters: str | None = None,
     tag_name: str | None = None,
     section: str = DEFAULT_CATALOG_SECTION,
     page: Annotated[int, Query(ge=1)] = 1,
     random_empty: bool = False,
 ) -> Response:
-    """The catalog tab - unlike "Читаю", browsing it has never needed an account (see
-    the "Список читаемого скрыт" copy on library.html's locked state).
+    """Unified transparent catalog across Ranobe, Manga, and Anime.
 
-    `genres` (PR 31/38): a genre badge on the title page links here with a single id,
-    and the checkbox filter block on this page itself (PR 38) can send several - both
-    are the same repeated `?genres=5&genres=8` query param, matching
-    `Catalog.list_titles(genres=[...])`'s own parameter name. Their display names are
-    resolved from `list_genres()` (SDK >=0.7.0) rather than forwarded from the caller,
-    unlike PR 31's original `genre_name` workaround - there's a real endpoint for that
-    now. Several selected genres mean "any of them" (PR 228), not the SDK's AND - see
-    `list_catalog_titles()`.
-
-    `countries` (PR 85, checkboxes since PR 100): a title only ever has one country of
-    origin, but the *filter* still matches OR-style against several - same shape as
-    `genres` (a repeated `?countries=1&countries=2` param), with OR semantics straight
-    from `Catalog.list_titles(countries=[...])` (SDK >=0.9.0). Before PR 100
-    this was a single-select radio group and a single `country: int | None` SDK
-    parameter; garbage/non-numeric input now 422s the same way a garbage `genres` id
-    already did, rather than being silently swallowed.
-
-    `tags` (PR 86): same shape/semantics as `genres` (`Catalog.list_titles(tags=[...])`
-    is also AND, also a list), but there's no `Catalog.list_tags()` to resolve a display
-    name from just an id the way `list_genres()` does for genres - unlike PR 31's
-    original genre_name workaround, this one can't be retired yet. `tag_name` carries the
-    clicked tag's own already-known label (title.html already has it - it's the link's
-    own text) through to the hint chip; only meaningful for the single-tag case a badge
-    click produces today, so it's ignored if more than one tag id is present.
-
-    `statuses` / `min_chapters` (PR 303): the «Статус» and «Количество глав» groups,
-    straight through to `Catalog.list_titles(statuses=[...], min_chapters=...)` (SDK
-    >=0.12.0) - statuses match OR-style (a title has one status), like `countries`, and
-    their labels come from `list_statuses()`. `min_chapters=0` («Любое») is no filter.
-
-    `section` («Разделы»): with nothing asked (the editorial mode), which section the
-    catalog shows - see `_catalog_sections()`; an unknown one is the default. Once
-    anything is asked, the listing is exactly that and the section is left behind.
+    ``kind`` selects the view: ``all`` (default mixed wall + cross-source search and genre
+    mapping), ``ranobe``, ``manga``, or ``anime``. Legacy ``/manga`` and ``/anime`` routes
+    redirect here with ``kind=manga`` / ``kind=anime``.
     """
+    in_library, manga_in_library, anime_in_library, library_count = await _unified_library_sets(
+        user
+    )
+
+    if kind == "manga":
+        from app.api.manga import render_manga_catalog_view
+
+        qp = request.query_params
+        return await render_manga_catalog_view(
+            request,
+            user,
+            query=qp.get("query"),
+            sort=qp.get("sort"),
+            section=qp.get("section"),
+            genres=_parse_int_list(qp.getlist("genres")) or None,
+            countries=_parse_int_list(qp.getlist("countries")) or None,
+            statuses=_parse_int_list(qp.getlist("statuses")) or None,
+            min_chapters=qp.get("min_chapters"),
+            page=page,
+            random_empty=random_empty,
+            library_count=library_count,
+        )
+
+    if kind == "anime":
+        from app.api.anime import render_anime_catalog_view
+
+        qp = request.query_params
+        return await render_anime_catalog_view(
+            request,
+            user,
+            query=qp.get("query"),
+            sorting=qp.get("sorting"),
+            section=qp.get("section"),
+            genres=_parse_int_list(qp.getlist("genres")) or None,
+            types=qp.getlist("types") or None,
+            seasons=qp.getlist("seasons") or None,
+            age_ratings=qp.getlist("age_ratings") or None,
+            publish_statuses=qp.getlist("publish_statuses") or None,
+            production_statuses=qp.getlist("production_statuses") or None,
+            year_from=qp.get("year_from"),
+            year_to=qp.get("year_to"),
+            page=page,
+            random_empty=random_empty,
+            library_count=library_count,
+        )
+
+    min_chapters_int = _parse_non_negative_int(min_chapters)
     genres = genres or []
     countries = countries or []
     tags = tags or []
@@ -391,43 +465,27 @@ async def show_catalog(
     sort_picked = bool(sort)
     sort = sort or default_sort
     if sort == "random":
-        # PR 230: the no-JS path (catalog-random-redirect.js normally never lets the form
-        # submit sort=random) - same one-random-title redirect, not a reshuffled list.
         params = _catalog_filter_params(
-            query, genres, countries, tags, tag_name, statuses, min_chapters
+            query, genres, countries, tags, tag_name, statuses, min_chapters_int
         )
         return RedirectResponse(url=f"/catalog/random?{urlencode(params)}", status_code=303)
-    in_library = await _in_library(user)
-    # PR 294: the «Библиотека» switch item shows the library's size here too.
-    library_count = len(in_library) if in_library is not None else None
+
     all_genres = await list_genres()
     all_countries = await list_countries()
     all_statuses = await list_statuses()
-    editorial = _is_editorial(query, sort, genres, countries, tags, statuses, min_chapters)
+    editorial = _is_editorial(query, sort, genres, countries, tags, statuses, min_chapters_int)
     sections = _catalog_sections(all_statuses)
     current = next((s for s in sections if s.key == section), sections[0]) if editorial else None
-    # What is listed: the section's own cut, or exactly what was asked for.
     listed = {
         "sort": current.sort if current else sort,
         "statuses": list(current.statuses) if current else statuses,
-        "min_chapters": current.min_chapters if current else min_chapters,
+        "min_chapters": current.min_chapters if current else min_chapters_int,
     }
-    # Whether the sort on the toolbar is the visitor's own - picked, or a section's (a
-    # search from «Новое в каталоге» keeps its order). If not, a search typed into the
-    # toolbar leaves it out and goes by popularity (catalog-search-sort.js).
     sort_kept = sort_picked or (current is not None and current.key != DEFAULT_CATALOG_SECTION)
-    async with get_catalog() as catalog:
-        result = await list_catalog_titles(
-            catalog,
-            page=page,
-            query=query or None,
-            sort=listed["sort"],
-            genres=genres,
-            countries=countries,
-            tags=tags,
-            statuses=listed["statuses"],
-            min_chapters=listed["min_chapters"] or None,
-        )
+
+    has_ranobe_only_filters = bool(countries or tags or statuses or min_chapters_int)
+    catalog_kind = "ranobe" if (kind == "ranobe" or has_ranobe_only_filters) else "all"
+
     genre_names_by_id = {genre.id: genre.name for genre in all_genres}
     country_names_by_id = {c.id: c.name for c in all_countries}
     selected_tag_names = (
@@ -437,14 +495,59 @@ async def show_catalog(
     selected_country_names = [country_names_by_id.get(c, str(c)) for c in countries]
     status_labels_by_id = {s.id: s.label for s in all_statuses}
     selected_status_labels = [status_labels_by_id.get(s, str(s)) for s in statuses]
+
+    async def _fetch_ranobe():
+        async with get_catalog() as catalog:
+            return await list_catalog_titles(
+                catalog,
+                page=page,
+                query=query or None,
+                sort=listed["sort"],
+                genres=genres,
+                countries=countries,
+                tags=tags,
+                statuses=listed["statuses"],
+                min_chapters=listed["min_chapters"] or None,
+            )
+
+    if catalog_kind == "all":
+        result, (manga_cards, manga_next), (anime_cards, anime_next) = await asyncio.gather(
+            _fetch_ranobe(),
+            fetch_manga_unified_items(
+                page=page,
+                query=query or None,
+                sort=listed["sort"],
+                genre_names=selected_genre_names,
+                in_library=manga_in_library,
+            ),
+            fetch_anime_unified_items(
+                page=page,
+                query=query or None,
+                sort=listed["sort"],
+                genre_names=selected_genre_names,
+                in_library=anime_in_library,
+            ),
+        )
+        ranobe_cards = [ranobe_title_to_unified(t, in_library=in_library) for t in result.items]
+        items: list[object] = list(interleave_unified_items(ranobe_cards, manga_cards, anime_cards))
+        has_next_page = bool(result.has_next_page or manga_next or anime_next)
+        show_kind_badge = bool(manga_cards or anime_cards)
+    else:
+        result = await _fetch_ranobe()
+        items = [ranobe_title_to_unified(t, in_library=in_library) for t in result.items]
+        has_next_page = bool(result.has_next_page)
+        show_kind_badge = False
+
     return templates.TemplateResponse(
         request,
         "catalog.html",
         {
             "active_nav": "library",
             "active_tab": "catalog",
-            "items": result.items,
-            "has_next_page": result.has_next_page,
+            "catalog_kind": catalog_kind,
+            "show_kind_badge": show_kind_badge,
+            "items": items,
+            "has_next_page": has_next_page,
             "page": page,
             "sections": sections if editorial else [],
             "section": current,
@@ -459,12 +562,11 @@ async def show_catalog(
                 tags,
                 tag_name,
                 statuses,
-                min_chapters,
+                min_chapters_int,
             ),
-            # «Случайный тайтл»: one random title matching what was asked for.
             "random_params": urlencode(
                 _catalog_filter_params(
-                    query, genres, countries, tags, tag_name, statuses, min_chapters
+                    query, genres, countries, tags, tag_name, statuses, min_chapters_int
                 )
             ),
             "query": query,
@@ -480,14 +582,16 @@ async def show_catalog(
             "selected_country_names": selected_country_names,
             "all_statuses": all_statuses,
             "statuses": statuses,
-            "min_chapters": min_chapters,
+            "min_chapters": min_chapters_int,
             "min_chapters_options": CATALOG_MIN_CHAPTERS_OPTIONS,
             "tags": tags,
             "selected_tag_names": selected_tag_names,
             "tag_name": tag_name,
             "random_empty": random_empty,
             "editorial": editorial,
-            "criteria_chips": [] if editorial else _criteria_chips(
+            "criteria_chips": []
+            if editorial
+            else _criteria_chips(
                 query=query,
                 sort=sort,
                 default_sort=default_sort,
@@ -496,7 +600,7 @@ async def show_catalog(
                 tags=tags,
                 tag_name=tag_name,
                 statuses=statuses,
-                min_chapters=min_chapters,
+                min_chapters=min_chapters_int,
                 status_labels=selected_status_labels,
                 genre_names=selected_genre_names,
                 country_names=selected_country_names,
@@ -513,39 +617,45 @@ async def suggest_catalog_titles(
     query: str = "",
     limit: Annotated[int, Query(ge=1, le=10)] = 8,
 ) -> JSONResponse:
-    """Issue 394: what «Найти тайтл по названию» (search-suggest.js) offers under the
-    field as the visitor types - `suggest_titles()`, the catalog's own search, as JSON.
-    Each item is what a catalog card shows: the name (Russian first), the cover, «статус
-    · страна»; `alt_names` are the other names the query may have matched. `all_url` is
-    where Enter goes without a pick - the catalog for the same query."""
-    titles = await suggest_titles(query, limit)
-    items = []
+    """Issue 394 + Unified Search: live suggestions across Ranobe, Manga, and Anime."""
+    titles, manga_items, anime_items = await asyncio.gather(
+        suggest_titles(query, limit),
+        suggest_manga_items(query, min(3, limit)),
+        suggest_anime_items(query, min(3, limit)),
+    )
+    has_other_kinds = bool(manga_items or anime_items)
+    ranobe_items = []
     for title in titles:
         name = title.rus_name or title.name
         facts = [
             title.status.label if title.status else None,
             title.country.name if title.country else None,
         ]
-        items.append(
-            {
-                "slug_url": title.slug_url,
-                "url": f"/titles/{title.slug_url}",
-                "name": name,
-                "alt_names": list(
-                    dict.fromkeys(n for n in (title.eng_name, title.name) if n and n != name)
-                ),
-                "cover": title.cover.thumbnail or title.cover.md or title.cover.default,
-                "meta": " · ".join(f for f in facts if f),
-            }
-        )
+        item_dict: dict[str, object] = {
+            "slug_url": title.slug_url,
+            "url": f"/titles/{title.slug_url}",
+            "name": name,
+            "alt_names": list(
+                dict.fromkeys(n for n in (title.eng_name, title.name) if n and n != name)
+            ),
+            "cover": title.cover.thumbnail or title.cover.md or title.cover.default,
+            "meta": " · ".join(f for f in facts if f),
+        }
+        if has_other_kinds:
+            item_dict["kind"] = "ranobe"
+            item_dict["kind_label"] = "Ранобэ"
+        ranobe_items.append(item_dict)
+    items = (
+        interleave_suggestions(ranobe_items, manga_items, anime_items, limit)
+        if has_other_kinds
+        else ranobe_items[:limit]
+    )
     return JSONResponse(
         {
             "query": query.strip(),
             "items": items,
             "all_url": f"/catalog?{urlencode({'query': query.strip()})}",
         },
-        # A retyped query in the same minute is answered by the browser; the server side
-        # is the SDK's own cache.
         headers={"Cache-Control": "private, max-age=60"},
     )
 
@@ -700,6 +810,7 @@ async def _in_library(user: User | None) -> set[str] | None:
 async def catalog_page_fragment(
     request: Request,
     user: Annotated[User | None, Depends(get_current_user)],
+    kind: str | None = None,
     query: str | None = None,
     sort: str | None = None,
     genres: Annotated[list[int] | None, Query()] = None,
@@ -709,27 +820,68 @@ async def catalog_page_fragment(
     min_chapters: Annotated[int, Query(ge=0)] = 0,
     page: Annotated[int, Query(ge=1)] = 1,
 ) -> Response:
-    """Just the card markup, no base.html - what catalog-scroll.js fetches and appends
-    as the visitor scrolls (see app/static/js/catalog-scroll.js). A section's cut comes
-    in as its plain sort / statuses / min_chapters, the way the page itself listed it."""
-    async with get_catalog() as catalog:
-        result = await list_catalog_titles(
-            catalog,
-            page=page,
-            query=query or None,
-            sort=sort or _default_sort(query),
-            genres=genres or [],
-            countries=countries or [],
-            tags=tags or [],
-            statuses=statuses or [],
-            min_chapters=min_chapters or None,
+    """Just the card markup, no base.html - what catalog-scroll.js fetches and appends."""
+    effective_sort = sort or _default_sort(query)
+    in_library, manga_in_library, anime_in_library, _ = await _unified_library_sets(user)
+    use_unified = kind != "ranobe" and not (countries or tags or statuses or min_chapters)
+
+    async def _fetch_ranobe():
+        async with get_catalog() as catalog:
+            return await list_catalog_titles(
+                catalog,
+                page=page,
+                query=query or None,
+                sort=effective_sort,
+                genres=genres or [],
+                countries=countries or [],
+                tags=tags or [],
+                statuses=statuses or [],
+                min_chapters=min_chapters or None,
+            )
+
+    if use_unified:
+        selected_genre_names: list[str] = []
+        if genres:
+            all_genres = await list_genres()
+            by_id = {g.id: g.name for g in all_genres}
+            selected_genre_names = [by_id[g] for g in genres if g in by_id]
+        result, (manga_cards, manga_next), (anime_cards, anime_next) = await asyncio.gather(
+            _fetch_ranobe(),
+            fetch_manga_unified_items(
+                page=page,
+                query=query or None,
+                sort=effective_sort,
+                genre_names=selected_genre_names,
+                in_library=manga_in_library,
+            ),
+            fetch_anime_unified_items(
+                page=page,
+                query=query or None,
+                sort=effective_sort,
+                genre_names=selected_genre_names,
+                in_library=anime_in_library,
+            ),
         )
+        ranobe_cards = [ranobe_title_to_unified(t, in_library=in_library) for t in result.items]
+        cards = list(interleave_unified_items(ranobe_cards, manga_cards, anime_cards))
+        has_next = bool(result.has_next_page or manga_next or anime_next)
+        show_kind_badge = bool(manga_cards or anime_cards)
+    else:
+        result = await _fetch_ranobe()
+        cards = [ranobe_title_to_unified(t, in_library=in_library) for t in result.items]
+        has_next = bool(result.has_next_page)
+        show_kind_badge = False
+
     response = templates.TemplateResponse(
         request,
         "_catalog_cards.html",
-        {"items": result.items, "in_library": await _in_library(user)},
+        {
+            "items": cards,
+            "in_library": in_library,
+            "show_kind_badge": show_kind_badge,
+        },
     )
-    response.headers["X-Has-Next-Page"] = "true" if result.has_next_page else "false"
+    response.headers["X-Has-Next-Page"] = "true" if has_next else "false"
     return response
 
 

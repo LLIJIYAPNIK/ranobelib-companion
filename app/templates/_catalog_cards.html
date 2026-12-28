@@ -1,51 +1,61 @@
-{# PR 251: grid card with its corner action - the same markup whether rendered into
-   catalog.html or appended by catalog-scroll.js.
-   PR 296: the card is CatalogCard variant="cinema" (CatalogCard.dc.html) - 2:3 cover;
-   title (2 lines) and one line of facts. No chapter count, update date or «+N главы»
-   badge: the catalog listing doesn't return them - in SDK 0.12.0 `chapter_count` and
-   `last_chapter_at` are filled in by `get_info()` only and stay None on
-   `list_titles()` items, and the API has no way to get them for a page
-   (ranobelib-python-sdk#74). One `get_info()` per card would be an N+1 per page,
-   so the lines are dropped from the catalog spec (PR 304), not worked around. What the
-   listing can't say - genres, chapters, the story - the lamp says for the one title
-   pointed at (catalog-spotlight.js, /titles/{slug}/lamp).
-   The facts are «статус · страна»: the listing's genres are empty, its status and
-   country are not.
-   PR 298: the one action on a card is «В библиотеку» / «В библиотеке» (+ / a check on
-   teal) - not a favorite. catalog-library-toggle.js adds or removes the title without
-   asking: a title from the catalog has no progress yet, nothing to lose. `in_library` is
-   the visitor's library (a set of slug_urls), none for a guest, who gets a login link.
-   On phones the card has no +: a tap opens the title's sheet, which has the button. #}
-{% macro library_toggle(slug_url, name) -%}
+{# Unified cinema 2:3 catalog cards supporting Ranobe, Manga, and Anime seamlessly.
+   Accepts either UnifiedCatalogCard objects (from /catalog & /catalog/page) or raw
+   ranobelib Title objects for backwards compatibility. #}
+{% macro library_toggle(slug_url, name, is_on=none, add_url=none, add_method="POST", remove_url=none, remove_method="POST") -%}
 {% set plus %}<svg class="catalog-lib__plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><svg class="catalog-lib__check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{% endset %}
-{% if in_library is not defined or in_library is none %}
+{% if is_on is none %}
 <a class="catalog-card__action" href="/login" aria-label="Войдите, чтобы добавить «{{ name }}» в библиотеку" title="Добавить в библиотеку"><span class="catalog-card__action-chip">{{ plus }}</span></a>
 {% else %}
-{% set on = slug_url in in_library %}
 <button
   type="button"
   class="catalog-card__action"
   data-role="catalog-library-toggle"
   data-slug-url="{{ slug_url }}"
   data-title-name="{{ name }}"
-  aria-pressed="{{ 'true' if on else 'false' }}"
-  aria-label="{{ ('«' ~ name ~ '» в библиотеке — убрать') if on else ('Добавить «' ~ name ~ '» в библиотеку') }}"
-  title="{{ 'В библиотеке — убрать' if on else 'Добавить в библиотеку' }}"
+  {%- if add_url %} data-add-url="{{ add_url }}" data-add-method="{{ add_method }}"{% endif %}
+  {%- if remove_url %} data-remove-url="{{ remove_url }}" data-remove-method="{{ remove_method }}"{% endif %}
+  aria-pressed="{{ 'true' if is_on else 'false' }}"
+  aria-label="{{ ('«' ~ name ~ '» в библиотеке — убрать') if is_on else ('Добавить «' ~ name ~ '» в библиотеку') }}"
+  title="{{ 'В библиотеке — убрать' if is_on else 'Добавить в библиотеку' }}"
 ><span class="catalog-card__action-chip">{{ plus }}</span></button>
 {% endif %}
 {%- endmacro %}
-{% macro card_facts(title) -%}
-{{ [title.status.label if title.status else none, title.country.name if title.country else none] | select | join(" · ") }}
-{%- endmacro %}
 {% for title in items %}
-{% set name = title.rus_name or title.name %}
-{% set cover = title.cover.default or title.cover.md or title.cover.thumbnail %}
-{% set facts = card_facts(title) %}
-<div class="catalog-card" data-role="catalog-card" data-slug-url="{{ title.slug_url }}">
-  <a class="catalog-card__link" href="/titles/{{ title.slug_url }}" title="{{ name }}" draggable="false">
+{% if title.kind is defined %}
+  {% set kind = title.kind %}
+  {% set kind_label = title.kind_label %}
+  {% set name = title.name %}
+  {% set cover = title.cover_url %}
+  {% set facts = title.facts %}
+  {% set href = title.href %}
+  {% set lamp_url = title.lamp_url %}
+  {% set slug_key = title.item_key %}
+  {% set is_on = title.in_library %}
+  {% set add_url = title.library_add_url %}
+  {% set add_method = title.library_add_method %}
+  {% set remove_url = title.library_remove_url %}
+  {% set remove_method = title.library_remove_method %}
+{% else %}
+  {% set kind = "ranobe" %}
+  {% set kind_label = "Ранобэ" %}
+  {% set name = title.rus_name or title.name %}
+  {% set cover = title.cover.default or title.cover.md or title.cover.thumbnail %}
+  {% set facts = [title.status.label if title.status else none, title.country.name if title.country else none] | select | join(" · ") %}
+  {% set href = "/titles/" ~ title.slug_url %}
+  {% set lamp_url = "/titles/" ~ title.slug_url ~ "/lamp" %}
+  {% set slug_key = title.slug_url %}
+  {% set is_on = (title.slug_url in in_library) if (in_library is defined and in_library is not none) else none %}
+  {% set add_url = none %}
+  {% set add_method = "POST" %}
+  {% set remove_url = none %}
+  {% set remove_method = "POST" %}
+{% endif %}
+<div class="catalog-card" data-role="catalog-card" data-slug-url="{{ slug_key }}"{% if kind != "ranobe" %} data-media-kind="{{ kind }}" data-href="{{ href }}" data-lamp-url="{{ lamp_url }}"{% endif %}>
+  <a class="catalog-card__link" href="{{ href }}" title="{{ name }}" draggable="false">
     <span class="catalog-card__media">
       <span class="catalog-card__cover">
         {% if cover %}<img class="catalog-card__img" src="{{ cover }}" alt="" loading="lazy" draggable="false">{% endif %}
+        {% if show_kind_badge %}<span class="lb-kind lb-kind--{{ kind }}">{{ kind_label }}</span>{% endif %}
       </span>
     </span>
     <span class="catalog-card__body">
@@ -53,6 +63,6 @@
       {% if facts %}<span class="catalog-card__meta">{{ facts }}</span>{% endif %}
     </span>
   </a>
-  {{ library_toggle(title.slug_url, name) }}
+  {{ library_toggle(slug_key, name, is_on=is_on, add_url=add_url, add_method=add_method, remove_url=remove_url, remove_method=remove_method) }}
 </div>
 {% endfor %}

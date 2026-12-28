@@ -266,7 +266,7 @@ def _catalog_href(
     if page is not None and page > 1:
         params.append(("page", str(page)))
     qs = urlencode(params)
-    return f"/manga?{qs}" if qs else "/manga"
+    return f"/catalog?kind=manga&{qs}" if qs else "/catalog?kind=manga"
 
 
 def _build_criteria_chips(
@@ -336,19 +336,20 @@ def _cards_query_string(filters: _NormalizedFilters) -> str:
     return urlencode(params)
 
 
-@router.get("")
-async def manga_catalog(
+async def render_manga_catalog_view(
     request: Request,
-    user: Annotated[User | None, Depends(get_current_user)],
+    user: User | None,
+    *,
     query: str | None = None,
     sort: str | None = None,
     section: str | None = None,
-    genres: Annotated[list[int] | None, Query()] = None,
-    countries: Annotated[list[int] | None, Query()] = None,
-    statuses: Annotated[list[int] | None, Query()] = None,
+    genres: list[int] | None = None,
+    countries: list[int] | None = None,
+    statuses: list[int] | None = None,
     min_chapters: str | None = None,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: int = 1,
     random_empty: bool = False,
+    library_count: int | None = None,
 ) -> HTMLResponse:
     refs = await get_manga_catalog_references()
     filters = _normalize_filters(
@@ -375,11 +376,11 @@ async def manga_catalog(
         min_chapters=filters.min_chapters,
     )
     in_library: set[str] | None = None
-    library_count: int | None = None
     if user is not None:
         async with connection() as conn:
             in_library = await manga_library_slugs(conn, user.id)
-        library_count = len(in_library)
+        if library_count is None:
+            library_count = len(in_library)
     items = [_to_card(t) for t in page_data.items]
     genre_links = {
         g.id: (
@@ -415,8 +416,9 @@ async def manga_catalog(
         request,
         "manga/catalog.html",
         {
-            "active_nav": "manga",
+            "active_nav": "library",
             "active_tab": "catalog",
+            "catalog_kind": "manga",
             "library_count": library_count,
             "in_library": in_library,
             "editorial": editorial,
@@ -440,6 +442,14 @@ async def manga_catalog(
             "random_empty": random_empty,
         },
     )
+
+
+@router.get("")
+async def manga_catalog(request: Request) -> RedirectResponse:
+    """Redirect legacy /manga catalog entry into the unified /catalog?kind=manga."""
+    rest = [(k, v) for k, v in request.query_params.multi_items() if k != "kind"]
+    qs = urlencode([("kind", "manga"), *rest])
+    return RedirectResponse(f"/catalog?{qs}", status_code=302)
 
 
 @router.get("/cards")
@@ -865,8 +875,8 @@ async def manga_title_page(
         request,
         "manga/title.html",
         {
-            "active_nav": "manga",
-            "strip_back_href": "/manga",
+            "active_nav": "library",
+            "strip_back_href": "/catalog?kind=manga",
             "title": title,
             "main_name": main_name,
             "sub_name": sub_name,
@@ -1081,7 +1091,7 @@ async def manga_chapter_reader(
         request,
         "manga/reader.html",
         {
-            "active_nav": "manga",
+            "active_nav": "library",
             "title": title,
             "main_name": main_name,
             "chapter": chapter,

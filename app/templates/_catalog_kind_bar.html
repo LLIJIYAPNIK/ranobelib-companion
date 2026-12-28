@@ -1,0 +1,22 @@
+{# Unified format switcher bar across /catalog (Все · Ранобэ · Манга · Аниме) + Schedule link. #}
+{% set cur_kind = catalog_kind | default("all") %}
+{% set q_val = (query if query is defined and query else (filters.query if filters is defined and filters.query else "")) | trim %}
+<nav class="cg-kinds" aria-label="Формат каталога" data-role="catalog-kind-bar" data-no-tab-swipe>
+  <div class="cg-kinds__pills">
+    {% for k, label in [("all", "Все"), ("ranobe", "Ранобэ"), ("manga", "Манга"), ("anime", "Аниме")] %}
+    {% set href_base = "/catalog" if k == "all" else ("/catalog?kind=" ~ k) %}
+    {% if q_val %}
+      {% set href = href_base ~ ("&" if "?" in href_base else "?") ~ "query=" ~ (q_val | urlencode) %}
+    {% else %}
+      {% set href = href_base %}
+    {% endif %}
+    <a class="cg-kinds__tab{% if cur_kind == k %} is-active{% endif %}" href="{{ href }}"{% if cur_kind == k %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </div>
+  {% if cur_kind in ("all", "anime") %}
+  <a class="cg-kinds__sched" href="/anime/schedule">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg>
+    <span>Расписание онгоингов</span>
+  </a>
+  {% endif %}
+</nav>

@@ -475,7 +475,7 @@ def _catalog_href(
     if page is not None and page > 1:
         params.append(("page", str(page)))
     qs = urlencode(params)
-    return f"/anime?{qs}" if qs else "/anime"
+    return f"/catalog?kind=anime&{qs}" if qs else "/catalog?kind=anime"
 
 
 def _build_criteria_chips(
@@ -560,23 +560,24 @@ def _build_criteria_chips(
     return chips
 
 
-@router.get("")
-async def anime_catalog(
+async def render_anime_catalog_view(
     request: Request,
-    user: Annotated[User | None, Depends(get_current_user)],
+    user: User | None,
+    *,
     query: str | None = None,
     sorting: str | None = None,
     section: str | None = None,
-    genres: Annotated[list[int] | None, Query()] = None,
-    types: Annotated[list[str] | None, Query()] = None,
-    seasons: Annotated[list[str] | None, Query()] = None,
-    age_ratings: Annotated[list[str] | None, Query()] = None,
-    publish_statuses: Annotated[list[str] | None, Query()] = None,
-    production_statuses: Annotated[list[str] | None, Query()] = None,
+    genres: list[int] | None = None,
+    types: list[str] | None = None,
+    seasons: list[str] | None = None,
+    age_ratings: list[str] | None = None,
+    publish_statuses: list[str] | None = None,
+    production_statuses: list[str] | None = None,
     year_from: str | None = None,
     year_to: str | None = None,
-    page: Annotated[int, Query(ge=1)] = 1,
+    page: int = 1,
     random_empty: bool = False,
+    library_count: int | None = None,
 ) -> HTMLResponse:
     refs = await get_catalog_references()
     filters = _normalize_filters(
@@ -640,14 +641,14 @@ async def anime_catalog(
         else ""
     )
     base_cards_query = _catalog_href(filters).partition("?")[2]
-    cards_query = (
-        "&".join(p for p in (base_cards_query, section_extra) if p)
-        if editorial
-        else base_cards_query
-    )
+    # Strip kind=anime from /anime/cards query string since /anime/cards is anime-only
+    cards_parts = [p for p in base_cards_query.split("&") if p and p != "kind=anime"]
+    if editorial and section_extra:
+        cards_parts.append(section_extra)
+    cards_query = "&".join(cards_parts)
     if page_data.has_next_page:
         if editorial and section_extra:
-            next_href: str | None = f"/anime?{section_extra}&page={page_data.page + 1}"
+            next_href: str | None = f"/catalog?kind=anime&{section_extra}&page={page_data.page + 1}"
         else:
             next_href = _catalog_href(filters, page=page_data.page + 1)
     else:
@@ -658,8 +659,10 @@ async def anime_catalog(
         request,
         "anime/catalog.html",
         {
-            "active_nav": "anime",
+            "active_nav": "library",
             "active_tab": "catalog",
+            "catalog_kind": "anime",
+            "library_count": library_count,
             "items": items,
             "in_library": in_library,
             "page": page_data.page,
@@ -680,6 +683,14 @@ async def anime_catalog(
             "random_empty": random_empty,
         },
     )
+
+
+@router.get("")
+async def anime_catalog(request: Request) -> RedirectResponse:
+    """Redirect legacy /anime catalog entry into the unified /catalog?kind=anime."""
+    rest = [(k, v) for k, v in request.query_params.multi_items() if k != "kind"]
+    qs = urlencode([("kind", "anime"), *rest])
+    return RedirectResponse(f"/catalog?{qs}", status_code=302)
 
 
 @router.get("/cards")
@@ -1013,7 +1024,7 @@ async def anime_schedule(
         request,
         "anime/schedule.html",
         {
-            "active_nav": "anime",
+            "active_nav": "library",
             "active_tab": "schedule",
             "now_tabs": now_tabs,
             "week_groups": week_groups,
@@ -1477,8 +1488,8 @@ async def anime_release_page(
         request,
         "anime/release.html",
         {
-            "active_nav": "anime",
-            "strip_back_href": "/anime",
+            "active_nav": "library",
+            "strip_back_href": "/catalog?kind=anime",
             "release": release,
             "cover_url": cover_url,
             "ambient_cover": bg_cover,

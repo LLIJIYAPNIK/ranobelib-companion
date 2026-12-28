@@ -110,6 +110,12 @@
       const name = document.createElement("span");
       name.className = "hm-suggest__name";
       name.append(marked(item.name, query));
+      if (item.kind_label) {
+        const badge = document.createElement("span");
+        badge.className = `hm-suggest__kind hm-suggest__kind--${item.kind || "ranobe"}`;
+        badge.textContent = item.kind_label;
+        name.append(badge);
+      }
       text.append(name);
 
       // When the query matched another of its names, that name says why it's here.

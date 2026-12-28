@@ -98,7 +98,7 @@ def test_anime_catalog_renders_cards_sidebar_active_and_filters() -> None:
 
     assert response.status_code == 200
     html = response.text
-    assert 'href="/anime" aria-current="page"' in html
+    assert 'href="/library" aria-current="page"' in html
     assert "Провожающая в последний путь Фрирен" in html
     assert "https://aniliberty.top/storage/posters/frieren.webp" in html
     assert 'href="/anime/sousou-no-frieren"' in html
@@ -227,7 +227,7 @@ def test_anime_schedule_renders_now_tabs_and_weekday_groups() -> None:
 
     assert response.status_code == 200
     html = response.text
-    assert 'href="/anime" aria-current="page"' in html
+    assert 'href="/library" aria-current="page"' in html
     assert "Вышедшая серия" in html
     assert "Серия 12 вышла" in html
     assert "Ожидаемая серия" in html
