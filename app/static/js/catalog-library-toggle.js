@@ -102,9 +102,8 @@
       key = `anime:${alias}`;
     } else {
       const slug = button.dataset.slugUrl;
-      url = wasOn
-        ? button.dataset.removeUrl || `/library/${encodeURIComponent(slug)}/remove`
-        : button.dataset.addUrl || `/library/${encodeURIComponent(slug)}/add`;
+      const customUrl = wasOn ? button.dataset.removeUrl : button.dataset.addUrl;
+      url = customUrl || `/library/${encodeURIComponent(slug)}/${wasOn ? "remove" : "add"}`;
       method = wasOn
         ? button.dataset.removeMethod || "POST"
         : button.dataset.addMethod || "POST";
