@@ -24051,6 +24051,7 @@ body.reader-page--offline-copy .reader-paragraph-more {
 /* --- The toolbar: the home's glass pills, on the page itself rather than a panel. --- */
 .hm--catalog.wn-catalog .catalog-toolbar {
   position: relative;
+  top: auto;
   z-index: 20;
   display: flex;
   flex-wrap: wrap;
@@ -37468,4 +37469,139 @@ body.mg-reader-page .main {
 
 .mg-comments__seg {
   align-self: flex-start;
+}
+
+/* ==========================================================================
+   Manga Webnovells Aurora Ink Redesign (catalog, Lamp title page, library)
+   Reuses ranobe .hm--catalog/.cg-*/.tp-* primitives; only manga-specific accents here.
+   ========================================================================== */
+
+.mg-lamp__guided,
+.mg-tp-guided {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--r-full);
+  background: var(--r-active-tint);
+  border: 1px solid rgb(61 214 195 / 35%);
+  color: var(--r-accent);
+  font: 700 12px/1.3 var(--font-ui);
+  margin: 0;
+}
+
+.mg-lamp__guided {
+  margin-top: 6px;
+}
+
+.mg-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.mg-more[hidden] {
+  display: none;
+}
+
+.mg-more__btn {
+  min-width: 180px;
+}
+
+.mg-tp-go--disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.mg-tp-dl {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.mg-tp-export-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.mg-tp .tp-tools {
+  flex-wrap: wrap;
+}
+
+.mg-tp-estimate {
+  align-self: flex-start;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: 600 13px/1.3 var(--font-ui);
+  cursor: pointer;
+}
+
+.mg-toc-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.mg-tp-row__wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.mg-tp-row__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mg-tp-check {
+  color: var(--r-accent);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.mg-tp-check[hidden] {
+  display: none;
+}
+
+.mg-tp-row--closed {
+  opacity: 0.6;
+  cursor: default;
+  pointer-events: none;
+}
+
+.mg-tp-row .mg-ch-branches {
+  margin: 0 0 8px 34px;
+}
+
+.mg-lib-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+}
+
+.mg-lib-card__go {
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+@media (max-width: 767px) {
+  .mg-lib-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mg-tp-row .mg-ch-branches {
+    margin-left: 24px;
+  }
 }

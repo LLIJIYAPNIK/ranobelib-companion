@@ -130,7 +130,10 @@
           const data = await res.json();
           const saved = Boolean(data.in_library);
           libBtn.classList.toggle("is-watched", saved);
+          libBtn.classList.toggle("tp-btn--on", saved);
           libBtn.setAttribute("aria-pressed", saved ? "true" : "false");
+          const icon = libBtn.querySelector("svg");
+          if (icon) icon.setAttribute("fill", saved ? "currentColor" : "none");
           if (libLabel) libLabel.textContent = saved ? "В библиотеке" : "В библиотеку";
         } finally {
           libBtn.disabled = false;

@@ -2,39 +2,39 @@
 {% block title %}Моя манга — RanobeLib Companion{% endblock %}
 {% block mobile_title %}Моя манга{% endblock %}
 {% block content %}
-{% set first_cover = items[0].cover_url if items else none %}
-<main class="hm hm--anime an-page mg-lib-page" data-role="manga-library-page">
+{# Personal manga library in Webnovells Aurora Ink visual language (matching library.html). #}
+{% set first_cover = (items | selectattr("cover_url") | map(attribute="cover_url") | first) if items else none %}
+<main class="hm hm--library library-tabs-content" data-role="manga-library-page">
   {% if first_cover %}<img class="hm-ambient" src="{{ first_cover }}" alt="" aria-hidden="true">{% endif %}
 
-  <header class="hm-head cg-head hm-rise">
-    <div class="an-head__title">
-      <h1 class="hm-title">Моя манга</h1>
-      {% if items %}
-      <span class="an-head__count hm-num">{{ items | length }}</span>
+  <header class="hm-head lb-head hm-rise">
+    <div class="lb-head__title">
+      <h1 class="hm-title" id="manga-library-title">Моя манга</h1>
+      {% if current_user and items %}
+      <span class="lb-head__count hm-num">{{ items | length }}</span>
       {% endif %}
     </div>
-    {% include "manga/_switch.html" %}
+    <div class="lb-head__side">
+      {% include "manga/_switch.html" %}
+    </div>
   </header>
 
   {% if not current_user %}
-  <section class="catalog-empty hm-panel hm-rise" style="--i: 1">
-    <h2 class="catalog-empty__title">Личная библиотека манги</h2>
-    <p class="catalog-empty__text">
-      <a class="hm-link" href="/login" data-role="auth-modal-trigger">Войдите</a> или
-      <a class="hm-link" href="/register" data-role="auth-modal-trigger">создайте аккаунт</a>,
-      чтобы сохранять мангу в библиотеку и синхронизировать страницу чтения между устройствами.
-    </p>
-    <a class="wn-btn wn-btn--primary" href="/manga">Перейти в каталог</a>
-  </section>
+  {% from "_locked_feature.html" import locked_feature %}
+  {% call locked_feature("Личная библиотека манги", "/manga", "Открыть каталог манги") %}
+  <a href="/login" data-role="auth-modal-trigger">Войдите</a> или
+  <a href="/register" data-role="auth-modal-trigger">создайте аккаунт</a>,
+  чтобы сохранять мангу в библиотеку и синхронизировать страницу чтения между устройствами.
+  {% endcall %}
   {% elif items %}
   <section class="mg-lib-grid hm-rise" style="--i: 1" aria-label="Сохранённая манга">
     {% for item in items %}
-    <article class="mg-lib-card hm-panel" data-role="manga-library-item" data-slug="{{ item.slug_url }}">
-      <a class="mg-lib-card__cover" href="/manga/{{ item.slug_url }}">
+    <article class="mg-lib-card" data-role="manga-library-item" data-slug="{{ item.slug_url }}">
+      <a class="hm-cover mg-lib-card__cover" href="/manga/{{ item.slug_url }}">
         {% if item.cover_url %}
         <img src="{{ item.cover_url }}" alt="" loading="lazy">
         {% else %}
-        <span class="an-card__placeholder" aria-hidden="true">{{ item.name }}</span>
+        <span class="tp-cover--none" aria-hidden="true"><b>{{ item.name }}</b></span>
         {% endif %}
       </a>
       <div class="mg-lib-card__body">
@@ -56,9 +56,12 @@
         {% endif %}
         <div class="mg-lib-card__actions">
           {% if item.continue_href %}
-          <a class="wn-btn wn-btn--primary" href="{{ item.continue_href }}">Продолжить</a>
+          <a class="hm-go mg-lib-card__go" href="{{ item.continue_href }}">
+            <span class="hm-go__label">Продолжить</span>
+            <svg class="hm-go__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </a>
           {% else %}
-          <a class="wn-btn wn-btn--primary" href="/manga/{{ item.slug_url }}">Открыть</a>
+          <a class="ui-btn ui-btn--sm" href="/manga/{{ item.slug_url }}">Открыть</a>
           {% endif %}
         </div>
       </div>
@@ -66,11 +69,10 @@
     {% endfor %}
   </section>
   {% else %}
-  <section class="catalog-empty hm-panel hm-rise" style="--i: 1">
-    <h2 class="catalog-empty__title">Пока пусто</h2>
-    <p class="catalog-empty__text">Нажмите «В библиотеку» на странице любой манги, чтобы она появилась здесь.</p>
-    <a class="wn-btn wn-btn--primary" href="/manga">Открыть каталог манги</a>
-  </section>
+  <p class="lb-empty hm-panel hm-rise" style="--i: 1">
+    Пока пусто. <a class="hm-link" href="/manga">Открыть каталог манги</a> и добавить первый тайтл.
+  </p>
   {% endif %}
 </main>
+<script src="{{ static_url('js/library-switch.js') }}" defer></script>
 {% endblock %}
