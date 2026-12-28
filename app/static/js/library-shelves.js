@@ -284,7 +284,7 @@
     all: "Пока пусто.",
     reading: "Сейчас нет начатых тайтлов: откройте главу или серию — тайтл встанет на эту полку.",
     new: "Все тайтлы в библиотеке уже начаты.",
-    done: "Завершённых тайтлов пока нет.",
+    done: "Дочитанных тайтлов пока нет.",
   };
 
   function render(restart = true) {
@@ -294,8 +294,14 @@
     none.hidden = visible.length > 0;
     if (!visible.length) {
       if (view.query) {
-        if (view.tab === "all") none.textContent = `В ${KIND_NAMES[view.kind] || "библиотеке"} нет «${view.query}».`;
-        else none.textContent = `На полке «${tabName(view.tab)}» нет «${view.query}».`;
+        if (view.tab === "all") {
+          none.textContent =
+            view.kind === "all"
+              ? `В библиотеке нет «${view.query}».`
+              : `В ${KIND_NAMES[view.kind] || "библиотеке"} нет «${view.query}».`;
+        } else {
+          none.textContent = `На полке «${tabName(view.tab)}» нет «${view.query}».`;
+        }
       } else if (view.kind !== "all" && view.tab === "all") {
         none.textContent = `В разделе «${KIND_NAMES[view.kind]}» пока ничего не добавлено.`;
       } else {

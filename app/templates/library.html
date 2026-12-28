@@ -96,7 +96,7 @@ data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-media-ki
     {% elif item.shelf == "new" %}{{ start_button(book, href, "Начать читать") }}
     {% else %}{{ start_button(book, href, "Перечитать", "с первой главы") }}{% endif %}
     <a class="hm-link" href="{{ href }}">О тайтле</a>
-    <div class="lb-panel__more">{{ actions_menu(entry.slug_url, name, href=href, toc_href=toc_href) }}</div>
+    <div class="lb-panel__more">{{ actions_menu(entry.slug_url, name, href=href, toc_href=toc_href, kind=kind) }}</div>
   </div>
 </article>
 {%- endmacro %}

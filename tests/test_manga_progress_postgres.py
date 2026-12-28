@@ -150,7 +150,10 @@ def test_manga_progress_auto_resumes_page_and_library_view(signed_in_client: Tes
     assert rd.status_code == 200
     assert 'data-initial-page="7"' in rd.text
 
-    with patch("app.api.manga.get_manga_info", AsyncMock(return_value=title)):
+    with patch(
+        "app.services.unified_library.get_manga_info_and_toc",
+        AsyncMock(return_value=(title, vols)),
+    ):
         lib = signed_in_client.get("/manga/library")
     assert lib.status_code == 200
     assert "Человек-бензопила" in lib.text
