@@ -23,7 +23,7 @@
   data-next-data-url="{{ next_data_url }}"
   data-pages="{{ pages_json }}"
 >
-  {# --- Top HUD bar ------------------------------------------------------------------- #}
+  {# --- Top HUD bar (Aurora Ink reader-hud silhouette) -------------------------------- #}
   <header class="mg-hud mg-hud--top" data-role="mr-hud-top" role="toolbar" aria-label="Управление читалкой манги">
     <div class="mg-hud__group mg-hud__group--left">
       <a class="mg-hud__btn" href="{{ title_href }}" aria-label="Назад к манге" title="Назад к манге">
@@ -36,10 +36,12 @@
         aria-haspopup="dialog"
         aria-label="Список глав"
       >
-        <span class="mg-hud__title">{{ main_name }}</span>
-        <span class="mg-hud__sub hm-num" data-role="mr-chapter-label">
-          Том {{ chapter.volume }} · Глава {{ chapter.number }}{% if chapter.name %} — {{ chapter.name }}{% endif %}
+        <span class="mg-hud__chapter-line">
+          <span class="mg-hud__chapter-num hm-num" data-role="mr-chapter-label">Том {{ chapter.volume }} · Глава {{ chapter.number }}</span>
+          <span class="mg-hud__title">{% if chapter.name %}· {{ chapter.name }}{% else %}· {{ main_name }}{% endif %}</span>
+          <svg class="mg-hud__chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </span>
+        <span class="mg-hud__sub hm-num" data-role="mr-mobile-sub">{{ main_name }}</span>
       </button>
     </div>
 
@@ -49,21 +51,22 @@
         class="mg-hud__btn mg-hud__btn--pill"
         data-role="mr-tappan-quick"
         aria-pressed="false"
+        aria-label="{% if has_ai_panels %}Плавная манга{% else %}Tap-Pan{% endif %}"
         title="{% if has_ai_panels %}Плавная манга: обход реальных кадров (Z){% else %}Tap-Pan: чтение по зонам одним тапом (Z){% endif %}"
         hidden
       >
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><path d="M15 18h6M18 15v6"/></svg>
         <span>{% if has_ai_panels %}✨ Плавная{% else %}Tap-Pan{% endif %}</span>
       </button>
       <button
         type="button"
-        class="mg-hud__btn mg-hud__btn--pill"
+        class="mg-hud__btn mg-hud__btn--pill mg-hud__btn--desktop-only"
         data-role="mr-minimap-quick"
         aria-pressed="true"
         title="Миникарта страницы (M)"
         hidden
       >
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h9"/></svg>
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h9"/></svg>
         <span>Карта</span>
       </button>
       <button
@@ -71,24 +74,26 @@
         class="mg-hud__btn mg-hud__btn--pill"
         data-role="mr-autoscroll-quick"
         aria-pressed="false"
+        aria-label="Автоскролл ленты"
         title="Автоскролл ленты (Space)"
         hidden
       >
-        <svg class="mg-ico-play" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
-        <svg class="mg-ico-pause" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+        <svg class="mg-ico-play" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
+        <svg class="mg-ico-pause" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
         <span>Авто</span>
       </button>
       <button
         type="button"
-        class="mg-hud__btn mg-hud__btn--pill"
+        class="mg-hud__btn mg-hud__btn--comments"
         data-role="mr-comments-btn"
         aria-haspopup="dialog"
         aria-label="Комментарии"
         title="Комментарии к странице и главе (C)"
       >
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-        <span class="hm-num" data-role="mr-comments-badge">0</span>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        <span class="mg-hud__count hm-num" data-role="mr-comments-badge">0</span>
       </button>
+      <span class="mg-hud__sep" aria-hidden="true"></span>
       <button
         type="button"
         class="mg-hud__btn"
@@ -103,9 +108,8 @@
     </div>
   </header>
 
-  {# --- Floating status pills & toast ------------------------------------------------- #}
+  {# --- Floating toast & unified Guided View bar -------------------------------------- #}
   <div class="mg-reader__toast" data-role="mr-toast" role="status" aria-live="polite" hidden></div>
-  <div class="mg-reader__zone-pill hm-num" data-role="mr-zone-pill" hidden></div>
 
   {# --- Main reading canvas (filtered by night dim / warm paper) ---------------------- #}
   <main class="mg-stage" data-role="mr-stage" tabindex="-1">
@@ -116,7 +120,20 @@
     <div class="mg-paged" data-role="mr-paged" hidden>
       <div class="mg-paged__viewport" data-role="mr-viewport">
         <div class="mg-paged__frame" data-role="mr-frame"></div>
-        <div class="mg-panel-dots" data-role="mr-panel-dots" hidden></div>
+        <div class="mg-guided-bar" data-role="mr-guided-bar" hidden>
+          <span class="mg-guided-bar__label hm-num" data-role="mr-zone-pill" hidden></span>
+          <div class="mg-panel-dots" data-role="mr-panel-dots" hidden></div>
+          <button
+            type="button"
+            class="mg-guided-bar__overview"
+            data-role="mr-overview-quick"
+            aria-label="Показать всю страницу"
+            title="Вся страница (O)"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/></svg>
+          </button>
+        </div>
       </div>
       <aside class="mg-minimap" data-role="mr-minimap" aria-label="Миникарта страницы" hidden>
         <div class="mg-minimap__head">
@@ -128,7 +145,7 @@
           <svg class="mg-minimap__svg" data-role="mr-minimap-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none"></svg>
         </div>
         <div class="mg-minimap__chips" data-role="mr-minimap-chips"></div>
-        <button type="button" class="wn-btn wn-btn--secondary mg-minimap__overview" data-role="mr-overview-btn">
+        <button type="button" class="ui-btn ui-btn--sm mg-minimap__overview" data-role="mr-overview-btn">
           Вся страница (O)
         </button>
       </aside>
@@ -139,21 +156,21 @@
       </div>
     </div>
 
-    {# End-of-chapter card (shown at end of chapter or when seamless is off) #}
-    <section class="mg-end hm-panel" data-role="mr-end-card" aria-label="Конец главы" hidden>
-      <p class="mg-end__kicker">Глава {{ chapter.number }} завершена</p>
+    {# End-of-chapter card (Aurora Ink reader-end silhouette) #}
+    <section class="mg-end reader-end" data-role="mr-end-card" aria-label="Конец главы" hidden>
+      <span class="reader-end__kicker">Глава {{ chapter.number }} завершена</span>
       {% if next_chapter %}
-      <h2 class="mg-end__title">Далее — Том {{ next_chapter.volume }} · Глава {{ next_chapter.number }}</h2>
-      {% if next_chapter.name %}<p class="mg-end__sub">{{ next_chapter.name }}</p>{% endif %}
+      <b class="reader-end__title">Далее — Том {{ next_chapter.volume }} · Глава {{ next_chapter.number }}</b>
+      {% if next_chapter.name %}<span class="reader-end__name">{{ next_chapter.name }}</span>{% endif %}
       <div class="mg-end__actions">
-        <a class="wn-btn wn-btn--primary" href="{{ next_chapter.href }}" data-role="mr-end-next">Следующая глава →</a>
-        <a class="wn-btn wn-btn--secondary" href="{{ title_href }}">К оглавлению</a>
+        <a class="ui-btn ui-btn--primary ui-btn--lg ui-btn--block" href="{{ next_chapter.href }}" data-role="mr-end-next">Следующая глава</a>
+        <a class="reader-end__toc" href="{{ title_href }}">К оглавлению</a>
       </div>
       {% else %}
-      <h2 class="mg-end__title">{{ main_name }}</h2>
-      <p class="mg-end__sub">Это последняя доступная глава.</p>
+      <b class="reader-end__title">{{ main_name }}</b>
+      <span class="reader-end__meta">Это последняя доступная глава.</span>
       <div class="mg-end__actions">
-        <a class="wn-btn wn-btn--primary" href="{{ title_href }}">Вернуться к тайтлу</a>
+        <a class="ui-btn ui-btn--primary ui-btn--lg ui-btn--block" href="{{ title_href }}">Вернуться к тайтлу</a>
       </div>
       {% endif %}
     </section>
@@ -207,33 +224,33 @@
     </div>
   </footer>
 
-  {# --- Settings panel (desktop popover / mobile bottomSheet) ------------------------- #}
+  {# --- Settings panel (Aurora Ink popover on desktop / bottomSheet on mobile) -------- #}
   <div class="mg-popover" data-role="mr-popover" hidden>
     <div class="mg-settings" data-role="mr-settings-content">
       <div class="mg-set-group">
-        <p class="an-player__set-label">Режим чтения</p>
-        <div class="an-player__chips" data-role="mr-mode-chips">
-          <button type="button" class="an-player__chip" data-mode="auto">Авто</button>
-          <button type="button" class="an-player__chip" data-mode="webtoon">Лента</button>
-          <button type="button" class="an-player__chip" data-mode="paged">1 стр.</button>
-          <button type="button" class="an-player__chip" data-mode="double">Разворот</button>
+        <span class="mg-set-label">Режим чтения</span>
+        <div class="mg-seg" data-role="mr-mode-chips">
+          <button type="button" class="mg-seg__btn" data-mode="auto">Авто</button>
+          <button type="button" class="mg-seg__btn" data-mode="webtoon">Лента</button>
+          <button type="button" class="mg-seg__btn" data-mode="paged">1 стр.</button>
+          <button type="button" class="mg-seg__btn" data-mode="double">Разворот</button>
         </div>
       </div>
 
       <div class="mg-set-group" data-role="mr-dir-group">
-        <p class="an-player__set-label">Направление</p>
-        <div class="an-player__chips" data-role="mr-dir-chips">
-          <button type="button" class="an-player__chip" data-dir="rtl">Справа налево (Манга)</button>
-          <button type="button" class="an-player__chip" data-dir="ltr">Слева направо</button>
+        <span class="mg-set-label">Направление</span>
+        <div class="mg-seg" data-role="mr-dir-chips">
+          <button type="button" class="mg-seg__btn" data-dir="rtl">Справа налево</button>
+          <button type="button" class="mg-seg__btn" data-dir="ltr">Слева направо</button>
         </div>
       </div>
 
       <div class="mg-set-group">
-        <p class="an-player__set-label">Ширина / масштаб</p>
-        <div class="an-player__chips" data-role="mr-fit-chips">
-          <button type="button" class="an-player__chip" data-fit="width">По ширине</button>
-          <button type="button" class="an-player__chip" data-fit="height">По высоте</button>
-          <button type="button" class="an-player__chip" data-fit="medium">Средняя</button>
+        <span class="mg-set-label">Масштаб страницы</span>
+        <div class="mg-seg" data-role="mr-fit-chips">
+          <button type="button" class="mg-seg__btn" data-fit="width">По ширине</button>
+          <button type="button" class="mg-seg__btn" data-fit="height">По высоте</button>
+          <button type="button" class="mg-seg__btn" data-fit="medium">Средняя</button>
         </div>
       </div>
 
@@ -248,40 +265,40 @@
         </label>
       </div>
 
-      <div class="mg-set-group an-player__set-switches">
-        <label class="an-player__switch">
-          <span>{% if has_ai_panels %}Плавная манга (обход AI-кадров){% else %}Tap-Pan (обход кадров одним тапом){% endif %}</span>
-          <input type="checkbox" data-role="mr-tappan-toggle">
+      <div class="mg-set-switches">
+        <label class="ui-switch mg-switch-row">
+          <span>{% if has_ai_panels %}Плавная манга (AI-кадры){% else %}Tap-Pan (обход кадров){% endif %}</span>
+          <input type="checkbox" role="switch" data-role="mr-tappan-toggle">
         </label>
-        <label class="an-player__switch" data-role="mr-guided-opt">
+        <label class="ui-switch mg-switch-row" data-role="mr-guided-opt">
           <span>Затемнять фон вокруг кадра</span>
-          <input type="checkbox" data-role="mr-spotlight-toggle">
+          <input type="checkbox" role="switch" data-role="mr-spotlight-toggle">
         </label>
-        <label class="an-player__switch" data-role="mr-guided-opt">
-          <span>Показывать всю страницу перед 1-м кадром</span>
-          <input type="checkbox" data-role="mr-overview-first-toggle">
+        <label class="ui-switch mg-switch-row" data-role="mr-guided-opt">
+          <span>Вся страница перед 1-м кадром</span>
+          <input type="checkbox" role="switch" data-role="mr-overview-first-toggle">
         </label>
-        <label class="an-player__switch">
+        <label class="ui-switch mg-switch-row">
           <span>Тёплый оттенок («Мягкая бумага»)</span>
-          <input type="checkbox" data-role="mr-warm-toggle">
+          <input type="checkbox" role="switch" data-role="mr-warm-toggle">
         </label>
-        <label class="an-player__switch">
+        <label class="ui-switch mg-switch-row">
           <span>Бесшовная подгрузка следующей главы</span>
-          <input type="checkbox" data-role="mr-seamless-toggle">
+          <input type="checkbox" role="switch" data-role="mr-seamless-toggle">
         </label>
-        <label class="an-player__switch">
+        <label class="ui-switch mg-switch-row">
           <span>Зазор между страницами в ленте</span>
-          <input type="checkbox" data-role="mr-gap-toggle">
+          <input type="checkbox" role="switch" data-role="mr-gap-toggle">
         </label>
       </div>
 
       {% if export_formats %}
       <div class="mg-set-group">
-        <p class="an-player__set-label">Скачать эту главу</p>
-        <div class="an-player__chips">
+        <span class="mg-set-label">Скачать эту главу</span>
+        <div class="mg-seg">
           {% for fmt in export_formats %}
           <a
-            class="an-player__chip hm-num"
+            class="mg-seg__btn hm-num"
             href="/manga/{{ title.slug_url }}/chapters/{{ chapter.volume }}/{{ chapter.number }}/export?fmt={{ fmt }}{% if branch_id is not none %}&branch_id={{ branch_id }}{% endif %}"
             rel="nofollow"
           >↓ {{ fmt | upper }}</a>
