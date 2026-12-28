@@ -14,6 +14,7 @@ from mangalib import MangaLibError
 
 from app.config import get_settings
 from app.exceptions import build_error_response
+from app.jobs.manga_export_cache import get_cached_export, store_cached_export
 from app.services.exports import temp_export_path
 from app.services.manga_client import open_manga_client
 
@@ -35,6 +36,8 @@ class MangaExportJob:
     total: int = 0
     error: str | None = None
     result_path: Path | None = None
+    cached: bool = False
+    delete_after_serve: bool = True
     finished_at: float | None = None
     created_at: float = field(default_factory=time.monotonic)
 
@@ -88,18 +91,19 @@ def sweep_expired_manga_files() -> None:
     for job in _jobs.values():
         if job.result_path is not None and job.finished_at is not None:
             if now - job.finished_at >= ttl:
-                job.result_path.unlink(missing_ok=True)
+                if job.delete_after_serve:
+                    job.result_path.unlink(missing_ok=True)
                 job.result_path = None
 
 
-def consume_manga_job_file(job: MangaExportJob) -> Path | None:
-    """Detach and return the exported file path so it can be served once and deleted."""
+def consume_manga_job_file(job: MangaExportJob) -> tuple[Path, bool] | None:
+    """Detach and return ``(path, delete_after_serve)`` for the job's exported archive."""
     path = job.result_path
     if path is None or not path.exists():
         job.result_path = None
         return None
     job.result_path = None
-    return path
+    return path, job.delete_after_serve
 
 
 def start_manga_export_job(
@@ -109,6 +113,22 @@ def start_manga_export_job(
     translation_index: int | None = None,
 ) -> MangaExportJob:
     sweep_expired_manga_files()
+    cached_path = get_cached_export(slug_url, fmt, translation_index)
+    if cached_path is not None:
+        job = MangaExportJob(
+            id=str(uuid4()),
+            slug_url=slug_url,
+            fmt=fmt,
+            translation_index=translation_index,
+            status="done",
+            result_path=cached_path,
+            cached=True,
+            delete_after_serve=False,
+            finished_at=time.monotonic(),
+        )
+        _jobs[job.id] = job
+        return job
+
     settings = get_settings()
     if (
         _active_count >= settings.manga_export_max_concurrent
@@ -157,6 +177,14 @@ async def _run_manga_export(
     try:
         async with sem:
             _leave_waiting(job.id)
+            cached_path = get_cached_export(job.slug_url, job.fmt, translation_index)
+            if cached_path is not None:
+                job.result_path = cached_path
+                job.cached = True
+                job.delete_after_serve = False
+                job.finished_at = time.monotonic()
+                job.status = "done"
+                return
             _active_count += 1
             try:
                 job.status = "downloading"
@@ -177,7 +205,16 @@ async def _run_manga_export(
                         await lib.export(
                             chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
                         )
-                    job.result_path = Path(out_path)
+                    produced = Path(out_path)
+                    stored = store_cached_export(
+                        job.slug_url, job.fmt, translation_index, produced
+                    )
+                    if stored is not None:
+                        job.result_path = stored
+                        job.delete_after_serve = False
+                    else:
+                        job.result_path = produced
+                        job.delete_after_serve = True
                     job.finished_at = time.monotonic()
                     job.status = "done"
             finally:

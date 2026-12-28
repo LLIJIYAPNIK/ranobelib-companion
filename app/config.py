@@ -134,6 +134,9 @@ _DEFAULT_MANGA_CACHE_DIR = ".mangalib_cache"
 _DEFAULT_MANGA_CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours
 _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT = 1
 _DEFAULT_MANGA_EXPORT_MAX_QUEUED = 5
+_DEFAULT_MANGA_EXPORT_CACHE_DIR = ".mangalib_export_cache"
+_DEFAULT_MANGA_EXPORT_CACHE_TTL_SECONDS = 2 * 60 * 60  # 2 hours
+_DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 
 
 @dataclass(frozen=True)
@@ -167,6 +170,9 @@ class Settings:
     manga_cache_ttl: float = _DEFAULT_MANGA_CACHE_TTL_SECONDS
     manga_export_max_concurrent: int = _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT
     manga_export_max_queued: int = _DEFAULT_MANGA_EXPORT_MAX_QUEUED
+    manga_export_cache_dir: Path = Path(_DEFAULT_MANGA_EXPORT_CACHE_DIR)
+    manga_export_cache_ttl: float = _DEFAULT_MANGA_EXPORT_CACHE_TTL_SECONDS
+    manga_export_cache_max_bytes: int = _DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES
 
     @property
     def admin_enabled(self) -> bool:
@@ -269,6 +275,34 @@ def _positive_int_env(name: str, default: int) -> int:
     return value
 
 
+def _non_negative_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        logger.warning("%s=%r is not a non-negative whole number - using %d.", name, raw, default)
+        return default
+    return value
+
+
+def _non_negative_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return float(default)
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1.0
+    if value < 0:
+        logger.warning("%s=%r is not a non-negative number - using %g.", name, raw, default)
+        return float(default)
+    return value
+
+
 @lru_cache
 def get_settings() -> Settings:
     is_production = os.environ.get("ENVIRONMENT") == "production"
@@ -338,5 +372,14 @@ def get_settings() -> Settings:
         ),
         manga_export_max_queued=_positive_int_env(
             "MANGA_EXPORT_MAX_QUEUED", _DEFAULT_MANGA_EXPORT_MAX_QUEUED
+        ),
+        manga_export_cache_dir=Path(
+            os.environ.get("MANGA_EXPORT_CACHE_DIR", _DEFAULT_MANGA_EXPORT_CACHE_DIR)
+        ),
+        manga_export_cache_ttl=_non_negative_float_env(
+            "MANGA_EXPORT_CACHE_TTL_SECONDS", _DEFAULT_MANGA_EXPORT_CACHE_TTL_SECONDS
+        ),
+        manga_export_cache_max_bytes=_non_negative_int_env(
+            "MANGA_EXPORT_CACHE_MAX_BYTES", _DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES
         ),
     )
