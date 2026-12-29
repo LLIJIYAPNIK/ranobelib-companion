@@ -231,6 +231,43 @@ async def list_recent_manga_comments_by_user(
     return out
 
 
+async def latest_manga_comment_by_users(
+    conn: AsyncConnection, user_ids: list[int]
+) -> dict[int, RecentComment]:
+    """Batch version of ``list_recent_manga_comments_by_user(..., limit=1)``."""
+    if not user_ids:
+        return {}
+    cursor = await conn.execute(
+        "SELECT DISTINCT ON (user_id) user_id, id, body, created_at, slug_url, volume, "
+        "number, page_number "
+        "FROM manga_comments "
+        "WHERE user_id = ANY(%s) AND is_deleted = FALSE AND hidden_at IS NULL AND body <> '' "
+        "ORDER BY user_id, created_at DESC, id DESC",
+        (user_ids,),
+    )
+    rows = await cursor.fetchall()
+    out: dict[int, RecentComment] = {}
+    for row in rows:
+        base = (
+            f"/manga/{quote(row['slug_url'], safe='')}/chapters/"
+            f"{quote(str(row['volume']), safe='')}/{quote(str(row['number']), safe='')}"
+        )
+        page_num = int(row["page_number"] or 0)
+        href = f"{base}?page={page_num}" if page_num > 1 else base
+        out[int(row["user_id"])] = RecentComment(
+            id=row["id"],
+            body_excerpt=_feed_excerpt(row["body"]),
+            created_at=row["created_at"],
+            slug_url=row["slug_url"],
+            volume=row["volume"],
+            number=row["number"],
+            branch_id="",
+            media_kind="manga",
+            custom_url=href,
+        )
+    return out
+
+
 async def edit_manga_comment(
     conn: AsyncConnection,
     *,

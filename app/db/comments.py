@@ -473,6 +473,35 @@ async def list_recent_comments_by_user(
     ]
 
 
+async def latest_comment_by_users(
+    conn: AsyncConnection, user_ids: list[int]
+) -> dict[int, RecentComment]:
+    """Batch version of ``list_recent_comments_by_user(..., limit=1)`` across multiple users."""
+    if not user_ids:
+        return {}
+    cursor = await conn.execute(
+        "SELECT DISTINCT ON (user_id) user_id, id, body, created_at, slug_url, volume, "
+        "number, branch_id "
+        "FROM comments "
+        "WHERE user_id = ANY(%s) AND is_deleted = 0 AND hidden_at IS NULL "
+        "ORDER BY user_id, created_at DESC, id DESC",
+        (user_ids,),
+    )
+    rows = await cursor.fetchall()
+    return {
+        int(row["user_id"]): RecentComment(
+            id=row["id"],
+            body_excerpt=_feed_excerpt(row["body"]),
+            created_at=row["created_at"],
+            slug_url=row["slug_url"],
+            volume=row["volume"],
+            number=row["number"],
+            branch_id=row["branch_id"],
+        )
+        for row in rows
+    }
+
+
 def _feed_excerpt(body: str) -> str:
     if len(body) <= _FEED_EXCERPT_LENGTH:
         return body
