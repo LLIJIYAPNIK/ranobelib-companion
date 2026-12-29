@@ -5,9 +5,64 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  lint:
+    name: Lint & JS syntax
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dev tools
+        run: uv sync --only-group dev --no-install-project
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check .
+
+      - name: Check JS syntax
+        run: |
+          for file in app/static/js/*.js; do
+            node --check "$file"
+          done
+
+  unit:
+    name: Unit tests (no DB)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --all-groups
+
+      - name: Run unit tests
+        run: uv run python -m tests.ci_shards run --suite unit -- -q
+
+  postgres:
+    name: Postgres tests (${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:16-alpine
@@ -15,13 +70,16 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: ranobelib_test
+          # Store ephemeral test data in tmpfs (RAM) for fast schema resets/migrations.
+          PGDATA: /var/lib/postgresql/pgdata
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --tmpfs /var/lib/postgresql/pgdata:rw,size=512m
+          --health-cmd "pg_isready -U postgres -d ranobelib_test"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
     env:
       # tests/db_reset.py's TEST_DATABASE_URL default already matches this service
       # container (localhost:5432/ranobelib_test) - set explicitly anyway so CI doesn't
@@ -41,8 +99,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups
 
-      - name: Lint
-        run: uv run ruff check .
+      - name: Tune ephemeral test Postgres
+        run: >-
+          uv run python -c "import os, psycopg;
+          conn = psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True);
+          conn.execute('ALTER DATABASE ranobelib_test SET synchronous_commit = off');
+          conn.close()"
 
-      - name: Test
-        run: uv run pytest
+      - name: Run Postgres shard ${{ matrix.shard }}/6
+        run: uv run python -m tests.ci_shards run --suite postgres --shard ${{ matrix.shard }} --shards 6 -- -q
