@@ -6,16 +6,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+import httpx
+from aniliberty import AniLibertyError
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
+from mangalib import MangaLibError
 from psycopg import AsyncConnection
+from psycopg import Error as PsycopgError
 from ranobelib import RanobeLibError
 
-from app.api.library import currently_reading_for_users
 from app.auth.dependencies import get_current_user, require_current_user
 from app.db.activity import (
+    VALID_MEDIA_KINDS,
     ChapterReadEvent,
     TitleDay,
     daily_active_seconds,
@@ -30,6 +35,7 @@ from app.db.activity import (
     site_top_titles,
     total_active_seconds_today,
 )
+from app.db.anime_comments import list_recent_anime_comments_by_user
 from app.db.comments import RecentComment, list_recent_comments_by_user
 from app.db.connection import connection, get_connection
 from app.db.downloads import (
@@ -38,12 +44,17 @@ from app.db.downloads import (
     list_download_history_today,
 )
 from app.db.friendships import FriendEntry, FriendUser, list_friends
+from app.db.manga_comments import list_recent_manga_comments_by_user
 from app.db.users import User, get_user_by_id
 from app.jobs.models import DownloadJob
 from app.jobs.store import list_active_jobs_for_user
 from app.queued_events import EVENT_ID_PATTERN, MAX_EVENT_AGE_MS, occurred_at
+from app.services.anime import get_release, poster_url
 from app.services.catalog import popular_titles
 from app.services.client import open_client
+from app.services.manga import cover_url as manga_cover_url
+from app.services.manga import get_manga_info
+from app.services.unified_library import MEDIA_KIND_LABELS, currently_active_for_users
 from app.templating import templates
 from app.timezones import day_start_utc, local_today, user_timezone
 
@@ -71,12 +82,29 @@ app/static/js/activity-heartbeat.js) - keeps a single request from inflating a u
 active-time stat past what one real interval could ever produce."""
 
 
+def parse_media_kind(kind: str | None) -> str | None:
+    """Normalize an optional ?kind= query parameter to a valid media_kind or None ('all')."""
+    if kind in VALID_MEDIA_KINDS:
+        return kind
+    return None
+
+
+def media_href(media_kind: str, slug_url: str) -> str:
+    if media_kind == "manga":
+        return f"/manga/{quote(slug_url, safe='')}"
+    if media_kind == "anime":
+        return f"/anime/{quote(slug_url, safe='')}"
+    return f"/titles/{slug_url}"
+
+
 @dataclass(frozen=True)
 class ReadToday:
     slug_url: str
     chapters_read: int
     name: str | None
     cover_url: str | None
+    media_kind: str = "ranobe"
+    href: str = ""
 
 
 @dataclass(frozen=True)
@@ -86,6 +114,7 @@ class ActivitySummary:
     active_time_label: str
     active_jobs: list[DownloadJob]
     downloads_today: list[DownloadHistoryEntry]
+    episodes_watched_today: int = 0
 
 
 async def build_activity_summary(user: User, conn: AsyncConnection) -> ActivitySummary:
@@ -96,7 +125,12 @@ async def build_activity_summary(user: User, conn: AsyncConnection) -> ActivityS
     read_today = await _read_today_items(user, conn, tz)
     return ActivitySummary(
         read_today=read_today,
-        chapters_read_today=sum(item.chapters_read for item in read_today),
+        chapters_read_today=sum(
+            item.chapters_read for item in read_today if item.media_kind != "anime"
+        ),
+        episodes_watched_today=sum(
+            item.chapters_read for item in read_today if item.media_kind == "anime"
+        ),
         active_time_label=_format_active_time(await total_active_seconds_today(conn, user.id, tz)),
         active_jobs=list_active_jobs_for_user(user.id),
         downloads_today=await list_download_history_today(conn, user.id, tz),
@@ -143,6 +177,9 @@ class ActivityEvent:
     sort_key: str
     slug_url: str = ""
     cover_url: str | None = None
+    media_kind: str = "ranobe"
+    kind_label: str = "Ранобэ"
+    title_href: str = ""
 
 
 @dataclass(frozen=True)
@@ -178,15 +215,16 @@ class HourBar:
 
 @dataclass(frozen=True)
 class ReadingHours:
-    """How much this reader read in the month and when in the day: reading time by hour,
-    and the part of the day that holds most of it."""
+    """How much this reader read/watched in the month and when in the day: active time by
+    hour, and the part of the day that holds most of it."""
 
     time_label: str  # "12 ч 17 мин"
     chapters: int
     bars: list[HourBar]  # 24, from 0:00
-    part_label: str | None  # "вечером" - None with no reading time
-    part_share: int  # that part's share of the month's reading time, %
+    part_label: str | None  # "вечером" - None with no active time
+    part_share: int  # that part's share of the month's active time, %
     peak_label: str | None  # "21:00–22:00"
+    episodes: int = 0
 
 
 @dataclass(frozen=True)
@@ -196,11 +234,22 @@ class DayTitle:
     cover_url: str | None
     chapters: int
     time_label: str | None
+    media_kind: str = "ranobe"
+    kind_label: str = "Ранобэ"
+    href: str = ""
+
+    @property
+    def unit_label(self) -> str:
+        if not self.chapters:
+            return ""
+        if self.media_kind == "anime":
+            return f"{self.chapters} {_plural(self.chapters, 'серия', 'серии', 'серий')}"
+        return f"{self.chapters} {_plural(self.chapters, 'глава', 'главы', 'глав')}"
 
 
 @dataclass(frozen=True)
 class DayReading:
-    """What was read on one day of the calendar - shown under it when the day is picked."""
+    """What was read/watched on one day of the calendar - shown under it when picked."""
 
     day: date
     heading: str  # "Сегодня", "Вчера", "14 октября"
@@ -208,8 +257,11 @@ class DayReading:
     chapters: int
     time_label: str | None
     span_label: str | None  # when in the day: "09:12–14:05", "в 21:40"
-    continue_href: str | None  # today only: the last chapter opened
-    continue_number: str | None = None  # that chapter's number, for «Читать дальше · Глава N»
+    continue_href: str | None  # today only: the last chapter/episode opened
+    continue_number: str | None = None  # that chapter/episode's number
+    episodes: int = 0
+    continue_label: str = "Читать дальше"
+    continue_sub: str | None = None
 
 
 @dataclass(frozen=True)
@@ -217,7 +269,10 @@ class FriendReading:
     slug_url: str
     name: str
     cover_url: str | None
-    chapter_label: str | None  # "Том 2 · глава 54"
+    chapter_label: str | None  # "Том 2 · глава 54" or "Серия 7"
+    media_kind: str = "ranobe"
+    href: str = ""
+    verb: str = "Читает"
 
 
 @dataclass(frozen=True)
@@ -247,37 +302,43 @@ class PopularTitle:
     readers: int | None  # None for ranobelib.me's list, which has no reader counts
     chapters: int | None
     share: int  # readers against the first title's, 0-100 - the row's bar
+    media_kind: str = "ranobe"
+    href: str = ""
+    kind_label: str = "Ранобэ"
 
 
 @dataclass(frozen=True)
 class MonthReading:
-    """The month as a whole - what the card shows before a day is picked: its reading
-    days, chapters and time, and every title read in it, the most read first."""
+    """The month as a whole - what the card shows before a day is picked: its active
+    days, chapters/episodes and time, and every title touched in it, most active first."""
 
     heading: str  # "Октябрь", "Октябрь 2025" in another year
     reading_days: int
     chapters: int
     time_label: str | None
     titles: list[DayTitle]
+    episodes: int = 0
 
 
 @dataclass(frozen=True)
 class ReadingMonth:
     """One reader's month as the calendar shows it - on «Активность» and on the
-    profile: the month's grid, what was read on each reading day, the picked day."""
+    profile: the month's grid, what was read/watched on each active day, the picked day."""
 
     calendar: MonthCalendar
-    days: list[DayReading]  # every day of the month with reading, newest first
+    days: list[DayReading]  # every day of the month with activity, newest first
     selected: date | None  # None: the month's summary is shown
     selected_heading: str | None
     summary: MonthReading
     month_titles: dict[str, list[TitleDay]]
     month_end: date
-    # Each reading day's first cover (ISO day -> URL), newest day first: what the day's
+    # Each active day's first cover (ISO day -> URL), newest day first: what the day's
     # card is washed with.
     covers: dict[str, str]
-    time_label: str  # the month's reading time, "12 ч 17 мин"
-    chapters: int  # the month's chapters
+    time_label: str  # the month's active time, "12 ч 17 мин"
+    chapters: int  # the month's chapters (ranobe + manga)
+    episodes: int = 0  # the month's anime episodes
+    active_kind: str = "all"
 
 
 async def build_reading_month(
@@ -286,13 +347,14 @@ async def build_reading_month(
     month: date | None = None,
     day: date | None = None,
     *,
+    media_kind: str | None = None,
     titles: _TitleLookup | None = None,
     recent_reads: list[ChapterReadEvent] | None = None,
 ) -> ReadingMonth:
     """`month`/`day` clamped to the calendar's window (_MONTHS_BACK months back, the
     current one last), on the reader's own clock. A month asked for without a day opens
-    on its summary; with neither, today opens when it was read. `recent_reads` gives
-    today's card its «Читать дальше»; without it no day has one."""
+    on its summary; with neither, today opens when it was active. `recent_reads` gives
+    today's card its «Читать дальше» / «Смотреть дальше»; without it no day has one."""
     month_asked = month is not None and day is None
     tz = user_timezone(user.timezone)
     today = local_today(tz)
@@ -303,10 +365,18 @@ async def build_reading_month(
     month = min(max(month or this_month, first_month), this_month)
     month_end = _add_months(month, 1) - timedelta(days=1)
     titles = titles or _TitleLookup()
+    norm_kind = parse_media_kind(media_kind)
 
-    month_titles = await daily_title_activity(conn, user.id, month, month_end, tz)
+    month_titles = await daily_title_activity(
+        conn, user.id, month, month_end, tz, media_kind=norm_kind
+    )
+    filtered_recent = (
+        [e for e in (recent_reads or []) if norm_kind is None or e.media_kind == norm_kind]
+        if recent_reads
+        else []
+    )
     days = [
-        await _day_reading(date.fromisoformat(key), entries, titles, today, recent_reads or [], tz)
+        await _day_reading(date.fromisoformat(key), entries, titles, today, filtered_recent, tz)
         for key, entries in sorted(month_titles.items(), reverse=True)
     ]
     selected = None if month_asked else _selected_day(day, days, month, today)
@@ -326,50 +396,67 @@ async def build_reading_month(
         time_label=_format_duration(
             sum(t.seconds for entries in month_titles.values() for t in entries)
         ),
-        chapters=sum(t.chapters for entries in month_titles.values() for t in entries),
+        chapters=sum(
+            t.chapters
+            for entries in month_titles.values()
+            for t in entries
+            if t.media_kind != "anime"
+        ),
+        episodes=sum(
+            t.chapters
+            for entries in month_titles.values()
+            for t in entries
+            if t.media_kind == "anime"
+        ),
+        active_kind=norm_kind or "all",
     )
 
 
 @dataclass(frozen=True)
 class ActivityOverview:
-    """«Активность»: the reader's month as a calendar of reading days, what was read on
-    the picked day and when, how much and at what hours the month was read, friends'
-    reading and what people read on the site - composed from activity_events, the
-    friendships and the library, names and covers from the SDK."""
+    """«Активность»: the reader's month as a calendar of active days, what was read/watched on
+    the picked day and when, how much and at what hours the month was active, friends'
+    activity and what people read/watch on the site."""
 
     summary: ActivitySummary
     streak_days: int
     read_today: bool
     today_time_label: str | None
-    last_read_label: str | None  # the latest reading day, when it isn't today
+    last_read_label: str | None  # the latest active day, when it isn't today
     reading: ReadingMonth  # the calendar card, shared with the profile
     calendar: MonthCalendar
     hours: ReadingHours
-    days: list[DayReading]  # every day of the month with reading, newest first
+    days: list[DayReading]  # every day of the month with activity, newest first
     selected: date | None
     selected_heading: str | None
     friends: list[FriendActivity] | None  # None: the reader turned the block off
     friends_more: list[FriendBrief]  # active past the first few, most recent first
-    friends_idle: list[FriendBrief]  # no reading in _FRIEND_ACTIVE_DAYS days
+    friends_idle: list[FriendBrief]  # no activity in _FRIEND_ACTIVE_DAYS days
     friends_total: int
     popular: list[PopularTitle]
     popular_source: Literal["site", "ranobelib"] | None
     events: list[ActivityEvent]
+    active_kind: str = "all"
 
 
 async def build_activity_overview(
-    user: User, conn: AsyncConnection, month: date | None = None, day: date | None = None
+    user: User,
+    conn: AsyncConnection,
+    month: date | None = None,
+    day: date | None = None,
+    *,
+    media_kind: str | None = None,
 ) -> ActivityOverview:
     tz = user_timezone(user.timezone)
     today = local_today(tz)
+    norm_kind = parse_media_kind(media_kind)
 
     summary = await build_activity_summary(user, conn)
     titles = _TitleLookup()
     for item in summary.read_today:
-        titles.remember(item.slug_url, item.name, item.cover_url)
+        titles.remember(item.slug_url, item.name, item.cover_url, media_kind=item.media_kind)
 
-    # A reading day has a chapter opened or reading time logged (PR 323), here as on the
-    # profile's heatmap - the streak and the calendar's marks count the same days.
+    # An active day has a chapter/episode opened or active time logged across all formats.
     chapters_by_day = await daily_reading_activity(conn, user.id, tz=tz)
     seconds_by_day = await daily_active_seconds(conn, user.id, tz=tz)
     reading_days = {d for d, n in chapters_by_day.items() if n > 0} | {
@@ -380,11 +467,19 @@ async def build_activity_overview(
     recent_downloads = await list_download_history(conn, user.id, limit=_EVENTS_LIMIT)
 
     reading = await build_reading_month(
-        user, conn, month, day, titles=titles, recent_reads=recent_reads
+        user,
+        conn,
+        month,
+        day,
+        media_kind=norm_kind,
+        titles=titles,
+        recent_reads=recent_reads,
     )
     hours = _reading_hours(
         reading.month_titles,
-        await hourly_reading_seconds(conn, user.id, reading.calendar.month, reading.month_end, tz),
+        await hourly_reading_seconds(
+            conn, user.id, reading.calendar.month, reading.month_end, tz, media_kind=norm_kind
+        ),
     )
 
     last_reading_day = max(reading_days, default=None)
@@ -415,6 +510,7 @@ async def build_activity_overview(
         popular=popular,
         popular_source=popular_source,
         events=await _events(recent_reads, recent_downloads, titles, today, tz),
+        active_kind=norm_kind or "all",
     )
 
 
@@ -424,6 +520,7 @@ async def show_activity(
     user: Annotated[User | None, Depends(get_current_user)],
     month: Annotated[str | None, Query(pattern=MONTH_PATTERN)] = None,
     day: Annotated[str | None, Query(pattern=DAY_PATTERN)] = None,
+    kind: Annotated[Literal["all", "ranobe", "manga", "anime"] | None, Query()] = None,
 ) -> HTMLResponse:
     """Same locked-screen gate as /library and /downloads (PR 22): viewing the page
     itself doesn't require an account - build_activity_overview() (which resolves titles
@@ -432,13 +529,14 @@ async def show_activity(
     of the pool at all (see get_current_user()'s own docstring).
 
     `month` (YYYY-MM) picks the calendar's month, `day` (YYYY-MM-DD) the day shown under
-    it - what the calendar's arrows and days link to without JS (activity-calendar.js
-    switches days in place). Both are clamped to the calendar's own window."""
+    it, `kind` filters the calendar and hourly chart by media format."""
     overview = None
     if user is not None:
         picked_month, picked_day = parse_calendar_query(month, day)
         async with connection() as conn:
-            overview = await build_activity_overview(user, conn, picked_month, picked_day)
+            overview = await build_activity_overview(
+                user, conn, picked_month, picked_day, media_kind=parse_media_kind(kind)
+            )
     return templates.TemplateResponse(
         request,
         "activity.html",
@@ -478,9 +576,13 @@ def _month_calendar(
     first_month: date,
 ) -> MonthCalendar:
     """The month in whole Monday-to-Sunday weeks. A day's level is calendar_level() of its
-    chapters and seconds, as on the profile."""
+    chapters/episodes and seconds, as on the profile."""
     totals = {
-        key: (sum(t.chapters for t in entries), sum(t.seconds for t in entries))
+        key: (
+            sum(t.chapters for t in entries if t.media_kind != "anime"),
+            sum(t.chapters for t in entries if t.media_kind == "anime"),
+            sum(t.seconds for t in entries),
+        )
         for key, entries in month_titles.items()
     }
     read = set(totals)
@@ -488,13 +590,20 @@ def _month_calendar(
     current = month
     while current <= month_end:
         key = current.isoformat()
-        chapters, seconds = totals.get(key, (0, 0))
-        level = calendar_level(chapters, seconds) if key in read else 0
+        chapters, episodes, seconds = totals.get(key, (0, 0, 0))
+        level = calendar_level(chapters + episodes, seconds) if key in read else 0
         label = f"{current.day} {_MONTHS_GENITIVE[current.month - 1]}"
         if level:
-            label += f": {chapters} {_plural(chapters, 'глава', 'главы', 'глав')}"
+            parts: list[str] = []
+            if chapters or not episodes:
+                parts.append(f"{chapters} {_plural(chapters, 'глава', 'главы', 'глав')}")
+            if episodes:
+                parts.append(f"{episodes} {_plural(episodes, 'серия', 'серии', 'серий')}")
             if seconds:
-                label += f", {_minutes_label(seconds)}"
+                time_part = _minutes_label(seconds)
+                if time_part:
+                    parts.append(time_part)
+            label += ": " + ", ".join(parts)
         cells.append(
             CalendarCell(
                 day=current,
@@ -522,12 +631,11 @@ _DAY_PARTS = (("ночью", 0, 6), ("утром", 6, 12), ("днём", 12, 18),
 
 
 def _reading_hours(month_titles: dict[str, list[TitleDay]], hours: list[int]) -> ReadingHours:
-    """The month's reading time and chapters (the same days the calendar marks) and its
-    reading time by hour of the day. The total is the sum of the hours shown, so the bars
-    and the figure agree."""
+    """The month's active time and chapters/episodes (the same days the calendar marks) and
+    its active time by hour of the day."""
     total = sum(hours)
     peak = max(hours)
-    minutes = [-(-seconds // 60) for seconds in hours]  # any reading at all shows a bar
+    minutes = [-(-seconds // 60) for seconds in hours]  # any reading/watching shows a bar
     bars = [
         HourBar(
             hour=hour,
@@ -547,7 +655,18 @@ def _reading_hours(month_titles: dict[str, list[TitleDay]], hours: list[int]) ->
     peak_hour = hours.index(peak) if peak else None
     return ReadingHours(
         time_label=_format_duration(total),
-        chapters=sum(t.chapters for entries in month_titles.values() for t in entries),
+        chapters=sum(
+            t.chapters
+            for entries in month_titles.values()
+            for t in entries
+            if t.media_kind != "anime"
+        ),
+        episodes=sum(
+            t.chapters
+            for entries in month_titles.values()
+            for t in entries
+            if t.media_kind == "anime"
+        ),
         bars=bars,
         part_label=part_label,
         part_share=part_share,
@@ -555,6 +674,12 @@ def _reading_hours(month_titles: dict[str, list[TitleDay]], hours: list[int]) ->
             f"{peak_hour:02d}:00–{(peak_hour + 1) % 24:02d}:00" if peak_hour is not None else None
         ),
     )
+
+
+async def _lookup_title(titles: object, slug_url: str, media_kind: str) -> tuple[str, str | None]:
+    if hasattr(titles, "get_media"):
+        return await titles.get_media(media_kind, slug_url)  # type: ignore[attr-defined]
+    return await titles.get(slug_url)  # type: ignore[attr-defined]
 
 
 async def _day_reading(
@@ -567,7 +692,7 @@ async def _day_reading(
 ) -> DayReading:
     items = []
     for entry in entries:
-        name, cover_url = await titles.get(entry.slug_url)
+        name, cover_url = await _lookup_title(titles, entry.slug_url, entry.media_kind)
         items.append(
             DayTitle(
                 slug_url=entry.slug_url,
@@ -575,40 +700,62 @@ async def _day_reading(
                 cover_url=cover_url,
                 chapters=entry.chapters,
                 time_label=_minutes_label(entry.seconds),
+                media_kind=entry.media_kind,
+                kind_label=MEDIA_KIND_LABELS.get(entry.media_kind, "Ранобэ"),
+                href=media_href(entry.media_kind, entry.slug_url),
             )
         )
-    continue_href = continue_number = None
+    continue_href = continue_number = continue_sub = None
+    continue_label = "Читать дальше"
     if day == today and recent_reads:
         last = recent_reads[0]
-        if last.volume is not None and last.number is not None:
+        if last.media_kind == "anime" and last.number is not None:
+            continue_href = (
+                f"/anime/{quote(last.slug_url, safe='')}?episode={quote(last.number, safe='')}"
+            )
+            continue_number = last.number
+            continue_label = "Смотреть дальше"
+            continue_sub = f"Серия {last.number}"
+        elif last.media_kind == "manga" and last.volume is not None and last.number is not None:
+            continue_href = (
+                f"/manga/{quote(last.slug_url, safe='')}/chapters/"
+                f"{quote(last.volume, safe='')}/{quote(last.number, safe='')}"
+            )
+            continue_number = last.number
+            continue_sub = f"Глава {last.number}"
+        elif last.volume is not None and last.number is not None:
             continue_href = f"/titles/{last.slug_url}/chapters/{last.volume}/{last.number}"
             continue_number = last.number
+            continue_sub = f"Глава {last.number}"
     return DayReading(
         day=day,
         heading=_day_heading(day, today),
         titles=items,
-        chapters=sum(entry.chapters for entry in entries),
+        chapters=sum(entry.chapters for entry in entries if entry.media_kind != "anime"),
+        episodes=sum(entry.chapters for entry in entries if entry.media_kind == "anime"),
         time_label=_minutes_label(sum(entry.seconds for entry in entries)),
         span_label=_span_label(entries, tz),
         continue_href=continue_href,
         continue_number=continue_number,
+        continue_label=continue_label,
+        continue_sub=continue_sub,
     )
 
 
 async def _month_reading(
     month: date, month_titles: dict[str, list[TitleDay]], titles: _TitleLookup, today: date
 ) -> MonthReading:
-    per_title: dict[str, list[int]] = {}  # slug -> [chapters, seconds]
+    per_title: dict[tuple[str, str], list[int]] = {}  # (media_kind, slug) -> [units, seconds]
     for entries in month_titles.values():
         for entry in entries:
-            totals = per_title.setdefault(entry.slug_url, [0, 0])
+            totals = per_title.setdefault((entry.media_kind, entry.slug_url), [0, 0])
             totals[0] += entry.chapters
             totals[1] += entry.seconds
     items = []
-    for slug_url, (chapters, seconds) in sorted(
+    for (media_kind, slug_url), (chapters, seconds) in sorted(
         per_title.items(), key=lambda item: (-item[1][1], -item[1][0])
     ):
-        name, cover_url = await titles.get(slug_url)
+        name, cover_url = await _lookup_title(titles, slug_url, media_kind)
         items.append(
             DayTitle(
                 slug_url=slug_url,
@@ -616,13 +763,17 @@ async def _month_reading(
                 cover_url=cover_url,
                 chapters=chapters,
                 time_label=_minutes_label(seconds),
+                media_kind=media_kind,
+                kind_label=MEDIA_KIND_LABELS.get(media_kind, "Ранобэ"),
+                href=media_href(media_kind, slug_url),
             )
         )
     heading = _MONTHS_NOMINATIVE[month.month - 1]
     return MonthReading(
         heading=heading if month.year == today.year else f"{heading} {month.year}",
         reading_days=len(month_titles),
-        chapters=sum(totals[0] for totals in per_title.values()),
+        chapters=sum(totals[0] for (mk, _), totals in per_title.items() if mk != "anime"),
+        episodes=sum(totals[0] for (mk, _), totals in per_title.items() if mk == "anime"),
         time_label=_minutes_label(sum(totals[1] for totals in per_title.values())),
         titles=items,
     )
@@ -700,7 +851,7 @@ async def _friends_activity(
     ]
     idle = [entry for entry in friends if entry not in active]
     shown = active[:_FRIENDS_LIMIT]
-    reading_by_user = await currently_reading_for_users([entry.user.id for entry in shown], conn)
+    reading_by_user = await currently_active_for_users([entry.user.id for entry in shown], conn)
     comment_since = day_start_utc(today - timedelta(days=_FRIEND_COMMENT_DAYS - 1), tz)
     cards = []
     for entry in shown:
@@ -709,8 +860,14 @@ async def _friends_activity(
         reading = reading_by_user.get(entry.user.id)
         if friend is not None and not friend.show_currently_reading:
             reading = None
-        comments = await list_recent_comments_by_user(conn, entry.user.id, limit=1)
+        comments = list(await list_recent_comments_by_user(conn, entry.user.id, limit=1))
+        try:
+            comments.extend(await list_recent_manga_comments_by_user(conn, entry.user.id, limit=1))
+            comments.extend(await list_recent_anime_comments_by_user(conn, entry.user.id, limit=1))
+        except (PsycopgError, AttributeError):
+            pass
         recent = [c for c in comments if _parse_utc(c.created_at).isoformat() >= comment_since]
+        recent.sort(key=lambda c: _parse_utc(c.created_at).isoformat(), reverse=True)
         streak = reading_streak_days(
             await daily_reading_activity(conn, entry.user.id, tz=friend_tz), friend_tz
         )
@@ -734,15 +891,16 @@ async def _friends_activity(
 
 
 def _friend_reading(item: dict[str, object]) -> FriendReading:
-    entry = item["entry"]
-    volume = entry.last_read_volume  # type: ignore[attr-defined]
-    number = entry.last_read_number  # type: ignore[attr-defined]
-    slug_url = entry.slug_url  # type: ignore[attr-defined]
+    slug_url = str(item["slug_url"])
+    media_kind = str(item.get("kind", "ranobe"))
     return FriendReading(
         slug_url=slug_url,
         name=str(item["name"] or slug_url),
         cover_url=item["cover_url"],  # type: ignore[arg-type]
-        chapter_label=f"Том {volume} · глава {number}" if volume and number else None,
+        chapter_label=item.get("chapter_label"),  # type: ignore[arg-type]
+        media_kind=media_kind,
+        href=str(item.get("href") or media_href(media_kind, slug_url)),
+        verb=str(item.get("verb") or ("Смотрит" if media_kind == "anime" else "Читает")),
     )
 
 
@@ -756,15 +914,15 @@ def _ago(timestamp: str, today: date, tz: str) -> str:
 async def _popular(
     conn: AsyncConnection, titles: _TitleLookup, today: date, tz: str
 ) -> tuple[list[PopularTitle], Literal["site", "ranobelib"] | None]:
-    """What people on the site read this week, by how many of them opened a chapter;
-    ranobelib.me's most viewed while the site's own list is too short to mean much."""
+    """What people on the site read/watch this week, by how many of them opened a
+    chapter/episode; ranobelib.me's most viewed while the site's own list is too short."""
     since = day_start_utc(today - timedelta(days=_POPULAR_DAYS - 1), tz)
     rows = await site_top_titles(conn, since, _POPULAR_LIMIT)
     if len(rows) >= _POPULAR_MIN_SITE:
         top = rows[0].readers or 1
         items = []
         for rank, row in enumerate(rows, start=1):
-            name, cover_url = await titles.get(row.slug_url)
+            name, cover_url = await _lookup_title(titles, row.slug_url, row.media_kind)
             items.append(
                 PopularTitle(
                     rank=rank,
@@ -774,6 +932,9 @@ async def _popular(
                     readers=row.readers,
                     chapters=row.chapters,
                     share=round(row.readers * 100 / top),
+                    media_kind=row.media_kind,
+                    href=media_href(row.media_kind, row.slug_url),
+                    kind_label=MEDIA_KIND_LABELS.get(row.media_kind, "Ранобэ"),
                 )
             )
         return items, "site"
@@ -789,6 +950,9 @@ async def _popular(
             readers=None,
             chapters=None,
             share=0,
+            media_kind="ranobe",
+            href=f"/titles/{title.slug_url}",
+            kind_label=MEDIA_KIND_LABELS["ranobe"],
         )
         for rank, title in enumerate(viewed, start=1)
     ], "ranobelib"
@@ -800,6 +964,7 @@ async def heartbeat(
     conn: Annotated[AsyncConnection, Depends(get_connection)],
     slug_url: Annotated[str, Form()],
     seconds: Annotated[int, Form(gt=0, le=_MAX_HEARTBEAT_SECONDS)],
+    media_kind: Annotated[Literal["ranobe", "manga", "anime"], Form()] = "ranobe",
     event_id: Annotated[
         str | None, Form(min_length=8, max_length=64, pattern=EVENT_ID_PATTERN)
     ] = None,
@@ -808,34 +973,55 @@ async def heartbeat(
     """PR 332: a tick read offline arrives later from the device's queue (sync-queue.js)
     with its `event_id` - a resend of the same one is ignored - and `age_ms`, so its
     seconds land on the day they were read."""
-    await record_heartbeat(conn, user.id, slug_url, seconds, event_id, occurred_at(age_ms))
+    await record_heartbeat(
+        conn,
+        user.id,
+        slug_url,
+        seconds,
+        event_id,
+        occurred_at(age_ms),
+        media_kind=media_kind,
+    )
     return Response(status_code=204)
 
 
 async def _read_today_items(user: User, conn: AsyncConnection, tz: str) -> list[ReadToday]:
-    """Each read-today title's display name/cover, fetched fresh through the SDK - same
-    approach as `_library_items()` in app/api/library.py, for the same reason (avoid a
-    second cache of SDK response data, see CLAUDE.md, "Архитектура"). A title that's
-    gone/unreachable on ranobelib.me still shows up, just with its slug_url as a fallback
-    label and no cover.
-    """
+    """Each active-today title's display name/cover across Ranobe, Manga, and Anime,
+    fetched through the respective SDK."""
     items: list[ReadToday] = []
     for count in await list_chapters_read_today(conn, user.id, tz):
         name: str | None = None
         cover_url: str | None = None
-        try:
-            async with open_client(count.slug_url) as lib:
-                title = await lib.get_info()
-            name = title.rus_name or title.name
-            cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
-        except RanobeLibError:
-            pass
+        if count.media_kind == "manga":
+            try:
+                m_title = await get_manga_info(count.slug_url)
+                name = m_title.rus_name or m_title.name
+                cover_url = manga_cover_url(m_title)
+            except (MangaLibError, httpx.TransportError, RuntimeError):
+                pass
+        elif count.media_kind == "anime":
+            try:
+                release = await get_release(count.slug_url)
+                name = release.name.main
+                cover_url = poster_url(release.poster)
+            except (AniLibertyError, httpx.TransportError, RuntimeError):
+                pass
+        else:
+            try:
+                async with open_client(count.slug_url) as lib:
+                    title = await lib.get_info()
+                name = title.rus_name or title.name
+                cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
+            except (RanobeLibError, httpx.TransportError, RuntimeError):
+                pass
         items.append(
             ReadToday(
                 slug_url=count.slug_url,
                 chapters_read=count.chapters_read,
                 name=name,
                 cover_url=cover_url,
+                media_kind=count.media_kind,
+                href=media_href(count.media_kind, count.slug_url),
             )
         )
     return items
@@ -885,30 +1071,55 @@ def _event_time(timestamp: str, today: date, tz: str) -> str:
 
 
 class _TitleLookup:
-    """Each title's display name/cover (and table of contents, for chapter names)
-    resolved through the SDK at most once per page - the same lookup _read_today_items()
-    does, shared by the metric note and the event feed instead of repeated per event."""
+    """Each title's display name/cover across Ranobe, Manga, and Anime (and Ranobe TOC
+    for chapter names), resolved through the respective SDK at most once per page."""
 
     def __init__(self) -> None:
-        self._titles: dict[str, tuple[str, str | None]] = {}
+        self._titles: dict[tuple[str, str], tuple[str, str | None]] = {}
         self._chapter_names: dict[str, dict[tuple[str, str], str]] = {}
 
-    def remember(self, slug_url: str, name: str | None, cover_url: str | None) -> None:
-        self._titles[slug_url] = (name or slug_url, cover_url)
+    def remember(
+        self,
+        slug_url: str,
+        name: str | None,
+        cover_url: str | None,
+        *,
+        media_kind: str = "ranobe",
+    ) -> None:
+        self._titles[(media_kind, slug_url)] = (name or slug_url, cover_url)
 
     async def get(self, slug_url: str) -> tuple[str, str | None]:
-        if slug_url not in self._titles:
+        return await self.get_media("ranobe", slug_url)
+
+    async def get_media(self, media_kind: str, slug_url: str) -> tuple[str, str | None]:
+        key = (media_kind, slug_url)
+        if key not in self._titles:
             name: str | None = None
             cover_url: str | None = None
-            try:
-                async with open_client(slug_url) as lib:
-                    title = await lib.get_info()
-                name = title.rus_name or title.name
-                cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
-            except RanobeLibError:
-                pass
-            self.remember(slug_url, name, cover_url)
-        return self._titles[slug_url]
+            if media_kind == "manga":
+                try:
+                    m_title = await get_manga_info(slug_url)
+                    name = m_title.rus_name or m_title.name
+                    cover_url = manga_cover_url(m_title)
+                except (MangaLibError, httpx.TransportError, RuntimeError):
+                    pass
+            elif media_kind == "anime":
+                try:
+                    release = await get_release(slug_url)
+                    name = release.name.main
+                    cover_url = poster_url(release.poster)
+                except (AniLibertyError, httpx.TransportError, RuntimeError):
+                    pass
+            else:
+                try:
+                    async with open_client(slug_url) as lib:
+                        title = await lib.get_info()
+                    name = title.rus_name or title.name
+                    cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
+                except (RanobeLibError, httpx.TransportError, RuntimeError):
+                    pass
+            self.remember(slug_url, name, cover_url, media_kind=media_kind)
+        return self._titles[key]
 
     async def chapter_name(self, slug_url: str, volume: str, number: str) -> str | None:
         if slug_url not in self._chapter_names:
@@ -932,29 +1143,55 @@ async def _events(
     today: date,
     tz: str,
 ) -> list[ActivityEvent]:
-    """«Недавно»: the latest chapter reads and downloads, merged newest first."""
+    """«Недавно»: the latest chapter reads, episode watches and downloads, newest first."""
     events: list[ActivityEvent] = []
     for read in reads:
-        name, cover_url = await titles.get(read.slug_url)
-        sub = f"Том {read.volume}"
-        if read.volume is not None and read.number is not None:
-            chapter_name = await titles.chapter_name(read.slug_url, read.volume, read.number)
-            if chapter_name:
-                sub += f" · {chapter_name}"
+        name, cover_url = await _lookup_title(titles, read.slug_url, read.media_kind)
+        kind_label = MEDIA_KIND_LABELS.get(read.media_kind, "Ранобэ")
+        t_href = media_href(read.media_kind, read.slug_url)
+        if read.media_kind == "anime":
+            ep_num = read.number or "?"
+            title_text = f"Просмотрена серия {ep_num} · {name}"
+            sub = "Аниме"
+            href = (
+                f"/anime/{quote(read.slug_url, safe='')}?episode={quote(read.number, safe='')}"
+                if read.number
+                else t_href
+            )
+        elif read.media_kind == "manga":
+            title_text = f"Прочитана глава {read.number} · {name}"
+            sub = f"Манга · Том {read.volume}" if read.volume else "Манга"
+            href = (
+                f"/manga/{quote(read.slug_url, safe='')}/chapters/"
+                f"{quote(str(read.volume), safe='')}/{quote(str(read.number), safe='')}"
+                if read.volume is not None and read.number is not None
+                else t_href
+            )
+        else:
+            title_text = f"Прочитана глава {read.number} · {name}"
+            sub = f"Том {read.volume}"
+            if read.volume is not None and read.number is not None:
+                chapter_name = await titles.chapter_name(read.slug_url, read.volume, read.number)
+                if chapter_name:
+                    sub += f" · {chapter_name}"
+            href = f"/titles/{read.slug_url}/chapters/{read.volume}/{read.number}"
         events.append(
             ActivityEvent(
                 kind="read",
-                title=f"Прочитана глава {read.number} · {name}",
+                title=title_text,
                 sub=sub,
                 time_label=_event_time(read.created_at, today, tz),
-                href=f"/titles/{read.slug_url}/chapters/{read.volume}/{read.number}",
+                href=href,
                 sort_key=_parse_utc(read.created_at).isoformat(),
                 slug_url=read.slug_url,
                 cover_url=cover_url,
+                media_kind=read.media_kind,
+                kind_label=kind_label,
+                title_href=t_href,
             )
         )
     for entry in downloads:
-        name, cover_url = await titles.get(entry.slug_url)
+        name, cover_url = await _lookup_title(titles, entry.slug_url, "ranobe")
         fmt = entry.fmt.upper()
         count = entry.chapter_count
         chapters = f"{count} {_plural(count, 'глава', 'главы', 'глав')}" if count else fmt
@@ -975,6 +1212,9 @@ async def _events(
                 sort_key=_parse_utc(entry.finished_at).isoformat(),
                 slug_url=entry.slug_url,
                 cover_url=cover_url,
+                media_kind="ranobe",
+                kind_label=MEDIA_KIND_LABELS["ranobe"],
+                title_href=f"/titles/{entry.slug_url}",
             )
         )
     events.sort(key=lambda event: event.sort_key, reverse=True)

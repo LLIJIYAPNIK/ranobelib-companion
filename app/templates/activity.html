@@ -21,9 +21,9 @@
 #}
 {% from "home/_macros.html" import search_form %}
 {% from "_continue_reading_hero.html" import chapter_label %}
-{% from "_reading_month.html" import reading_month, month_art %}
-{% macro cover(slug, name, url, cls) -%}
-<a class="hm-cover {{ cls }}" href="/titles/{{ slug }}" tabindex="-1" aria-hidden="true">{% if url %}<img src="{{ url }}" alt="" loading="lazy">{% else %}<span class="ac-cover__letter">{{ name[:1] }}</span>{% endif %}</a>
+{% from "_reading_month.html" import reading_month, month_art, kind_filter_bar, episodes_word %}
+{% macro cover(href, name, url, cls) -%}
+<a class="hm-cover {{ cls }}" href="{{ href }}" tabindex="-1" aria-hidden="true">{% if url %}<img src="{{ url }}" alt="" loading="lazy">{% else %}<span class="ac-cover__letter">{{ name[:1] }}</span>{% endif %}</a>
 {%- endmacro %}
 {% macro avatar(user, cls) -%}
 <a class="{{ cls }}" href="/profile/{{ user.id }}" tabindex="-1" aria-hidden="true">{% if user.avatar_url %}<img class="avatar-img" src="{{ user.avatar_url }}" alt="">{% else %}{{ user.avatar_initials }}{% endif %}</a>
@@ -74,7 +74,7 @@
       </div>
       <p class="ac-finding" data-role="activity-finding">
         {% if overview.read_today %}
-        Сегодня {{ chapters(overview.summary.chapters_read_today) }}{% if overview.today_time_label %}, {{ overview.today_time_label }}{% endif %}
+        Сегодня {% if overview.summary.chapters_read_today or not overview.summary.episodes_watched_today %}{{ chapters(overview.summary.chapters_read_today) }}{% endif %}{% if overview.summary.chapters_read_today and overview.summary.episodes_watched_today %} и {% endif %}{% if overview.summary.episodes_watched_today %}{{ episodes_word(overview.summary.episodes_watched_today) }}{% endif %}{% if overview.today_time_label %}, {{ overview.today_time_label }}{% endif %}
         {% elif overview.streak_days %}
         Сегодня ещё не читали — откройте главу, чтобы не прервать <b class="hm-num">{{ days(overview.streak_days) }}</b> подряд
         {% elif overview.last_read_label %}
@@ -87,8 +87,12 @@
     {{ search_form() }}
   </header>
 
+  <div class="ac-kind-row hm-rise" style="--i: 1">
+    {{ kind_filter_bar(overview.reading, "/activity") }}
+  </div>
+
   {# --- День и месяц: the picked day's card, the calendar in glass at its side ------- #}
-  {{ reading_month(overview.reading, weekdays, "/activity", hours.time_label, hours.chapters, fallback_art=popular_art) }}
+  {{ reading_month(overview.reading, weekdays, "/activity", hours.time_label, hours.chapters, fallback_art=popular_art, total_episodes=hours.episodes) }}
 
   <div class="ac-grid">
     {# --- Друзья ------------------------------------------------------------------- #}
@@ -113,7 +117,7 @@
                 {% if friend.last_read_label %}<span class="ac-friend__when hm-num">{{ friend.last_read_label }}</span>{% endif %}
               </div>
               {% if friend.reading %}
-              <a class="ac-friend__book" href="/titles/{{ friend.reading.slug_url }}">
+              <a class="ac-friend__book" href="{{ friend.reading.href or ('/titles/' ~ friend.reading.slug_url) }}">
                 <span class="hm-cover ac-friend__cover" aria-hidden="true">{% if friend.reading.cover_url %}<img src="{{ friend.reading.cover_url }}" alt="" loading="lazy">{% else %}<span class="ac-cover__letter">{{ friend.reading.name[:1] }}</span>{% endif %}</span>
                 <span class="ac-friend__book-copy">
                   <span class="ac-friend__book-name">{{ friend.reading.name }}</span>
@@ -166,14 +170,15 @@
         </div>
         <ol class="ac-popular__list">
           {% for title in overview.popular %}
+          {% set pop_href = title.href or ('/titles/' ~ title.slug_url) %}
           <li class="hm-card ac-pop">
             <div class="hm-cover hm-card__cover">
-              <a class="hm-card__link" href="/titles/{{ title.slug_url }}" aria-label="{{ title.rank }}. {{ title.name }}">
+              <a class="hm-card__link" href="{{ pop_href }}" aria-label="{{ title.rank }}. {{ title.name }}">
                 {% if title.cover_url %}<img src="{{ title.cover_url }}" alt="" loading="lazy">{% else %}<span class="ac-cover__letter">{{ title.name[:1] }}</span>{% endif %}
               </a>
               <span class="ac-pop__rank hm-num" aria-hidden="true">{{ title.rank }}</span>
             </div>
-            <a class="hm-card__name ac-pop__name" href="/titles/{{ title.slug_url }}" title="{{ title.name }}" tabindex="-1" aria-hidden="true">{{ title.name }}</a>
+            <a class="hm-card__name ac-pop__name" href="{{ pop_href }}" title="{{ title.name }}" tabindex="-1" aria-hidden="true">{{ title.name }}</a>
           </li>
           {% endfor %}
         </ol>
@@ -218,7 +223,7 @@
         <ul class="ac-card ac-events" data-role="activity-events">
           {% for event in overview.events %}
           <li class="ac-event ac-event--{{ event.kind }}">
-            {{ cover(event.slug_url, event.title, event.cover_url, "ac-event__cover") }}
+            {{ cover(event.title_href or ('/titles/' ~ event.slug_url), event.title, event.cover_url, "ac-event__cover") }}
             <span class="ac-event__copy">
               <a class="ac-event__title" href="{{ event.href }}">{{ event.title }}</a>
               <span class="ac-event__sub">{{ event.sub }}</span>

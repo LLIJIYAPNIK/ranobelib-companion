@@ -315,10 +315,55 @@
       });
   }
 
+  function swapLibrarySection(url) {
+    var section = document.querySelector('[data-role="profile-library-section"]');
+    if (!section || !window.fetch || !window.DOMParser) {
+      window.location.href = url;
+      return;
+    }
+    section.setAttribute("aria-busy", "true");
+    fetchPage(url)
+      .then(function (doc) {
+        var fresh = doc.querySelector('[data-role="profile-library-section"]');
+        if (!fresh) {
+          window.location.href = url;
+          return;
+        }
+        Array.prototype.slice.call(section.children).forEach(function (child) {
+          child.remove();
+        });
+        Array.prototype.slice.call(fresh.children).forEach(function (child) {
+          section.appendChild(document.importNode(child, true));
+        });
+        if (window.history && window.history.replaceState) {
+          var cleanUrl = url.split("#")[0];
+          window.history.replaceState(null, "", cleanUrl);
+        }
+      })
+      .catch(function () {
+        window.location.href = url;
+      })
+      .then(function () {
+        section.removeAttribute("aria-busy");
+      });
+  }
+
   document.addEventListener("click", function (event) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    var kindTab = event.target.closest && event.target.closest("a[data-cal-kind]");
+    if (kindTab && window.fetch && window.DOMParser) {
+      event.preventDefault();
+      goToMonth(kindTab, true);
+      return;
+    }
+    var libTab = event.target.closest && event.target.closest("a[data-pf-lib-kind]");
+    if (libTab && window.fetch && window.DOMParser) {
+      event.preventDefault();
+      swapLibrarySection(libTab.getAttribute("href"));
+      return;
+    }
     var cal = calendar();
-    if (!cal.contains(event.target)) return;
+    if (!cal || !cal.contains(event.target)) return;
     var day = event.target.closest("a[data-day]");
     if (day) {
       event.preventDefault();

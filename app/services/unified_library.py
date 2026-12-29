@@ -17,10 +17,11 @@ from aniliberty import AniLibertyError
 from mangalib import MangaLibError
 from psycopg import AsyncConnection
 from psycopg import Error as PsycopgError
+from ranobelib import RanobeLibError
 
 from app.db.anime_library import list_anime_library
 from app.db.anime_progress import AnimeReleaseProgressSummary, list_user_anime_progress_summaries
-from app.db.library import list_entries
+from app.db.library import get_currently_reading_entries, list_entries
 from app.db.manga_progress import (
     MangaLibraryEntry,
     list_manga_library,
@@ -29,8 +30,9 @@ from app.db.manga_progress import (
 )
 from app.db.users import User
 from app.services.anime import get_release, poster_url
+from app.services.client import open_client
 from app.services.manga import cover_url as manga_cover_url
-from app.services.manga import get_manga_info_and_toc
+from app.services.manga import get_manga_info, get_manga_info_and_toc
 
 logger = logging.getLogger(__name__)
 
@@ -495,3 +497,160 @@ async def latest_continue_href(
         return None
     candidates.sort(key=lambda pair: pair[0], reverse=True)
     return candidates[0][1]
+
+
+async def currently_active_for_user(
+    ranobe_items: list[dict[str, Any]],
+    user: User,
+    conn: AsyncConnection,
+) -> dict[str, Any] | None:
+    """Return the single most recently read/watched item across Ranobe, Manga, and Anime.
+
+    Used by the profile hero («Читает сейчас» / «Смотрит сейчас»). Manga and Anime entries
+    with recorded progress are included even when not bookmarked in the library, matching
+    Home «Витрина» and ``/continue``.
+    """
+    candidates: list[dict[str, Any]] = []
+    top_ranobe = next(
+        (item for item in ranobe_items if item["entry"].last_read_at),
+        None,
+    )
+    if top_ranobe is not None:
+        candidates.append(
+            top_ranobe if "kind" in top_ranobe else enrich_ranobe_item(top_ranobe)
+        )
+
+    manga_reading = await manga_library_items_for_user(user, conn, include_reading_only=True)
+    if manga_reading:
+        candidates.append(manga_reading[0])
+
+    anime_watching = await anime_library_items_for_user(user, conn, include_watching_only=True)
+    if anime_watching:
+        candidates.append(anime_watching[0])
+
+    if not candidates:
+        return None
+    candidates.sort(key=_read_only_key, reverse=True)
+    return candidates[0]
+
+
+async def currently_active_for_users(
+    user_ids: list[int],
+    conn: AsyncConnection,
+) -> dict[int, dict[str, Any]]:
+    """Return each user's single most recent reading/watching activity across Ranobe,
+    Manga, and Anime (batched DB lookups, at most one SDK lookup per user)."""
+    if not user_ids:
+        return {}
+
+    ranobe_entries = await get_currently_reading_entries(conn, user_ids)
+    # Candidate tuple per user: (timestamp, kind, row_data)
+    best: dict[int, tuple[str, str, Any]] = {}
+    for uid, entry in ranobe_entries.items():
+        ts = entry.last_read_at or ""
+        if ts:
+            best[uid] = (ts, "ranobe", entry)
+
+    if hasattr(conn, "execute"):
+        try:
+            cursor = await conn.execute(
+                "SELECT DISTINCT ON (user_id) user_id, slug_url, last_read_volume, "
+                "last_read_number, last_read_page, last_read_at "
+                "FROM manga_library_entries "
+                "WHERE user_id = ANY(%s) AND last_read_at IS NOT NULL "
+                "AND last_read_volume IS NOT NULL "
+                "ORDER BY user_id, last_read_at DESC",
+                (user_ids,),
+            )
+            for row in await cursor.fetchall():
+                uid = row["user_id"]
+                ts = row["last_read_at"] or ""
+                if ts and (uid not in best or ts > best[uid][0]):
+                    best[uid] = (ts, "manga", row)
+        except (PsycopgError, AttributeError):
+            pass
+
+        try:
+            cursor = await conn.execute(
+                "SELECT DISTINCT ON (user_id) user_id, release_alias, episode_id, "
+                "episode_ordinal, updated_at "
+                "FROM anime_watch_progress "
+                "WHERE user_id = ANY(%s) "
+                "ORDER BY user_id, updated_at DESC",
+                (user_ids,),
+            )
+            for row in await cursor.fetchall():
+                uid = row["user_id"]
+                ts = row["updated_at"] or ""
+                if ts and (uid not in best or ts > best[uid][0]):
+                    best[uid] = (ts, "anime", row)
+        except (PsycopgError, AttributeError):
+            pass
+
+    result: dict[int, dict[str, Any]] = {}
+    for uid, (_ts, kind, data) in best.items():
+        if kind == "ranobe":
+            slug = data.slug_url
+            name: str | None = None
+            cover: str | None = None
+            try:
+                async with open_client(slug) as lib:
+                    title = await lib.get_info()
+                name = title.rus_name or title.name
+                cover = title.cover.default or title.cover.md or title.cover.thumbnail
+            except (RanobeLibError, httpx.TransportError, RuntimeError):
+                pass
+            vol, num = data.last_read_volume, data.last_read_number
+            result[uid] = {
+                "kind": "ranobe",
+                "kind_label": MEDIA_KIND_LABELS["ranobe"],
+                "slug_url": slug,
+                "name": name or slug,
+                "cover_url": cover,
+                "href": f"/titles/{slug}",
+                "chapter_label": f"Том {vol} · глава {num}" if vol and num else None,
+                "verb": "Читает",
+            }
+        elif kind == "manga":
+            slug = data["slug_url"]
+            name = None
+            cover = None
+            try:
+                m_title = await get_manga_info(slug)
+                name = m_title.rus_name or m_title.name
+                cover = manga_cover_url(m_title)
+            except (MangaLibError, httpx.TransportError, RuntimeError):
+                pass
+            vol, num = data["last_read_volume"], data["last_read_number"]
+            result[uid] = {
+                "kind": "manga",
+                "kind_label": MEDIA_KIND_LABELS["manga"],
+                "slug_url": slug,
+                "name": name or slug,
+                "cover_url": cover,
+                "href": f"/manga/{quote(slug, safe='')}",
+                "chapter_label": f"Том {vol} · глава {num}" if vol and num else None,
+                "verb": "Читает",
+            }
+        else:
+            alias = data["release_alias"]
+            name = None
+            cover = None
+            try:
+                release = await get_release(alias)
+                name = release.name.main
+                cover = poster_url(release.poster)
+            except (AniLibertyError, httpx.TransportError, RuntimeError):
+                pass
+            ep_ord = data["episode_ordinal"]
+            result[uid] = {
+                "kind": "anime",
+                "kind_label": MEDIA_KIND_LABELS["anime"],
+                "slug_url": alias,
+                "name": name or alias,
+                "cover_url": cover,
+                "href": f"/anime/{quote(alias, safe='')}",
+                "chapter_label": f"Серия {ep_ord}" if ep_ord else None,
+                "verb": "Смотрит",
+            }
+    return result
