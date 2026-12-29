@@ -22,6 +22,7 @@
 {% from "_continue_reading_hero.html" import chapter_label %}
 {% from "home/_macros.html" import cover_progress %}
 {% from "_reading_month.html" import reading_month %}
+{% from "_reading_month.html" import kind_filter_bar %}
 {% macro arrow_icon(d, cls="") -%}<svg{% if cls %} class="{{ cls }}"{% endif %} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ d }}"/></svg>{%- endmacro %}
 
 {% if profile_user %}
@@ -77,53 +78,80 @@
       {# Figures as type, not tiles: the value large, what it counts under it. #}
       <dl class="pf-stats">
         {% for stat in stats %}
-        <div class="pf-stats__item">
+        <div class="pf-stats__item"{% if stat.tooltip %} title="{{ stat.tooltip }}"{% endif %}>
           <dt class="pf-stats__label">{{ stat.label }}</dt>
           <dd class="pf-stats__value hm-num">{{ stat.value }}</dd>
         </div>
         {% endfor %}
       </dl>
+      {% if year_time_breakdown | length > 1 %}
+      <ul class="pf-breakdown hm-num" aria-label="Время за год по форматам" data-role="profile-time-breakdown">
+        {% for part in year_time_breakdown %}
+        <li class="pf-breakdown__item pf-breakdown__item--{{ part.kind }}"><span class="pf-breakdown__dot" aria-hidden="true"></span>{{ part.label }} · <b>{{ part.time_label }}</b></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
     </div>
 
     {% if currently_reading %}
     {% set current = currently_reading.entry %}
+    {% set cur_kind = currently_reading.kind | default("ranobe") %}
+    {% set cur_kind_label = currently_reading.kind_label | default("Ранобэ") %}
     {% set current_name = currently_reading.name or current.slug_url %}
-    <aside class="hm-panel pf-now" aria-labelledby="profile-current-title">
-      <h2 class="pf-now__label" id="profile-current-title">Читает сейчас</h2>
+    {% set current_href = currently_reading.href | default("/titles/" ~ current.slug_url) %}
+    <aside class="hm-panel pf-now" aria-labelledby="profile-current-title" data-media-kind="{{ cur_kind }}">
+      <div class="pf-now__head">
+        <h2 class="pf-now__label" id="profile-current-title">{{ "Смотрит сейчас" if cur_kind == "anime" else "Читает сейчас" }}</h2>
+        {% if cur_kind != "ranobe" %}<span class="lb-kind-pill lb-kind-pill--{{ cur_kind }} pf-now__kind">{{ cur_kind_label }}</span>{% endif %}
+      </div>
       <div class="pf-now__book">
-        <a class="hm-cover pf-now__cover" href="/titles/{{ current.slug_url }}" tabindex="-1" aria-hidden="true">
+        <a class="hm-cover pf-now__cover" href="{{ current_href }}" tabindex="-1" aria-hidden="true">
           {% if currently_reading.cover_url %}<img src="{{ currently_reading.cover_url }}" alt="" loading="lazy">{% endif %}
           {{ cover_progress(currently_reading.progress_percent, chip=false) }}
         </a>
         <div class="pf-now__copy">
-          <a class="pf-now__name" href="/titles/{{ current.slug_url }}">{{ current_name }}</a>
-          <p class="pf-now__meta hm-num">Том {{ current.last_read_volume }}, глава {{ current.last_read_number }}</p>
+          <a class="pf-now__name" href="{{ current_href }}">{{ current_name }}</a>
+          <p class="pf-now__meta hm-num">
+            {%- if cur_kind == "anime" -%}
+              Серия {{ current.last_read_number }}{% if currently_reading.total_units %} · {{ currently_reading.done_units }} из {{ currently_reading.total_units }} эп.{% endif %}
+            {%- elif cur_kind == "manga" -%}
+              Том {{ current.last_read_volume }}, глава {{ current.last_read_number }}{% if current.last_read_page and current.last_read_page > 1 %} · стр. {{ current.last_read_page }}{% endif %}
+            {%- else -%}
+              Том {{ current.last_read_volume }}, глава {{ current.last_read_number }}
+            {%- endif -%}
+          </p>
           {% if currently_reading.progress_percent is not none %}
-          <p class="pf-now__pct hm-num"><b>{{ currently_reading.progress_percent }}%</b> прочитано</p>
+          <p class="pf-now__pct hm-num"><b>{{ currently_reading.progress_percent }}%</b> {{ "просмотрено" if cur_kind == "anime" else "прочитано" }}</p>
           {% endif %}
         </div>
       </div>
       {% if is_own_profile %}
+      {% if cur_kind == "ranobe" %}
       <a class="hm-go pf-now__go" href="/titles/{{ current.slug_url }}/chapters/{{ current.last_read_volume }}/{{ current.last_read_number }}">
         <span class="hm-go__label">Читать дальше<small>{{ chapter_label(current.last_read_number) }}</small></span>
         {{ arrow_icon("M5 12h14M13 6l6 6-6 6", "hm-go__arrow") }}
       </a>
       {% else %}
-      <a class="hm-link pf-now__open" href="/titles/{{ current.slug_url }}">Открыть тайтл</a>
+      <a class="hm-go pf-now__go" href="{{ currently_reading.continue_href or current_href }}">
+        <span class="hm-go__label">{{ currently_reading.continue_label | default("Продолжить") }}<small>{{ currently_reading.continue_sub or "" }}</small></span>
+        {{ arrow_icon("M5 12h14M13 6l6 6-6 6", "hm-go__arrow") }}
+      </a>
+      {% endif %}
+      {% else %}
+      <a class="hm-link pf-now__open" href="{{ current_href }}">Открыть тайтл</a>
       {% endif %}
     </aside>
     {% endif %}
   </section>
 
-  {# --- Чтение: the month as «Активность» shows it - the picked day's card and the
-     calendar in glass (_reading_month.html, activity-calendar.js). What was read on a
-     day stays with its figures when the owner hides what they read; «Читать дальше»
-     lives in the hero, not again on today's card. #}
+  {# --- Активность: the month as «Активность» shows it - the picked day's card and the
+     calendar in glass (_reading_month.html, activity-calendar.js), filterable by format. #}
   <div class="hm-block pf-reading">
-    <div class="ac-block-head">
-      <h2 class="hm-h2" id="profile-reading-title">Чтение</h2>
+    <div class="ac-block-head ac-block-head--wrap">
+      <h2 class="hm-h2" id="profile-reading-title">Активность</h2>
+      {{ kind_filter_bar(reading, calendar_base) }}
     </div>
-    {{ reading_month(reading, weekdays, calendar_base, reading.time_label, reading.chapters, fallback_art=art, rise=1, show_titles=is_own_profile or profile_user.show_currently_reading, show_continue=false) }}
+    {{ reading_month(reading, weekdays, calendar_base, reading.time_label, reading.chapters, fallback_art=art, rise=1, show_titles=is_own_profile or profile_user.show_currently_reading, show_continue=false, total_episodes=reading.episodes) }}
   </div>
 
   {% if published_user_titles %}
@@ -158,32 +186,52 @@
 
   {% if library_items or friend_preview %}
   <div class="pf-grid{% if not (library_items and friend_preview) %} pf-grid--one{% endif %}">
-    {# --- Библиотека: cover cards with their progress -------------------------------- #}
+    {# --- Библиотека: cover cards with their progress across Ranobe, Manga, Anime ----- #}
     {% if library_items %}
-    <section class="hm-block pf-library hm-rise" style="--i: 2" aria-labelledby="profile-library-title">
-      <div class="ac-block-head">
+    {% set has_mixed_library = (library_kind_counts.manga > 0) or (library_kind_counts.anime > 0) %}
+    <section class="hm-block pf-library hm-rise" style="--i: 2" aria-labelledby="profile-library-title" data-role="profile-library-section">
+      <div class="ac-block-head ac-block-head--wrap">
         <h2 class="hm-h2" id="profile-library-title">Библиотека</h2>
         <span class="ac-section-head__count hm-num">{{ library_items | length }} {{ plural(library_items | length, "тайтл", "тайтла", "тайтлов") }}</span>
-        {% if is_own_profile %}<a class="hm-link ac-block-head__more" href="/library">Открыть библиотеку</a>{% endif %}
+        {% if is_own_profile %}<a class="hm-link ac-block-head__more" href="/library{% if active_library_kind != 'all' %}?kind={{ active_library_kind }}{% endif %}">Открыть библиотеку</a>{% endif %}
       </div>
+      {% if has_mixed_library %}
+      <div class="lb-kinds pf-library__kinds" role="navigation" aria-label="Формат библиотеки" data-role="profile-library-kinds">
+        {% for k, label in [("all", "Все"), ("ranobe", "Ранобэ"), ("manga", "Манга"), ("anime", "Аниме")] %}
+        {% if k == "all" or library_kind_counts[k] > 0 %}
+        <a
+          class="lb-kinds__btn"
+          href="{{ calendar_base }}{% if k != 'all' %}?lib_kind={{ k }}{% endif %}#profile-library-title"
+          data-pf-lib-kind="{{ k }}"
+          aria-current="{{ 'true' if active_library_kind == k else 'false' }}"
+          aria-checked="{{ 'true' if active_library_kind == k else 'false' }}"
+        >{{ label }} <span class="hm-num">{{ library_kind_counts[k] }}</span></a>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
       <ul class="pf-library__grid" data-role="profile-library">
         {% for item in library_preview %}
+        {% set kind = item.kind | default("ranobe") %}
+        {% set kind_label = item.kind_label | default("Ранобэ") %}
         {% set name = item.name or item.entry.slug_url %}
+        {% set href = item.href | default("/titles/" ~ item.entry.slug_url) %}
         <li class="hm-card pf-book">
-          <div class="hm-cover hm-card__cover">
-            <a class="hm-card__link" href="/titles/{{ item.entry.slug_url }}" aria-label="{{ name }}">
+          <div class="hm-cover hm-card__cover" data-media-kind="{{ kind }}">
+            <a class="hm-card__link" href="{{ href }}" aria-label="{{ name }}">
               {% if item.cover_url %}<img src="{{ item.cover_url }}" alt="" loading="lazy">{% else %}<span class="ac-cover__letter">{{ name[:1] }}</span>{% endif %}
             </a>
+            {% if has_mixed_library %}<span class="lb-kind lb-kind--{{ kind }}">{{ kind_label }}</span>{% endif %}
             {{ cover_progress(item.progress_percent) }}
           </div>
-          <a class="hm-card__name" href="/titles/{{ item.entry.slug_url }}" title="{{ name }}" tabindex="-1" aria-hidden="true">{{ name }}</a>
+          <a class="hm-card__name" href="{{ href }}" title="{{ name }}" tabindex="-1" aria-hidden="true">{{ name }}</a>
         </li>
         {% endfor %}
       </ul>
     </section>
     {% endif %}
 
-    {# --- Друзья: who, and what they read ------------------------------------------- #}
+    {# --- Друзья: who, and what they read/watch ------------------------------------- #}
     {% if friend_preview %}
     <section class="hm-block pf-friends hm-rise" style="--i: 3" aria-labelledby="profile-friends-title">
       <div class="ac-block-head">
@@ -201,7 +249,8 @@
             <span class="pf-friend__copy">
               <span class="pf-friend__name">{{ friend.user.display_name }}</span>
               {% if friend.user.id in friend_reading %}
-              <span class="pf-friend__sub">Читает «{{ friend_reading[friend.user.id] }}»</span>
+              {% set fr = friend_reading[friend.user.id] %}
+              <span class="pf-friend__sub">{{ fr.verb }} «{{ fr.name }}»</span>
               {% else %}
               <span class="pf-friend__sub pf-friend__sub--idle">Пока нет активности</span>
               {% endif %}

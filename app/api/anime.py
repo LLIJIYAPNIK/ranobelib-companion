@@ -34,6 +34,7 @@ from app.comment_attachment import (
     save_comment_attachment,
 )
 from app.config import get_settings
+from app.db.activity import record_episode_watch
 from app.db.anime_comments import (
     AnimeComment,
     count_anime_comments,
@@ -1238,6 +1239,16 @@ async def anime_lamp(
     )
 
 
+_ANIME_WATCH_MIN_SECONDS = 15
+
+
+def _anime_episode_event_id(alias: str, episode_id: str, user: User) -> str:
+    """Deterministic per-episode, per-user-local-day id so repeated 10s progress ticks
+    record at most one episode_watch event for the same episode on the same day."""
+    today_iso = local_today(user_timezone(user.timezone)).isoformat()
+    return f"ep:{alias}:{episode_id}:{today_iso}"
+
+
 @router.post("/{alias}/progress")
 async def save_anime_progress(
     alias: str,
@@ -1256,6 +1267,16 @@ async def save_anime_progress(
         duration_seconds=payload.duration_seconds,
         is_watched=payload.is_watched,
     )
+    if (entry.is_watched or entry.position_seconds >= _ANIME_WATCH_MIN_SECONDS) and hasattr(
+        conn, "execute"
+    ):
+        await record_episode_watch(
+            conn,
+            user.id,
+            alias,
+            entry.episode_ordinal,
+            event_id=_anime_episode_event_id(alias, entry.episode_id, user),
+        )
     return JSONResponse(
         {
             "episode_id": entry.episode_id,
@@ -1285,6 +1306,14 @@ async def toggle_anime_episode_watched(
         watched=payload.watched,
         duration_seconds=payload.duration_seconds,
     )
+    if entry.is_watched and hasattr(conn, "execute"):
+        await record_episode_watch(
+            conn,
+            user.id,
+            alias,
+            entry.episode_ordinal,
+            event_id=_anime_episode_event_id(alias, entry.episode_id, user),
+        )
     return JSONResponse(
         {
             "episode_id": entry.episode_id,

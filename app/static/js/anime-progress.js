@@ -237,21 +237,86 @@
     }
   }
 
+  // --- Active watch-time heartbeat (authenticated, playback-only) ---------------------
+  const HEARTBEAT_STEP_SECONDS = 30;
+  const HEARTBEAT_MIN_FLUSH_SECONDS = 5;
+  let pendingWatchSeconds = 0;
+
+  function sendWatchHeartbeat(seconds, { useBeacon = false } = {}) {
+    if (!isAuthenticated) return;
+    const clamped = Math.min(60, Math.floor(seconds));
+    if (clamped <= 0) return;
+    const fields = {
+      slug_url: alias,
+      media_kind: "anime",
+      seconds: String(clamped),
+    };
+    if (!useBeacon && window.syncQueue?.send) {
+      window.syncQueue.send("/activity/heartbeat", fields);
+      return;
+    }
+    const body = new URLSearchParams(fields);
+    if (useBeacon && navigator.sendBeacon) {
+      navigator.sendBeacon("/activity/heartbeat", body);
+      return;
+    }
+    fetch("/activity/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function flushWatchHeartbeat({ useBeacon = false } = {}) {
+    if (!isAuthenticated || pendingWatchSeconds < HEARTBEAT_MIN_FLUSH_SECONDS) return;
+    const toSend = pendingWatchSeconds;
+    pendingWatchSeconds = 0;
+    sendWatchHeartbeat(toSend, { useBeacon });
+  }
+
+  if (isAuthenticated) {
+    window.setInterval(() => {
+      const api = stage._animePlayer;
+      if (!api) return;
+      const st = api.getState();
+      const isPlaying = st && !st.paused && !st.ended;
+      const isVisible = !document.hidden || Boolean(document.pictureInPictureElement);
+      if (!isPlaying || !isVisible) return;
+      pendingWatchSeconds += 1;
+      if (pendingWatchSeconds >= HEARTBEAT_STEP_SECONDS) {
+        const toSend = pendingWatchSeconds;
+        pendingWatchSeconds = 0;
+        sendWatchHeartbeat(toSend);
+      }
+    }, 1000);
+  }
+
   // --- Event wiring -------------------------------------------------------------------
   stage.addEventListener("ap:timeupdate", () => maybeSave());
-  stage.addEventListener("ap:ended", () => maybeSave({ force: true, forceWatched: true }));
+  stage.addEventListener("ap:ended", () => {
+    flushWatchHeartbeat();
+    maybeSave({ force: true, forceWatched: true });
+  });
 
   const video = stage.querySelector('[data-role="ap-video"]');
   if (video) {
-    video.addEventListener("pause", () => maybeSave({ force: true }));
+    video.addEventListener("pause", () => {
+      flushWatchHeartbeat();
+      maybeSave({ force: true });
+    });
   }
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      if (!document.pictureInPictureElement) {
+        flushWatchHeartbeat({ useBeacon: true });
+      }
       maybeSave({ force: true, useBeacon: true });
     }
   });
   window.addEventListener("pagehide", () => {
+    flushWatchHeartbeat({ useBeacon: true });
     maybeSave({ force: true, useBeacon: true });
   });
 

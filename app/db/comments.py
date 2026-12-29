@@ -432,11 +432,14 @@ class RecentComment:
     volume: str
     number: str
     branch_id: str
+    media_kind: str = "ranobe"
+    custom_url: str | None = None
 
     @property
     def url(self) -> str:
-        """Same chapter-link shape as notifications.py's own `_comment_url()` - there's no
-        anchor to the specific paragraph a comment is on, just the chapter it's in."""
+        """Link to the chapter/episode where this comment lives."""
+        if self.custom_url:
+            return self.custom_url
         url = f"/titles/{self.slug_url}/chapters/{self.volume}/{self.number}"
         if self.branch_id:
             url += f"?branch_id={self.branch_id}"

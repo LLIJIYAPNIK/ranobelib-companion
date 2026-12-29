@@ -93,6 +93,30 @@
     });
     window.addEventListener("pagehide", flush);
 
+    // Active reading-time heartbeat for signed-in manga readers (30s while visible).
+    if (isAuthenticated) {
+      const HEARTBEAT_MS = 30000;
+      const sendMangaHeartbeat = () => {
+        if (document.hidden) return;
+        const state = readerRoot._mangaReader?.getState();
+        const slugUrl = (state && state.slugUrl) || readerRoot.dataset.slugUrl || "";
+        if (!slugUrl) return;
+        const fields = {
+          slug_url: slugUrl,
+          media_kind: "manga",
+          seconds: String(HEARTBEAT_MS / 1000),
+        };
+        if (window.syncQueue?.send) {
+          window.syncQueue.send("/activity/heartbeat", fields);
+        } else {
+          const form = new FormData();
+          Object.entries(fields).forEach(([k, v]) => form.append(k, v));
+          fetch("/activity/heartbeat", { method: "POST", body: form, keepalive: true }).catch(() => {});
+        }
+      };
+      window.setInterval(sendMangaHeartbeat, HEARTBEAT_MS);
+    }
+
     // Guest restore saved page if opened without explicit ?page=
     if (!isAuthenticated && !explicitPage) {
       const slug = readerRoot.dataset.slugUrl || "";

@@ -37946,3 +37946,125 @@ body.mg-reader-page .main {
   background: rgb(139 92 246 / 16%);
   color: #c4b5fd;
 }
+
+/* ==========================================================================
+   Unified Profile & Activity Domain (Ranobe + Manga + Anime)
+   ========================================================================== */
+a.lb-kinds__btn {
+  text-decoration: none;
+}
+
+.lb-kinds__btn[aria-current="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.pf-breakdown {
+  grid-area: stats;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: -14px 0 0;
+  padding: 0;
+  list-style: none;
+  font: 500 12px/1.3 var(--wn-font-ui);
+  color: rgb(255 255 255 / 60%);
+}
+
+.pf-id:has(.pf-breakdown) {
+  grid-template-areas:
+    "ring copy"
+    "stats stats"
+    "breakdown breakdown";
+}
+
+.pf-id:has(.pf-breakdown) .pf-breakdown {
+  grid-area: breakdown;
+  margin-top: -16px;
+}
+
+.pf-breakdown__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pf-breakdown__item b {
+  color: rgb(255 255 255 / 86%);
+  font-weight: 700;
+}
+
+.pf-breakdown__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(232 236 244 / 75%);
+  flex: none;
+}
+
+.pf-breakdown__item--manga .pf-breakdown__dot {
+  background: #6ce8d8;
+}
+
+.pf-breakdown__item--anime .pf-breakdown__dot {
+  background: #c4b5fd;
+}
+
+.pf-now__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pf-now__kind {
+  margin-bottom: 0;
+}
+
+.ac-block-head--wrap {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.ac-block-head--wrap .ac-kinds {
+  margin-left: auto;
+}
+
+.ac-kind-row {
+  display: flex;
+  align-items: center;
+  margin: -8px 0 14px;
+}
+
+.pf-library__kinds {
+  margin: 0 0 16px;
+}
+
+.ac-dayread__cover .lb-kind {
+  top: 5px;
+  left: 5px;
+  padding: 2px 5px;
+  font-size: 9px;
+}
+
+@media (max-width: 767px) {
+  .pf-id:has(.pf-breakdown) {
+    grid-template-areas:
+      "ring"
+      "copy"
+      "stats"
+      "breakdown";
+  }
+
+  .pf-id:has(.pf-breakdown) .pf-breakdown {
+    margin-top: -8px;
+  }
+
+  .ac-block-head--wrap .ac-kinds {
+    margin-left: 0;
+  }
+
+  .pf-breakdown {
+    gap: 6px 12px;
+  }
+}

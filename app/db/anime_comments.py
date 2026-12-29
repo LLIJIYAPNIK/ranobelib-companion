@@ -10,11 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from psycopg import AsyncConnection
 
 from app.auth.avatar import initials_for, url_for
-from app.db.comments import MAX_COMMENT_LENGTH
+from app.db.comments import MAX_COMMENT_LENGTH, RecentComment, _feed_excerpt
 
 
 @dataclass(frozen=True)
@@ -172,6 +173,56 @@ async def count_anime_comments(
     )
     row = await cursor.fetchone()
     return int(row["n"]) if row else 0
+
+
+async def count_anime_comments_by_user(
+    conn: AsyncConnection, user_id: int, *, include_hidden: bool = False
+) -> int:
+    """Count non-deleted anime comments by this user (hidden ones count only for owner)."""
+    cursor = await conn.execute(
+        "SELECT COUNT(*) AS n FROM anime_comments "
+        "WHERE user_id = %s AND is_deleted = FALSE AND (hidden_at IS NULL OR %s)",
+        (user_id, include_hidden),
+    )
+    row = await cursor.fetchone()
+    return int(row["n"]) if row else 0
+
+
+async def list_recent_anime_comments_by_user(
+    conn: AsyncConnection, user_id: int, limit: int = 3
+) -> list[RecentComment]:
+    """Recent non-deleted, non-hidden anime comments by this user for friend activity."""
+    cursor = await conn.execute(
+        "SELECT id, body, created_at, release_alias, episode_id "
+        "FROM anime_comments "
+        "WHERE user_id = %s AND is_deleted = FALSE AND hidden_at IS NULL AND body <> '' "
+        "ORDER BY created_at DESC LIMIT %s",
+        (user_id, limit),
+    )
+    rows = await cursor.fetchall()
+    out: list[RecentComment] = []
+    for row in rows:
+        alias_q = quote(row["release_alias"], safe="")
+        ep_id = (row["episode_id"] or "").strip()
+        href = (
+            f"/anime/{alias_q}?episode={quote(ep_id, safe='')}#anime-comments"
+            if ep_id
+            else f"/anime/{alias_q}#anime-comments"
+        )
+        out.append(
+            RecentComment(
+                id=row["id"],
+                body_excerpt=_feed_excerpt(row["body"]),
+                created_at=row["created_at"],
+                slug_url=row["release_alias"],
+                volume="",
+                number="",
+                branch_id="",
+                media_kind="anime",
+                custom_url=href,
+            )
+        )
+    return out
 
 
 async def edit_anime_comment(
