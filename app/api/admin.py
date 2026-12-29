@@ -126,9 +126,11 @@ from app.admin_search import (
     user_hits,
 )
 from app.admin_system import (
+    CACHE_COLUMNS,
     JOB_COLUMNS,
     SDK_CACHE_CLEAR_ISSUE,
     app_service,
+    cache_rows,
     database_service,
     disk_summary,
     job_rows,
@@ -1841,6 +1843,22 @@ async def _moderation_card(
 DOWNLOAD_ERRORS_SHOWN = 10
 
 
+def _in_memory_cache_rows() -> list[dict[str, str]]:
+    from app.api.images import view_cache_stats
+    from app.services.anime import anime_cache_stats
+    from app.services.manga import manga_cache_stats
+    from app.services.titles import title_cache_stats
+
+    return cache_rows(
+        [
+            ("Постеры /images/view", view_cache_stats()),
+            ("Метаданные Ранобэ", title_cache_stats()),
+            ("Метаданные Манги", manga_cache_stats()),
+            ("Каталог и релизы Аниме", anime_cache_stats()),
+        ]
+    )
+
+
 @router.get("/system", response_model=None)
 async def admin_system(request: Request, _: Admin) -> HTMLResponse:
     """«Система» (PR 351): this process, its versions and the services it depends on -
@@ -1888,6 +1906,8 @@ async def admin_system(request: Request, _: Admin) -> HTMLResponse:
         sample_limit=REQUEST_SAMPLES,
         jobs=job_rows(list_active_jobs(), time.time()),
         job_columns=JOB_COLUMNS,
+        caches=_in_memory_cache_rows(),
+        cache_columns=CACHE_COLUMNS,
         database_down=recent is None,
         download_errors=download_error_rows(recent.recent_download_errors, tz) if recent else [],
         error_columns=DOWNLOAD_ERROR_COLUMNS,

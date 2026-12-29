@@ -286,3 +286,38 @@ def disk_summary(usage: DiskUsage | None) -> DiskSummary | None:
 # SDK's business, so the panel doesn't delete those files itself. Once it ships: a POST
 # behind a confirmation dialog, recorded in the action log, like the other admin actions.
 SDK_CACHE_CLEAR_ISSUE = "https://github.com/LLIJIYAPNIK/ranobelib-python-sdk/issues/78"
+
+
+CACHE_COLUMNS = (
+    Column("name", "Кеш", sortable=False),
+    Column("items", "Записи", "num", sortable=False),
+    Column("hits", "Попадания", "num", sortable=False),
+    Column("misses", "Промахи", "num", sortable=False),
+    Column("rate", "Hit-rate", "num", sortable=False),
+)
+
+
+def cache_rows(entries: list[tuple[str, dict[str, int]]]) -> list[dict[str, str]]:
+    """Format in-memory LRU/TTL cache statistics for /admin/system."""
+    rows: list[dict[str, str]] = []
+    for name, stats in entries:
+        hits = stats.get("hits", 0)
+        misses = stats.get("misses", 0)
+        total = hits + misses
+        rate = "—" if total == 0 else f"{round(hits * 100 / total)}%"
+        items_str = (
+            f"{format_number(stats.get('items', 0))} / "
+            f"{format_number(stats.get('max_items', 0))}"
+        )
+        if "bytes" in stats and "max_bytes" in stats:
+            items_str += f" ({format_bytes(stats['bytes'])})"
+        rows.append(
+            {
+                "name": name,
+                "items": items_str,
+                "hits": format_number(hits),
+                "misses": format_number(misses),
+                "rate": rate,
+            }
+        )
+    return rows
