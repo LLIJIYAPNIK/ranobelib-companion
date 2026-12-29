@@ -38,7 +38,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from psycopg import AsyncConnection
 from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
+from starlette.datastructures import MutableHeaders
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.admin_analytics import (
     DROP_MIN_READERS,
@@ -2501,19 +2503,32 @@ def _locked_page(request: Request, wait: float) -> HTMLResponse:
     return response
 
 
+class _AdminHeadersMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if not (path == "/admin" or path.startswith("/admin/")):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_admin_headers(message: Message) -> None:
+            if message["type"] == "http.response.start" and get_settings().admin_enabled:
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store"
+                headers["X-Robots-Tag"] = "noindex, nofollow"
+            await send(message)
+
+        await self.app(scope, receive, send_with_admin_headers)
+
+
 def install_admin_headers(app: FastAPI) -> None:
     """``Cache-Control: no-store`` and ``X-Robots-Tag: noindex`` on every /admin* response
     while the panel is enabled. Registered after install_cache_policy() so this runs
     last on the way out and its Cache-Control wins. Without ADMIN_PASSWORD nothing is
     added - the 404 must look like any other unknown URL's."""
-
-    @app.middleware("http")
-    async def _admin_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        path = request.url.path
-        if (path == "/admin" or path.startswith("/admin/")) and get_settings().admin_enabled:
-            response.headers["Cache-Control"] = "no-store"
-            response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        return response
+    app.add_middleware(_AdminHeadersMiddleware)

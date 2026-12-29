@@ -51,6 +51,8 @@ _jobs: dict[str, MangaExportJob] = {}
 _tasks: dict[str, asyncio.Task[None]] = {}
 _waiting_ids: list[str] = []
 _active_count: int = 0
+_TERMINAL_JOB_TTL_SECONDS = 6 * 3600.0
+_MAX_TERMINAL_JOBS = 500
 _semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
     WeakKeyDictionary()
 )
@@ -119,10 +121,10 @@ def get_manga_job(job_id: str) -> MangaExportJob | None:
     return _jobs.get(job_id)
 
 
-def sweep_expired_manga_files() -> None:
+def sweep_expired_manga_files(*, job_ttl_seconds: float = _TERMINAL_JOB_TTL_SECONDS) -> None:
     settings = get_settings()
     now = time.monotonic()
-    for job in _jobs.values():
+    for job in list(_jobs.values()):
         if job.result_path is None or job.finished_at is None:
             continue
         ttl = (
@@ -134,6 +136,28 @@ def sweep_expired_manga_files() -> None:
             if job.delete_after_serve:
                 job.result_path.unlink(missing_ok=True)
             job.result_path = None
+
+    expired_ids = [
+        job_id
+        for job_id, job in _jobs.items()
+        if job.status in ("done", "error")
+        and job.result_path is None
+        and now - (job.finished_at if job.finished_at is not None else job.created_at)
+        >= job_ttl_seconds
+    ]
+    for job_id in expired_ids:
+        _jobs.pop(job_id, None)
+
+    terminal_without_file = [
+        (job.finished_at if job.finished_at is not None else job.created_at, job_id)
+        for job_id, job in _jobs.items()
+        if job.status in ("done", "error") and job.result_path is None
+    ]
+    overflow = len(terminal_without_file) - _MAX_TERMINAL_JOBS
+    if overflow > 0:
+        terminal_without_file.sort()
+        for _, job_id in terminal_without_file[:overflow]:
+            _jobs.pop(job_id, None)
 
 
 def get_manga_job_file(job: MangaExportJob) -> Path | None:
@@ -283,6 +307,7 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                         if not chapters:
                             job.status = "error"
                             job.error = "Нет доступных открытых глав для скачивания"
+                            job.finished_at = time.monotonic()
                             return
                         job.status = "exporting"
                         job.completed = 0
@@ -309,8 +334,10 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
         logger.warning("Manga export job %s failed: %s", job.id, type(exc).__name__, exc_info=exc)
         job.status = "error"
         job.error = build_error_response(exc).content["detail"]
+        job.finished_at = time.monotonic()
     except Exception:
         _leave_waiting(job.id)
         logger.exception("Unexpected error in manga export job %s", job.id)
         job.status = "error"
         job.error = "Не удалось собрать файл, попробуйте позже"
+        job.finished_at = time.monotonic()

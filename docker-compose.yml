@@ -3,6 +3,28 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     env_file: .env
+    # Tuned for 16 GB RAM + NVMe VPS; override via PG_* env vars on smaller dev boxes.
+    shm_size: ${PG_SHM_SIZE:-4gb}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-4GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-12GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-64MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-512MB}
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - max_wal_size=2GB
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - log_min_duration_statement=200
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,6 +46,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/app/.venv/bin/python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     volumes:
       - cache_data:/app/.ranobelib_cache
       - manga_cache_data:/app/.mangalib_cache
