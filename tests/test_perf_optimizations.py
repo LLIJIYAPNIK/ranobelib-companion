@@ -735,3 +735,70 @@ def test_wave3_infra_configs_contain_expected_tuning() -> None:
 
     cd = (root / ".github" / "workflows" / "cd.yml").read_text(encoding="utf-8")
     assert "cache-from: type=gha" in cd
+
+
+def test_wave4_frontend_lcp_content_visibility_and_nav_prefetch() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    prefetch = (root / "app/static/js/nav-prefetch.js").read_text(encoding="utf-8")
+    assert "saveData" in prefetch
+    assert 'el.rel = "prefetch"' in prefetch
+
+    base = (root / "app/templates/base.html").read_text(encoding="utf-8")
+    assert "js/nav-prefetch.js" in base
+
+    css = (root / "app/static/css/app.css").read_text(encoding="utf-8")
+    assert "content-visibility: auto;" in css
+
+    for rel in (
+        "app/templates/_catalog_cards.html",
+        "app/templates/manga/_catalog_cards.html",
+        "app/templates/anime/_catalog_cards.html",
+        "app/templates/profile.html",
+        "app/templates/home/_flow.html",
+    ):
+        tpl = (root / rel).read_text(encoding="utf-8")
+        assert 'fetchpriority="high"' in tpl, rel
+        assert 'decoding="async"' in tpl, rel
+
+
+def test_wave4_service_worker_caches_proxied_posters_in_wn_images() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    sw = (root / "app/pwa/service-worker.js").read_text(encoding="utf-8")
+    body = sw.split("async function offlineImage(request) {")[1].split("\n}")[0]
+    assert "caches.open(OFFLINE_CACHE)" in body
+    assert "caches.open(IMAGE_CACHE)" in body
+    assert "storable(response)" in body
+    assert "offline.put" not in body
+
+
+def test_wave4_in_memory_cache_stats_and_admin_formatting() -> None:
+    from app.admin_system import cache_rows
+    from app.api import images as images_api
+    from app.services import anime as anime_svc
+    from app.services import manga as manga_svc
+    from app.services import titles as titles_svc
+
+    images_api.clear_view_cache()
+    assert images_api._cache_get("https://aniliberty.top/poster.jpg") is None
+    images_api._cache_put("https://aniliberty.top/poster.jpg", b"abc", "image/jpeg", 'W/"1"')
+    assert images_api._cache_get("https://aniliberty.top/poster.jpg") is not None
+    img_stats = images_api.view_cache_stats()
+    assert img_stats["items"] == 1
+    assert img_stats["hits"] == 1
+    assert img_stats["misses"] == 1
+
+    rows = cache_rows(
+        [
+            ("Постеры /images/view", img_stats),
+            ("Метаданные Ранобэ", titles_svc.title_cache_stats()),
+            ("Метаданные Манги", manga_svc.manga_cache_stats()),
+            ("Каталог и релизы Аниме", anime_svc.anime_cache_stats()),
+        ]
+    )
+    assert len(rows) == 4
+    assert rows[0]["rate"] == "50%"
+    assert "Б)" in rows[0]["items"]
