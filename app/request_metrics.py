@@ -14,7 +14,9 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request, Response
@@ -45,6 +47,54 @@ def clear() -> None:
     _samples.clear()
 
 
+@dataclass
+class _RequestTimings:
+    db_ms: float = 0.0
+    db_ops: int = 0
+    sdk_ms: float = 0.0
+    sdk_calls: int = 0
+
+
+_timings_var: ContextVar[_RequestTimings | None] = ContextVar("_request_timings", default=None)
+
+
+def add_db_timing(ms: float) -> None:
+    timings = _timings_var.get()
+    if timings is not None:
+        timings.db_ms += ms
+        timings.db_ops += 1
+
+
+def add_sdk_timing(ms: float) -> None:
+    timings = _timings_var.get()
+    if timings is not None:
+        timings.sdk_ms += ms
+        timings.sdk_calls += 1
+
+
+@asynccontextmanager
+async def track_db_timing() -> AsyncIterator[None]:
+    """Measure a block of DB queries for the current request's ``Server-Timing`` header."""
+    if _timings_var.get() is None:
+        yield
+        return
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        add_db_timing((time.perf_counter() - started) * 1000)
+
+
+def _format_server_timing(total_ms: float, timings: _RequestTimings) -> str:
+    parts: list[str] = []
+    if timings.db_ops:
+        parts.append(f'db;dur={timings.db_ms:.1f};desc="{timings.db_ops}"')
+    if timings.sdk_calls:
+        parts.append(f'sdk;dur={timings.sdk_ms:.1f};desc="{timings.sdk_calls}"')
+    parts.append(f"total;dur={total_ms:.1f}")
+    return ", ".join(parts)
+
+
 def install_request_metrics(app: FastAPI) -> None:
     """Registered last in app.main, so it's the outermost of the app's middlewares and
     times the whole request. An exception escaping the app counts as a 500 - that's what
@@ -56,13 +106,19 @@ def install_request_metrics(app: FastAPI) -> None:
     ) -> Response:
         if request.url.path.startswith(SKIPPED_PREFIXES):
             return await call_next(request)
+        timings = _RequestTimings()
+        token = _timings_var.set(timings)
         started = time.perf_counter()
         try:
             response = await call_next(request)
         except Exception:
             record((time.perf_counter() - started) * 1000, 500)
             raise
-        record((time.perf_counter() - started) * 1000, response.status_code)
+        finally:
+            _timings_var.reset(token)
+        total_ms = (time.perf_counter() - started) * 1000
+        record(total_ms, response.status_code)
+        response.headers["Server-Timing"] = _format_server_timing(total_ms, timings)
         return response
 
 

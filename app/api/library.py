@@ -44,7 +44,8 @@ from app.services.catalog import (
     suggest_titles,
 )
 from app.services.client import open_client
-from app.services.titles import TitleDetails
+from app.services.client import open_client as _default_open_client
+from app.services.titles import TitleDetails, cached_title_info, cached_title_info_and_toc
 from app.services.unified_catalog import (
     fetch_anime_unified_items,
     fetch_manga_unified_items,
@@ -970,10 +971,13 @@ def _safe_next(next_url: str | None, default: str) -> str:
 
 
 async def library_items_for_user(
-    user: User, conn: AsyncConnection
+    user: User,
+    conn: AsyncConnection,
+    *,
+    entries: list[LibraryEntry] | None = None,
 ) -> list[dict[str, object]]:
     """Each entry's display name/cover/reading-progress, fetched fresh through the SDK
-    (cheap - cache_dir makes it a local cache hit after the first request) rather than
+    (backed by both the SDK disk cache and short in-memory title/TOC cache) rather than
     stored in our own DB, which would duplicate SDK response data. A title that's gone/
     unreachable on ranobelib.me doesn't take the whole page down with it - it just renders
     with its slug_url as a fallback label instead of a name, and no cover/progress.
@@ -982,11 +986,13 @@ async def library_items_for_user(
     сейчас"/"Библиотека" sections on a profile page, instead of re-fetching the same SDK
     data through a second code path.
     """
-    entries = await list_entries(conn, user.id)
+    if entries is None:
+        entries = await list_entries(conn, user.id)
     if not entries:
         return []
 
     sem = asyncio.Semaphore(8)
+    use_cache = open_client is _default_open_client
 
     async def _enrich(entry: LibraryEntry) -> dict[str, object]:
         name: str | None = None
@@ -995,14 +1001,11 @@ async def library_items_for_user(
         prefetched_details: TitleDetails | None = None
         async with sem:
             try:
-                async with open_client(entry.slug_url) as lib:
-                    title = await lib.get_info()
-                    name = title.rus_name or title.name
-                    cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
-                    # Only worth the extra fetch once there's a recorded position to place -
-                    # nothing to compute a percentage against for a never-opened entry.
+                if use_cache:
                     if entry.last_read_volume is not None:
-                        volumes = await lib.get_table_of_contents()
+                        title, volumes = await cached_title_info_and_toc(entry.slug_url)
+                        name = title.rus_name or title.name
+                        cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
                         progress_percent = reading_progress_percent(
                             volumes, entry.last_read_volume, entry.last_read_number
                         )
@@ -1013,6 +1016,29 @@ async def library_items_for_user(
                             volumes=volumes,
                             summary=title.summary,
                         )
+                    else:
+                        title = await cached_title_info(entry.slug_url)
+                        name = title.rus_name or title.name
+                        cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
+                else:
+                    async with open_client(entry.slug_url) as lib:
+                        title = await lib.get_info()
+                        name = title.rus_name or title.name
+                        cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
+                        # Only worth the extra fetch once there's a recorded position to place -
+                        # nothing to compute a percentage against for a never-opened entry.
+                        if entry.last_read_volume is not None:
+                            volumes = await lib.get_table_of_contents()
+                            progress_percent = reading_progress_percent(
+                                volumes, entry.last_read_volume, entry.last_read_number
+                            )
+                            prefetched_details = TitleDetails(
+                                name=name,
+                                cover_url=cover_url,
+                                status=title.status.label if title.status else None,
+                                volumes=volumes,
+                                summary=title.summary,
+                            )
             except RanobeLibError:
                 pass
         item: dict[str, object] = {

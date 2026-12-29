@@ -14,6 +14,7 @@ from app.ban_notice import ban_message
 from app.db.bans import active_ban
 from app.db.connection import connection
 from app.db.users import User, get_user_by_id
+from app.request_metrics import track_db_timing
 
 
 async def get_current_user(request: Request) -> User | None:
@@ -47,7 +48,7 @@ async def get_current_user(request: Request) -> User | None:
     if user_id is None:
         request.state.current_user = None
         return None
-    async with connection() as conn:
+    async with track_db_timing(), connection() as conn:
         user = await get_user_by_id(conn, user_id)
         if user is not None and user.session_version != request.session.get("session_version"):
             user = None

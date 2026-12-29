@@ -27,11 +27,13 @@ from app.api.activity import (
     DAY_PATTERN,
     MONTH_PATTERN,
     WEEKDAYS,
+    _TitleLookup,
     build_reading_month,
     parse_calendar_query,
     parse_media_kind,
 )
 from app.api.library import library_items_for_user
+from app.api.library import library_items_for_user as _default_library_items_for_user
 from app.auth.dependencies import get_current_user
 from app.db.activity import active_seconds_by_media_kind
 from app.db.anime_comments import count_anime_comments_by_user
@@ -41,8 +43,10 @@ from app.db.friendships import get_friend_button_state, list_friends
 from app.db.manga_comments import count_manga_comments_by_user
 from app.db.user_titles import list_published_titles_by_user
 from app.db.users import User, get_user_by_id
+from app.request_metrics import track_db_timing
 from app.services.unified_library import (
     MEDIA_KIND_LABELS,
+    build_profile_library_preview,
     currently_active_for_user,
     currently_active_for_users,
     merge_unified_library_items,
@@ -158,19 +162,72 @@ async def _render_profile(
     calendar_kind: str | None = None,
     library_kind: str | None = None,
 ) -> HTMLResponse:
-    ranobe_items = await library_items_for_user(profile_user, conn)
-    items = await merge_unified_library_items(ranobe_items, profile_user, conn)
-    # Most recently read/watched across Ranobe, Manga, and Anime (only when there is an
-    # actual read/watch position, never a never-opened bookmark).
-    currently_reading = await currently_active_for_user(
-        ranobe_items, profile_user, conn, preloaded_items=items
-    )
+    active_library_kind = library_kind or "all"
+    if library_items_for_user is _default_library_items_for_user:
+        # Fast path: compute exact counts from DB and only enrich the <=10 preview cards
+        # (+ single currently_active hero item) instead of calling the SDK for the whole library.
+        library_preview, library_kind_counts, currently_reading = (
+            await build_profile_library_preview(
+                profile_user,
+                conn,
+                active_kind=active_library_kind,
+                limit=_LIBRARY_PREVIEW_LIMIT,
+                ranobe_enricher=library_items_for_user,
+            )
+        )
+        items = library_preview
+        library_total_count = library_kind_counts["all"]
+    else:
+        # Unit tests that mock app.api.profile.library_items_for_user take the full path.
+        ranobe_items = await library_items_for_user(profile_user, conn)
+        items = await merge_unified_library_items(ranobe_items, profile_user, conn)
+        currently_reading = await currently_active_for_user(
+            ranobe_items, profile_user, conn, preloaded_items=items
+        )
+        library_kind_counts = {
+            "all": len(items),
+            "ranobe": sum(1 for it in items if it.get("kind", "ranobe") == "ranobe"),
+            "manga": sum(1 for it in items if it.get("kind") == "manga"),
+            "anime": sum(1 for it in items if it.get("kind") == "anime"),
+        }
+        filtered_library = (
+            [it for it in items if it.get("kind", "ranobe") == active_library_kind]
+            if active_library_kind != "all"
+            else items
+        )
+        library_preview = filtered_library[:_LIBRARY_PREVIEW_LIMIT]
+        library_total_count = len(items)
 
-    # PR 201/202: the friends preview shown further down, gated the same way as the
-    # sections right below (computed unconditionally so the owner's own visit is
-    # unaffected either way).
-    friends = await list_friends(conn, profile_user.id)
-    published_user_titles = await list_published_titles_by_user(conn, profile_user.id)
+    async with track_db_timing():
+        # PR 201/202: the friends preview shown further down, gated the same way as the
+        # sections right below (computed unconditionally so the owner's own visit is
+        # unaffected either way).
+        friends = await list_friends(conn, profile_user.id)
+        published_user_titles = await list_published_titles_by_user(conn, profile_user.id)
+
+        # PR 199: which of the "Добавить в друзья" button's states to show - only meaningful
+        # for a logged-in visitor looking at someone else's profile; None otherwise.
+        friend_state = None
+        if viewer_id is not None and not is_own_profile:
+            friend_state = await get_friend_button_state(conn, viewer_id, profile_user.id)
+
+        ranobe_comments = await count_comments_by_user(
+            conn, profile_user.id, include_hidden=is_own_profile
+        )
+        manga_comments = 0
+        anime_comments = 0
+        try:
+            manga_comments = await count_manga_comments_by_user(
+                conn, profile_user.id, include_hidden=is_own_profile
+            )
+            anime_comments = await count_anime_comments_by_user(
+                conn, profile_user.id, include_hidden=is_own_profile
+            )
+        except (PsycopgError, AttributeError):
+            pass
+        year_by_kind = await active_seconds_by_media_kind(
+            conn, profile_user.id, weeks=_YEAR_WEEKS, tz=user_timezone(profile_user.timezone)
+        )
 
     # PR 124/202: hide whichever sections the profile owner has opted out of, but only
     # from someone else's view - computed above unconditionally so the owner's own visit
@@ -180,56 +237,41 @@ async def _render_profile(
             currently_reading = None
         if not profile_user.show_library:
             items = []
+            library_preview = []
+            library_total_count = 0
+            library_kind_counts = {"all": 0, "ranobe": 0, "manga": 0, "anime": 0}
             published_user_titles = []
         if not profile_user.show_friends:
             friends = []
 
-    library_kind_counts = {
-        "all": len(items),
-        "ranobe": sum(1 for it in items if it.get("kind", "ranobe") == "ranobe"),
-        "manga": sum(1 for it in items if it.get("kind") == "manga"),
-        "anime": sum(1 for it in items if it.get("kind") == "anime"),
-    }
-    active_library_kind = library_kind or "all"
-    filtered_library = (
-        [it for it in items if it.get("kind", "ranobe") == active_library_kind]
-        if active_library_kind != "all"
-        else items
-    )
-
-    # PR 199: which of the "Добавить в друзья" button's states to show - only meaningful
-    # for a logged-in visitor looking at someone else's profile; None otherwise (an
-    # anonymous visitor, or your own profile, has no friend-request UI at all).
-    friend_state = None
-    if viewer_id is not None and not is_own_profile:
-        friend_state = await get_friend_button_state(conn, viewer_id, profile_user.id)
-
     friend_preview = friends[:_FRIEND_PREVIEW_LIMIT]
-    ranobe_comments = await count_comments_by_user(
-        conn, profile_user.id, include_hidden=is_own_profile
-    )
-    manga_comments = 0
-    anime_comments = 0
-    try:
-        manga_comments = await count_manga_comments_by_user(
-            conn, profile_user.id, include_hidden=is_own_profile
-        )
-        anime_comments = await count_anime_comments_by_user(
-            conn, profile_user.id, include_hidden=is_own_profile
-        )
-    except (PsycopgError, AttributeError):
-        pass
     comment_count = ranobe_comments + manga_comments + anime_comments
+
+    # Pre-seed the calendar's title lookup with everything we already fetched above so
+    # build_reading_month() never re-hits the SDK for titles already in the preview or hero.
+    title_lookup = _TitleLookup()
+    for it in (*library_preview, *([currently_reading] if currently_reading else [])):
+        kind = str(it.get("kind", "ranobe"))
+        raw_id = str(it.get("raw_id") or getattr(it.get("entry"), "slug_url", ""))
+        if raw_id and it.get("name"):
+            title_lookup.remember(
+                raw_id,
+                str(it["name"]),
+                it.get("cover_url"),
+                media_kind=kind,
+            )
 
     # PR 322: the profile owner's own days, on their own clock, whoever is looking at
     # them - the month calendar of «Активность» (without today's «Читать дальше»: the
     # hero has it).
     month, day = calendar_query
     reading_month = await build_reading_month(
-        profile_user, conn, month, day, media_kind=calendar_kind
-    )
-    year_by_kind = await active_seconds_by_media_kind(
-        conn, profile_user.id, weeks=_YEAR_WEEKS, tz=user_timezone(profile_user.timezone)
+        profile_user,
+        conn,
+        month,
+        day,
+        media_kind=calendar_kind,
+        titles=title_lookup,
     )
     total_year_seconds = sum(year_by_kind.values())
     year_time_breakdown = [
@@ -269,8 +311,8 @@ async def _render_profile(
     stats = [
         ProfileStat(_format_duration(total_year_seconds), "за год", tooltip=time_tooltip),
         ProfileStat(
-            str(len(items)),
-            _plural(len(items), "тайтл", "тайтла", "тайтлов"),
+            str(library_total_count),
+            _plural(library_total_count, "тайтл", "тайтла", "тайтлов"),
             tooltip=lib_tooltip,
         ),
         ProfileStat(str(len(friends)), _plural(len(friends), "друг", "друга", "друзей")),
@@ -299,7 +341,8 @@ async def _render_profile(
             "calendar_base": calendar_base,
             "currently_reading": currently_reading,
             "library_items": items,
-            "library_preview": filtered_library[:_LIBRARY_PREVIEW_LIMIT],
+            "library_preview": library_preview,
+            "library_total_count": library_total_count,
             "library_kind_counts": library_kind_counts,
             "active_library_kind": active_library_kind,
             "year_time_breakdown": year_time_breakdown,

@@ -184,15 +184,16 @@
   </section>
   {% endif %}
 
-  {% if library_items or friend_preview %}
-  <div class="pf-grid{% if not (library_items and friend_preview) %} pf-grid--one{% endif %}">
+  {% set _lib_total = library_total_count if library_total_count is defined else (library_items | length) %}
+  {% if _lib_total or friend_preview %}
+  <div class="pf-grid{% if not (_lib_total and friend_preview) %} pf-grid--one{% endif %}">
     {# --- Библиотека: cover cards with their progress across Ranobe, Manga, Anime ----- #}
-    {% if library_items %}
+    {% if _lib_total %}
     {% set has_mixed_library = (library_kind_counts.manga > 0) or (library_kind_counts.anime > 0) %}
     <section class="hm-block pf-library hm-rise" style="--i: 2" aria-labelledby="profile-library-title" data-role="profile-library-section">
       <div class="ac-block-head ac-block-head--wrap">
         <h2 class="hm-h2" id="profile-library-title">Библиотека</h2>
-        <span class="ac-section-head__count hm-num">{{ library_items | length }} {{ plural(library_items | length, "тайтл", "тайтла", "тайтлов") }}</span>
+        <span class="ac-section-head__count hm-num">{{ _lib_total }} {{ plural(_lib_total, "тайтл", "тайтла", "тайтлов") }}</span>
         {% if is_own_profile %}<a class="hm-link ac-block-head__more" href="/library{% if active_library_kind != 'all' %}?kind={{ active_library_kind }}{% endif %}">Открыть библиотеку</a>{% endif %}
       </div>
       {% if has_mixed_library %}

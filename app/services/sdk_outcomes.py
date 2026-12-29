@@ -18,6 +18,7 @@ counts mean "since this process started, at most this many back" - the overview 
 
 from __future__ import annotations
 
+import time
 from collections import Counter, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -25,6 +26,8 @@ from datetime import UTC, datetime
 
 import httpx
 from ranobelib import AccessBlockedError, RanobeLibError, RateLimitError
+
+from app.request_metrics import add_sdk_timing
 
 OK = "ok"
 RATE_LIMITED = "rate_limited"
@@ -59,13 +62,16 @@ def record(outcome: str) -> None:
 @asynccontextmanager
 async def watch() -> AsyncIterator[None]:
     """Records how the SDK work inside the block ended; exceptions pass through."""
+    started = time.perf_counter()
     try:
         yield
     except Exception as exc:
+        add_sdk_timing((time.perf_counter() - started) * 1000)
         outcome = outcome_of(exc)
         if outcome is not None:
             record(outcome)
         raise
+    add_sdk_timing((time.perf_counter() - started) * 1000)
     record(OK)
 
 
