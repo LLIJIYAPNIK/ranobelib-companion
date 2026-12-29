@@ -369,7 +369,7 @@ async def test_get_current_user_skips_db_on_public_asset_and_proxy_routes() -> N
     ):
         req = SimpleNamespace(
             url=SimpleNamespace(path=path),
-            scope={"session": {"user_id": 1, "session_version": 0}},
+            scope={"path": path, "session": {"user_id": 1, "session_version": 0}},
             session={"user_id": 1, "session_version": 0},
             state=SimpleNamespace(),
         )

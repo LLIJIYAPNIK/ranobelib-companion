@@ -59,7 +59,7 @@ async def get_current_user(request: Request) -> User | None:
     """
     request.state.active_ban = None
     request.state.ban_notice = None
-    path = request.url.path
+    path = request.scope.get("path", "")
     if path in _NO_AUTH_PATHS or path.startswith(_NO_AUTH_PREFIXES):
         request.state.current_user = None
         return None
