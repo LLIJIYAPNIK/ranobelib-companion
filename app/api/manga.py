@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from mangalib import Chapter, ChapterBranch, Page, Title, Volume
@@ -54,6 +55,7 @@ from app.jobs.manga_export import (
 from app.markdown_render import render_comment_body
 from app.services.exports import temp_export_path
 from app.services.manga import (
+    CHAPTER_DATA_TIMEOUT_S,
     MangaCatalogReferences,
     available_manga_export_formats,
     cover_url,
@@ -69,7 +71,7 @@ from app.services.manga import (
     pick_random_manga,
 )
 from app.services.manga_client import open_manga_client
-from app.services.relations import RelatedRelease, manga_relations
+from app.services.relations import RelatedRelease, TitleRelations, manga_relations
 from app.templating import templates
 
 router = APIRouter(prefix="/manga")
@@ -781,6 +783,17 @@ async def manga_title_lamp(
     )
 
 
+_RELATIONS_TIMEOUT_S = 5.0
+
+
+async def _safe_manga_relations(slug_url: str) -> TitleRelations:
+    """Bound optional related-releases lookup so a slow endpoint never stalls the title page."""
+    try:
+        return await asyncio.wait_for(manga_relations(slug_url), timeout=_RELATIONS_TIMEOUT_S)
+    except TimeoutError:
+        return TitleRelations()
+
+
 @router.get("/{slug_url}")
 async def manga_title_page(
     request: Request,
@@ -790,7 +803,7 @@ async def manga_title_page(
     """Manga title page: Webnovells Lamp layout, volume shelf, chapters, related titles."""
     (title, volumes), related = await asyncio.gather(
         get_manga_info_and_toc(slug_url),
-        manga_relations(slug_url),
+        _safe_manga_relations(slug_url),
     )
     entry: MangaLibraryEntry | None = None
     read_chapters: set[tuple[str, str]] = set()
@@ -1127,9 +1140,15 @@ async def manga_chapter_data(
     branch_id: int | None = None,
 ) -> JSONResponse:
     """JSON chapter payload for seamless next-chapter loading in Webtoon mode."""
-    title, volumes, chapter = await get_manga_chapter_with_context(
-        slug_url, volume, number, branch_id=branch_id
-    )
+    try:
+        title, volumes, chapter = await asyncio.wait_for(
+            get_manga_chapter_with_context(slug_url, volume, number, branch_id=branch_id),
+            timeout=CHAPTER_DATA_TIMEOUT_S,
+        )
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(
+            f"Timed out fetching manga chapter data {slug_url} {volume}/{number}"
+        ) from exc
     _, next_ch, _ = _find_adjacent_open_chapters(
         title.slug_url,
         volumes,
@@ -1184,6 +1203,7 @@ async def manga_chapter_page_image(
     page_number: int,
     branch_id: int | None = None,
     server: str | None = None,
+    retry: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
     """Same-origin proxy for a single manga page image via ``MangaLib.download_page()``.
 
@@ -1196,7 +1216,10 @@ async def manga_chapter_page_image(
     target = next((p for p in chapter.pages if p.number == page_number), None)
     if target is None:
         raise HTTPException(status_code=404, detail="Страница не найдена")
-    image_bytes = await download_manga_page(slug_url, target, server=server)
+    if retry is not None:
+        image_bytes = await download_manga_page(slug_url, target, server=server, fresh=True)
+    else:
+        image_bytes = await download_manga_page(slug_url, target, server=server)
     media_type = _detect_image_media_type(image_bytes)
     return Response(
         content=image_bytes,
