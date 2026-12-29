@@ -18,6 +18,7 @@ Transaction & cleanup contract:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -208,7 +209,9 @@ async def import_epub(
         sha256_hex = hasher.hexdigest()
 
         try:
-            parsed = parse_epub(tmp_path, title_id=title_id, original_filename=original_filename)
+            parsed = await asyncio.to_thread(
+                parse_epub, tmp_path, title_id=title_id, original_filename=original_filename
+            )
         except EpubValidationError as exc:
             raise InvalidEpubError(str(exc)) from exc
 
@@ -218,15 +221,17 @@ async def import_epub(
         cover_media_type: str | None = None
         asset_rows: list[tuple[uuid.UUID, str, str, int, str]] = []
 
-        try:
+        def _store_epub_objects() -> tuple[str | None, str | None]:
             store.put_file(epub_key, tmp_path)
             written_keys.append(epub_key)
 
+            local_cover_key: str | None = None
+            local_cover_media_type: str | None = None
             if parsed.cover is not None:
-                cover_key = f"covers/{title_id}{parsed.cover.extension}"
-                cover_media_type = parsed.cover.media_type
-                store.put_bytes(cover_key, parsed.cover.data)
-                written_keys.append(cover_key)
+                local_cover_key = f"covers/{title_id}{parsed.cover.extension}"
+                local_cover_media_type = parsed.cover.media_type
+                store.put_bytes(local_cover_key, parsed.cover.data)
+                written_keys.append(local_cover_key)
 
             for asset in parsed.assets:
                 asset_key = f"assets/{title_id}/{asset.asset_id}{asset.extension}"
@@ -241,9 +246,13 @@ async def import_epub(
                         asset.source_href,
                     )
                 )
+            return local_cover_key, local_cover_media_type
+
+        try:
+            cover_key, cover_media_type = await asyncio.to_thread(_store_epub_objects)
         except StorageError as exc:
             logger.exception("Storage error while importing EPUB for user_id=%s", user_id)
-            failed = store.delete_many(written_keys)
+            failed = await asyncio.to_thread(store.delete_many, written_keys)
             if failed:
                 logger.error("Failed to roll back storage keys after storage error: %s", failed)
             raise UserTitleStorageError(
@@ -276,7 +285,7 @@ async def import_epub(
             )
         except Exception as exc:
             logger.exception("Database error while importing EPUB for user_id=%s", user_id)
-            failed = store.delete_many(written_keys)
+            failed = await asyncio.to_thread(store.delete_many, written_keys)
             if failed:
                 logger.error("Failed to roll back storage keys after DB error: %s", failed)
             raise UserTitleStorageError(
@@ -324,7 +333,7 @@ async def delete_user_title(
         return DeleteUserTitleResult(deleted=False, failed_storage_keys=[])
 
     store = storage if storage is not None else get_storage()
-    failed = store.delete_many(keys)
+    failed = await asyncio.to_thread(store.delete_many, keys)
     if failed:
         logger.error(
             "Partial storage cleanup failure after deleting user_title=%s: failed_keys=%s",

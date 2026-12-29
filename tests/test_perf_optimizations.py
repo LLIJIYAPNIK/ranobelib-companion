@@ -347,3 +347,121 @@ def test_server_timing_header_is_emitted_on_app_routes() -> None:
     assert resp.status_code == 200
     timing = resp.headers.get("server-timing", "")
     assert "total;dur=" in timing
+
+
+async def test_get_current_user_skips_db_on_public_asset_and_proxy_routes() -> None:
+    from app.auth import dependencies as auth_deps
+
+    def _fail_connection():
+        raise AssertionError("DB connection() must not be called on public asset/proxy routes")
+
+    for path in (
+        "/health",
+        "/images/view",
+        "/images/download",
+        "/anime/hls/proxy",
+        "/manifest.webmanifest",
+        "/service-worker.js",
+        "/robots.txt",
+        "/static/css/app.css",
+        "/avatars/42.png",
+        "/comment-attachments/clip.mp4",
+    ):
+        req = SimpleNamespace(
+            url=SimpleNamespace(path=path),
+            scope={"path": path, "session": {"user_id": 1, "session_version": 0}},
+            session={"user_id": 1, "session_version": 0},
+            state=SimpleNamespace(),
+        )
+        with patch.object(auth_deps, "connection", _fail_connection):
+            result = await auth_deps.get_current_user(req)  # type: ignore[arg-type]
+        assert result is None, path
+        assert req.state.current_user is None, path
+        assert req.state.active_ban is None, path
+
+
+async def test_get_current_user_uses_single_joined_user_and_ban_lookup() -> None:
+    from app.auth import dependencies as auth_deps
+    from app.db.bans import Ban
+    from app.db.users import User
+
+    active_user = User(7, "reader@example.com", "hash", "2026-10-01T00:00:00+00:00")
+    ban = Ban(1, 7, "spam", "2026-10-01T00:00:00+00:00", None, None, None)
+
+    @asynccontextmanager
+    async def _fake_connection():
+        yield object()
+
+    req_ok = SimpleNamespace(
+        url=SimpleNamespace(path="/library"),
+        scope={"session": {"user_id": 7, "session_version": 1}},
+        session={"user_id": 7, "session_version": 1},
+        state=SimpleNamespace(),
+    )
+    mock_lookup = AsyncMock(return_value=(active_user, None))
+    with (
+        patch.object(auth_deps, "connection", _fake_connection),
+        patch.object(auth_deps, "get_user_with_active_ban", mock_lookup),
+    ):
+        got = await auth_deps.get_current_user(req_ok)  # type: ignore[arg-type]
+    assert got is active_user
+    assert req_ok.state.current_user is active_user
+    assert req_ok.state.active_ban is None
+    mock_lookup.assert_awaited_once()
+
+    req_banned = SimpleNamespace(
+        url=SimpleNamespace(path="/library"),
+        scope={"session": {"user_id": 7, "session_version": 1}},
+        session={"user_id": 7, "session_version": 1},
+        state=SimpleNamespace(),
+    )
+    mock_banned_lookup = AsyncMock(return_value=(active_user, ban))
+    with (
+        patch.object(auth_deps, "connection", _fake_connection),
+        patch.object(auth_deps, "get_user_with_active_ban", mock_banned_lookup),
+    ):
+        got_banned = await auth_deps.get_current_user(req_banned)  # type: ignore[arg-type]
+    assert got_banned is None
+    assert req_banned.state.current_user is None
+    assert req_banned.state.active_ban is ban
+    mock_banned_lookup.assert_awaited_once()
+
+
+def test_service_worker_caches_rendered_output_and_returns_304_on_matching_etag() -> None:
+    from app.api import pwa
+
+    pwa.clear_service_worker_cache()
+    client = TestClient(app)
+
+    first = client.get("/service-worker.js")
+    assert first.status_code == 200
+    etag = first.headers.get("etag")
+    assert etag
+
+    with patch.object(
+        pwa.hashlib,
+        "sha256",
+        side_effect=AssertionError("repeat /service-worker.js must hit cache without rehashing"),
+    ):
+        second = client.get("/service-worker.js", headers={"If-None-Match": etag})
+        third = client.get("/service-worker.js")
+
+    assert second.status_code == 304
+    assert second.headers.get("etag") == etag
+    assert second.headers.get("cache-control") == "no-cache"
+    assert third.status_code == 200
+    assert third.text == first.text
+
+
+def test_background_polling_scripts_pause_when_document_hidden() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "app/static/js/downloads-status.js",
+        "app/static/js/download-ready.js",
+        "app/static/js/notifications-panel.js",
+    ):
+        source = (root / rel).read_text(encoding="utf-8")
+        assert "document.hidden" in source, rel
+        assert "visibilitychange" in source, rel

@@ -21,7 +21,7 @@
 // .cookie-notice already use for their own mobile positioning.
 (() => {
   const GAP = 8;
-  const UNREAD_POLL_INTERVAL = 15000;
+  const UNREAD_POLL_INTERVAL = 30000;
   const mobileQuery = window.matchMedia("(max-width: 767px)");
 
   const sidebar = document.querySelector('[data-role="sidebar"]');
@@ -152,14 +152,30 @@
     }
   }
 
+  let pollTimerId = null;
+  let pollInFlight = false;
+
+  function scheduleUnreadPoll() {
+    if (pollTimerId !== null) {
+      clearTimeout(pollTimerId);
+      pollTimerId = null;
+    }
+    if (document.hidden) return;
+    pollTimerId = setTimeout(pollUnreadCount, UNREAD_POLL_INTERVAL);
+  }
+
   async function pollUnreadCount() {
+    if (document.hidden || pollInFlight) return;
+    pollInFlight = true;
     try {
       const response = await fetch("/notifications/unread-count");
       if (response.ok) applyUnreadCount((await response.json()).unread_count);
     } catch {
       // Next tick tries again - same tolerance as downloads-status.js's own poll loop.
+    } finally {
+      pollInFlight = false;
     }
-    setTimeout(pollUnreadCount, UNREAD_POLL_INTERVAL);
+    scheduleUnreadPoll();
   }
 
   trigger.addEventListener("click", () => (isOpen() ? close() : open()));
@@ -190,5 +206,16 @@
     if (event.key === "Escape" && isOpen()) close(true);
   });
 
-  pollUnreadCount();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (pollTimerId !== null) {
+        clearTimeout(pollTimerId);
+        pollTimerId = null;
+      }
+    } else {
+      pollUnreadCount();
+    }
+  });
+
+  if (!document.hidden) pollUnreadCount();
 })();

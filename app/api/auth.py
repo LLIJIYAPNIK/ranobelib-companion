@@ -6,6 +6,7 @@ with a ranobelib.me account (see CLAUDE.md, "Обязательные решен
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 import psycopg
@@ -113,7 +114,7 @@ async def register(
     else:
         try:
             validate_password_strength(password, email)
-            password_hash = hash_password(password)
+            password_hash = await asyncio.to_thread(hash_password, password)
         except PasswordTooWeakError:
             error = "Пароль слишком простой или короткий (минимум 8 символов)"
         except PasswordTooLongError:
@@ -367,7 +368,7 @@ async def login(
 
     user = await get_user_by_email(conn, email)
     # Same message either way - not confirming/denying whether an email is registered.
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None or not await asyncio.to_thread(verify_password, password, user.password_hash):
         return templates.TemplateResponse(
             request,
             _auth_template(request, "login.html"),
@@ -531,7 +532,7 @@ async def confirm_password_reset(
         assert user is not None  # the token's own FK guarantees this
         try:
             validate_password_strength(new_password, user.email)
-            new_password_hash = hash_password(new_password)
+            new_password_hash = await asyncio.to_thread(hash_password, new_password)
         except PasswordTooWeakError:
             error = "Пароль слишком простой или короткий (минимум 8 символов)"
         except PasswordTooLongError:
