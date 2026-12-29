@@ -629,3 +629,109 @@ def test_migration_0043_defines_wave2_performance_indexes() -> None:
     assert "idx_notifications_user_read_created_id" in sql
     assert "idx_manga_library_user_last_read" in sql
     assert "idx_comments_user_recent" in sql
+
+
+def test_app_middlewares_use_pure_asgi_without_base_http_middleware() -> None:
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    for mw in app.user_middleware:
+        assert mw.cls is not BaseHTTPMiddleware, f"Unexpected BaseHTTPMiddleware: {mw}"
+
+
+def test_security_headers_csp_is_cached_and_applied_via_asgi() -> None:
+    from app import security_headers
+
+    security_headers._cached_csp.cache_clear()
+    client = TestClient(app)
+    r1 = client.get("/health")
+    r2 = client.get("/health")
+    r_anime = client.get("/anime/hls/proxy")
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.headers["content-security-policy"] == r2.headers["content-security-policy"]
+    assert "media-src" in r_anime.headers["content-security-policy"]
+    assert security_headers._cached_csp.cache_info().hits >= 1
+
+
+def test_rate_limit_prunes_stale_keys() -> None:
+    import time
+
+    from app.auth import rate_limit
+
+    rate_limit._attempts.clear()
+    rate_limit._last_prune_at = 0.0
+    old = time.monotonic() - 10_000.0
+    rate_limit._attempts["stale:1"] = [old]
+    rate_limit._attempts["stale:2"] = [old]
+
+    assert rate_limit.is_rate_limited("fresh:1") is False
+    assert "stale:1" not in rate_limit._attempts
+    assert "stale:2" not in rate_limit._attempts
+    assert "fresh:1" in rate_limit._attempts
+
+
+def test_download_and_manga_job_stores_evict_expired_terminal_jobs() -> None:
+    import time
+
+    from app.jobs import manga_export, store
+
+    old_job = store.create_job("1--old", "epub", user_id=1)
+    old_job.status = "done"
+    old_job.finished_at = time.monotonic() - 7200.0
+    active_job = store.create_job("2--active", "epub", user_id=1)
+    active_job.status = "running"
+
+    try:
+        store.sweep_expired_result_files(60.0, job_ttl_seconds=3600.0)
+        assert store.get_job(old_job.id) is None
+        assert store.get_job(active_job.id) is active_job
+    finally:
+        store._jobs.pop(old_job.id, None)
+        store._jobs.pop(active_job.id, None)
+
+    manga_export.reset_manga_export_state()
+    old_manga = manga_export.MangaExportJob(
+        id="old-m",
+        slug_url="1--manga",
+        fmt="cbz",
+        status="error",
+        finished_at=time.monotonic() - 7200.0,
+    )
+    active_manga = manga_export.MangaExportJob(
+        id="active-m",
+        slug_url="2--manga",
+        fmt="cbz",
+        status="downloading",
+    )
+    manga_export._jobs[old_manga.id] = old_manga
+    manga_export._jobs[active_manga.id] = active_manga
+    try:
+        manga_export.sweep_expired_manga_files(job_ttl_seconds=3600.0)
+        assert old_manga.id not in manga_export._jobs
+        assert active_manga.id in manga_export._jobs
+    finally:
+        manga_export.reset_manga_export_state()
+
+
+def test_wave3_infra_configs_contain_expected_tuning() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    assert dockerfile.index("COPY pyproject.toml uv.lock") < dockerfile.index("COPY . .")
+    assert "--no-dev" in dockerfile
+    assert "--loop" in dockerfile and "uvloop" in dockerfile and "httptools" in dockerfile
+
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "shared_buffers=" in compose
+    assert "random_page_cost=1.1" in compose
+    assert "log_min_duration_statement=200" in compose
+    assert "shm_size:" in compose
+
+    nginx = (root / "deploy" / "webnovells.ru.conf").read_text(encoding="utf-8")
+    assert "upstream app_backend" in nginx
+    assert "keepalive 32;" in nginx
+    assert "proxy_cache wn_images;" in nginx
+
+    cd = (root / ".github" / "workflows" / "cd.yml").read_text(encoding="utf-8")
+    assert "cache-from: type=gha" in cd
