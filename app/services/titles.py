@@ -18,10 +18,12 @@ from dataclasses import dataclass
 from weakref import WeakKeyDictionary
 
 import httpx
+from ranobelib import RanobeLib as _DEFAULT_RANOBELIB
 from ranobelib import RanobeLibError
 from ranobelib.models import Title, Volume
 
 from app.config import get_settings
+from app.services import client as _client_mod
 from app.services.client import open_client
 
 _MEM_TTL_CAP_S = 300.0
@@ -41,6 +43,8 @@ class _TitleTTLCache[V]:
         self._store.clear()
 
     def _ttl(self) -> float:
+        if _client_mod.RanobeLib is not _DEFAULT_RANOBELIB:
+            return 0.0
         cfg = get_settings().cache_ttl
         return min(cfg, _MEM_TTL_CAP_S) if cfg > 0 else 0.0
 
