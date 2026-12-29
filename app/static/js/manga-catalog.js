@@ -309,7 +309,9 @@
   const sheetEl = page.querySelector('[data-role="manga-filters-sheet"]');
   const sheetForm = page.querySelector('[data-role="manga-sheet-form"]');
   const sheetReset = page.querySelector('[data-role="manga-sheet-reset"]');
+  const sheetQuery = sheetForm?.querySelector('[data-role="manga-sheet-query"]');
   const sheetOpenBtns = [...page.querySelectorAll('[data-role="manga-sheet-open"]')];
+  let sheetApplying = false;
 
   function openMobileFilterSheet(opener) {
     if (!window.bottomSheet || !sheetEl) return false;
@@ -317,15 +319,18 @@
       title: "Фильтры манги",
       content: sheetEl,
       opener,
+      onClose: () => {
+        if (!sheetApplying && sheetForm) sheetForm.reset();
+      },
     });
     return true;
   }
 
-  const toolbarEl = page.querySelector('[data-role="manga-toolbar"]');
+  const toolbarEl = page.querySelector('[data-role="catalog-scroll-header"]');
   if (toolbarEl) toolbarEl.classList.add("catalog-toolbar--autosubmit");
 
   function syncMobileToolbarButtons() {
-    const useSheet = mobile.matches && Boolean(window.bottomSheet && sheetEl);
+    const useSheet = mobile.matches && Boolean(document.querySelector('[data-role="bottom-sheet"]') && sheetEl);
     page.classList.toggle("wn-catalog--sheet", useSheet);
     sheetOpenBtns.forEach((btn) => {
       btn.hidden = !useSheet;
@@ -337,6 +342,19 @@
   sheetOpenBtns.forEach((btn) => {
     btn.addEventListener("click", () => openMobileFilterSheet(btn));
   });
+
+  if (sheetForm) {
+    sheetForm.addEventListener("submit", () => {
+      sheetApplying = true;
+      const searchEl = page.querySelector('[data-role="manga-search-input"]');
+      if (sheetQuery && searchEl) sheetQuery.value = searchEl.value.trim();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted || !window.bottomSheet?.isOpen()) return;
+      sheetApplying = false;
+      window.bottomSheet.close();
+    });
+  }
 
   if (sheetReset && sheetForm) {
     sheetReset.addEventListener("click", () => {
@@ -392,13 +410,15 @@
   const searchForm = document.getElementById("manga-search-form");
 
   if (searchInput && clearBtn) {
+    const hadQuery = searchInput.value.trim().length > 0;
     searchInput.addEventListener("input", () => {
       clearBtn.hidden = searchInput.value.trim().length === 0;
     });
     clearBtn.addEventListener("click", () => {
       searchInput.value = "";
       clearBtn.hidden = true;
-      searchInput.focus();
+      if (hadQuery && searchForm) searchForm.requestSubmit();
+      else searchInput.focus();
     });
   }
 
@@ -418,47 +438,117 @@
     sortSelect.addEventListener("change", () => searchForm.requestSubmit());
   }
 
-  // --- Load more (/manga/cards?) ------------------------------------------------------
-  const moreWrap = page.querySelector('[data-role="manga-more"]');
-  const loadMoreBtn = page.querySelector('[data-role="manga-load-more"]');
-  const loadError = page.querySelector('[data-role="manga-load-error"]');
+  // --- Infinite scroll (/manga/cards? — 1-to-1 parity with catalog-scroll.js) ---------
+  const sentinel = page.querySelector('[data-role="catalog-sentinel"]');
+  const statusEl = page.querySelector('[data-role="catalog-loading"]');
+  const errorBox = page.querySelector('[data-role="catalog-load-error"]');
+  const endEl = page.querySelector('[data-role="catalog-end"]');
 
-  if (grid && moreWrap && loadMoreBtn) {
+  if (grid && sentinel) {
+    let nextPage = grid.dataset.nextPage ? Number(grid.dataset.nextPage) : null;
     let loading = false;
-    loadMoreBtn.addEventListener("click", async () => {
-      const nextPage = grid.dataset.nextPage;
-      if (!nextPage || loading) return;
-      loading = true;
-      loadMoreBtn.disabled = true;
-      const originalText = loadMoreBtn.textContent;
-      loadMoreBtn.textContent = "Загружаем…";
-      if (loadError) {
-        loadError.hidden = true;
-        loadError.textContent = "";
-      }
+    let failed = false;
 
+    const skeleton = (i) =>
+      `<div class="catalog-card catalog-grid__skeleton" style="--i: ${i}" aria-hidden="true">` +
+      '<span class="catalog-skeleton__cover"></span>' +
+      '<span class="catalog-skeleton__line catalog-skeleton__line--title"></span>' +
+      '<span class="catalog-skeleton__line catalog-skeleton__line--meta"></span></div>';
+
+    function showLoading() {
+      grid.insertAdjacentHTML("beforeend", [0, 1, 2, 3, 4, 5].map(skeleton).join(""));
+      grid.setAttribute("aria-busy", "true");
+      if (statusEl) statusEl.textContent = "Загружаем ещё…";
+    }
+
+    function hideLoading() {
+      grid.querySelectorAll(".catalog-grid__skeleton").forEach((el) => el.remove());
+      grid.removeAttribute("aria-busy");
+      if (statusEl) statusEl.textContent = "";
+    }
+
+    function showError() {
+      failed = true;
+      if (!errorBox) return;
+      errorBox.innerHTML =
+        '<div class="catalog-feed-error">' +
+        '<svg class="catalog-feed-error__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>' +
+        '<span class="catalog-feed-error__copy">' +
+        '<span class="catalog-feed-error__text">Не удалось загрузить ещё</span>' +
+        '<span class="catalog-feed-error__hint">Уже загруженные тайтлы останутся на месте</span>' +
+        "</span>" +
+        '<button type="button" class="catalog-feed-error__retry" data-role="catalog-retry">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>' +
+        "Повторить</button>" +
+        "</div>";
+    }
+
+    function clearError() {
+      failed = false;
+      if (errorBox) errorBox.innerHTML = "";
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!failed && entries.some((entry) => entry.isIntersecting)) loadNextPage();
+      },
+      { rootMargin: "800px 0px" }
+    );
+
+    function rearm() {
+      observer.unobserve(sentinel);
+      observer.observe(sentinel);
+    }
+
+    async function loadNextPage() {
+      if (loading || !nextPage) return;
+      loading = true;
+      showLoading();
+      let html = null;
+      let following = "";
       try {
         const params = new URLSearchParams(grid.dataset.query || "");
-        params.set("page", nextPage);
+        params.set("page", String(nextPage));
         const resp = await fetch(`/manga/cards?${params.toString()}`, {
           headers: { Accept: "text/html" },
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const html = await resp.text();
-        if (html.trim()) grid.insertAdjacentHTML("beforeend", html);
-        const following = resp.headers.get("X-Next-Page") || "";
-        grid.dataset.nextPage = following;
-        if (!following) moreWrap.hidden = true;
-      } catch (_err) {
-        if (loadError) {
-          loadError.textContent = "Не удалось загрузить следующую страницу. Попробуйте ещё раз.";
-          loadError.hidden = false;
+        if (resp.ok) {
+          html = await resp.text();
+          following = resp.headers.get("X-Next-Page") || "";
         }
-      } finally {
-        loading = false;
-        loadMoreBtn.disabled = false;
-        loadMoreBtn.textContent = originalText;
+      } catch {
+        html = null;
       }
-    });
+      hideLoading();
+      loading = false;
+
+      if (html === null) {
+        showError();
+        return;
+      }
+
+      if (html.trim()) grid.insertAdjacentHTML("beforeend", html);
+      grid.dataset.nextPage = following;
+      nextPage = following ? Number(following) : null;
+      if (!nextPage) {
+        observer.unobserve(sentinel);
+        if (endEl) endEl.hidden = false;
+        return;
+      }
+      rearm();
+    }
+
+    if (errorBox) {
+      errorBox.addEventListener("click", (event) => {
+        if (!event.target.closest('[data-role="catalog-retry"]')) return;
+        clearError();
+        loadNextPage();
+      });
+    }
+
+    if (nextPage) {
+      window.addEventListener("resize", rearm);
+      observer.observe(sentinel);
+    }
   }
 })();
