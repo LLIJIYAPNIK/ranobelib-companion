@@ -12,10 +12,13 @@ import asyncio
 import sys
 from collections.abc import Iterator
 
+import bcrypt
 import pytest
 
 from app.auth.rate_limit import _attempts
 from tests.auth_helpers import record_email, sent_emails
+
+_ORIG_BCRYPT_GENSALT = bcrypt.gensalt
 
 if sys.platform == "win32":
     # Same requirement as app/main.py's own WindowsSelectorEventLoopPolicy (psycopg's
@@ -25,6 +28,24 @@ if sys.platform == "win32":
     # tests/test_production_startup.py's own module docstring). conftest.py is always
     # collected before any test module, so this reliably runs first regardless.
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
+@pytest.fixture(autouse=True)
+def _fast_bcrypt_in_tests(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Use minimum bcrypt cost (4 rounds, ~1 ms vs ~250 ms at 12 rounds) during tests.
+
+    Production code in app/auth/passwords.py stays untouched (default 12 rounds), and
+    tests/test_auth_passwords.py is excluded so default-cost hashing remains covered.
+    """
+    if request.node.path.name == "test_auth_passwords.py":
+        return
+
+    def _fast_gensalt(rounds: int = 4, prefix: bytes = b"2b") -> bytes:
+        return _ORIG_BCRYPT_GENSALT(rounds=min(rounds, 4), prefix=prefix)
+
+    monkeypatch.setattr(bcrypt, "gensalt", _fast_gensalt)
 
 
 @pytest.fixture(autouse=True)

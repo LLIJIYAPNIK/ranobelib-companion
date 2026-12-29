@@ -25,6 +25,7 @@ from app.comment_attachment import (
     remove_comment_attachment,
     save_comment_attachment,
 )
+from app.db.activity import record_chapter_read
 from app.db.connection import connection, get_connection, pool_stats
 from app.db.manga_comments import (
     MangaComment,
@@ -1086,16 +1087,28 @@ async def manga_chapter_reader(
     )
 
     saved_page: int | None = None
-    if page is None and user is not None:
-        async with connection() as conn:
-            entry = await get_manga_entry(conn, user.id, title.slug_url)
-        if (
-            entry is not None
-            and entry.last_read_volume == chapter.volume
-            and entry.last_read_number == chapter.number
-            and entry.last_read_page > 1
-        ):
-            saved_page = entry.last_read_page
+    if user is not None and pool_stats()[2] > 0:
+        try:
+            async with connection() as conn:
+                if page is None:
+                    entry = await get_manga_entry(conn, user.id, title.slug_url)
+                    if (
+                        entry is not None
+                        and entry.last_read_volume == chapter.volume
+                        and entry.last_read_number == chapter.number
+                        and entry.last_read_page > 1
+                    ):
+                        saved_page = entry.last_read_page
+                await record_chapter_read(
+                    conn,
+                    user.id,
+                    title.slug_url,
+                    str(chapter.volume),
+                    str(chapter.number),
+                    media_kind="manga",
+                )
+        except (PsycopgError, PoolClosed, PoolTimeout, RuntimeError):
+            pass
 
     start_page = page if page is not None else (saved_page or 1)
     initial_page = min(start_page, len(pages)) if pages else 1
@@ -1137,6 +1150,7 @@ async def manga_chapter_data(
     slug_url: str,
     volume: int,
     number: str,
+    user: Annotated[User | None, Depends(get_current_user)],
     branch_id: int | None = None,
 ) -> JSONResponse:
     """JSON chapter payload for seamless next-chapter loading in Webtoon mode."""
@@ -1149,6 +1163,19 @@ async def manga_chapter_data(
         raise httpx.ReadTimeout(
             f"Timed out fetching manga chapter data {slug_url} {volume}/{number}"
         ) from exc
+    if user is not None and pool_stats()[2] > 0:
+        try:
+            async with connection() as conn:
+                await record_chapter_read(
+                    conn,
+                    user.id,
+                    title.slug_url,
+                    str(chapter.volume),
+                    str(chapter.number),
+                    media_kind="manga",
+                )
+        except (PsycopgError, PoolClosed, PoolTimeout, RuntimeError):
+            pass
     _, next_ch, _ = _find_adjacent_open_chapters(
         title.slug_url,
         volumes,

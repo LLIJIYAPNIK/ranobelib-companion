@@ -16,11 +16,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from psycopg import AsyncConnection
+from psycopg import Error as PsycopgError
 
 from app.api.activity import (
     DAY_PATTERN,
@@ -28,21 +29,30 @@ from app.api.activity import (
     WEEKDAYS,
     build_reading_month,
     parse_calendar_query,
+    parse_media_kind,
 )
-from app.api.library import currently_reading_for_users, library_items_for_user
+from app.api.library import library_items_for_user
 from app.auth.dependencies import get_current_user
-from app.db.activity import daily_active_seconds
+from app.db.activity import active_seconds_by_media_kind
+from app.db.anime_comments import count_anime_comments_by_user
 from app.db.comments import count_comments_by_user
 from app.db.connection import connection, get_connection
 from app.db.friendships import get_friend_button_state, list_friends
+from app.db.manga_comments import count_manga_comments_by_user
 from app.db.user_titles import list_published_titles_by_user
 from app.db.users import User, get_user_by_id
+from app.services.unified_library import (
+    MEDIA_KIND_LABELS,
+    currently_active_for_user,
+    currently_active_for_users,
+    merge_unified_library_items,
+)
 from app.templating import templates
 from app.timezones import user_timezone
 
 router = APIRouter()
 
-# The «за год» figure: reading time over the trailing year.
+# The «за год» figure: active reading/watching time over the trailing year.
 _YEAR_WEEKS = 52
 
 
@@ -62,6 +72,22 @@ class ProfileStat:
 
     value: str
     label: str
+    tooltip: str | None = None
+
+
+@dataclass(frozen=True)
+class FormatTimeShare:
+    kind: str
+    label: str
+    time_label: str
+    seconds: int
+
+
+@dataclass(frozen=True)
+class FriendStatus:
+    verb: str
+    name: str
+    kind: str
 
 
 @router.get("/profile")
@@ -70,6 +96,8 @@ async def own_profile_page(
     user: Annotated[User | None, Depends(get_current_user)],
     month: Annotated[str | None, Query(pattern=MONTH_PATTERN)] = None,
     day: Annotated[str | None, Query(pattern=DAY_PATTERN)] = None,
+    kind: Annotated[Literal["all", "ranobe", "manga", "anime"] | None, Query()] = None,
+    lib_kind: Annotated[Literal["all", "ranobe", "manga", "anime"] | None, Query()] = None,
 ) -> HTMLResponse:
     """Same locked-screen gate as /library, /downloads, /activity and /settings/*
     (PR 22/90/91) - there's nothing to redirect an anonymous visitor's *own* profile to.
@@ -86,6 +114,8 @@ async def own_profile_page(
             viewer_id=user.id,
             conn=conn,
             calendar_query=parse_calendar_query(month, day),
+            calendar_kind=parse_media_kind(kind),
+            library_kind=parse_media_kind(lib_kind),
         )
 
 
@@ -97,8 +127,10 @@ async def public_profile_page(
     conn: Annotated[AsyncConnection, Depends(get_connection)],
     month: Annotated[str | None, Query(pattern=MONTH_PATTERN)] = None,
     day: Annotated[str | None, Query(pattern=DAY_PATTERN)] = None,
+    kind: Annotated[Literal["all", "ranobe", "manga", "anime"] | None, Query()] = None,
+    lib_kind: Annotated[Literal["all", "ranobe", "manga", "anime"] | None, Query()] = None,
 ) -> HTMLResponse:
-    """`month`/`day` pick the reading calendar's month and day, as on «Активность»."""
+    """`month`/`day`/`kind` pick the activity calendar's month, day, and media format."""
     profile_user = await get_user_by_id(conn, user_id)
     if profile_user is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
@@ -110,6 +142,8 @@ async def public_profile_page(
         viewer_id=viewer.id if viewer is not None else None,
         conn=conn,
         calendar_query=parse_calendar_query(month, day),
+        calendar_kind=parse_media_kind(kind),
+        library_kind=parse_media_kind(lib_kind),
     )
 
 
@@ -121,14 +155,16 @@ async def _render_profile(
     viewer_id: int | None,
     conn: AsyncConnection,
     calendar_query: tuple[date | None, date | None] = (None, None),
+    calendar_kind: str | None = None,
+    library_kind: str | None = None,
 ) -> HTMLResponse:
-    items = await library_items_for_user(profile_user, conn)
-    # Most recently read first (see library_items_for_user/list_entries's own ordering) -
-    # but the top entry might just be the most recently *added*, never actually opened,
-    # so "Читает сейчас" only shows up once that entry genuinely has a read position.
-    currently_reading = items[0] if items and items[0]["entry"].last_read_at else None
+    ranobe_items = await library_items_for_user(profile_user, conn)
+    items = await merge_unified_library_items(ranobe_items, profile_user, conn)
+    # Most recently read/watched across Ranobe, Manga, and Anime (only when there is an
+    # actual read/watch position, never a never-opened bookmark).
+    currently_reading = await currently_active_for_user(ranobe_items, profile_user, conn)
 
-    # PR 201/202: the friends preview shown further down, gated the same way as the three
+    # PR 201/202: the friends preview shown further down, gated the same way as the
     # sections right below (computed unconditionally so the owner's own visit is
     # unaffected either way).
     friends = await list_friends(conn, profile_user.id)
@@ -146,6 +182,19 @@ async def _render_profile(
         if not profile_user.show_friends:
             friends = []
 
+    library_kind_counts = {
+        "all": len(items),
+        "ranobe": sum(1 for it in items if it.get("kind", "ranobe") == "ranobe"),
+        "manga": sum(1 for it in items if it.get("kind") == "manga"),
+        "anime": sum(1 for it in items if it.get("kind") == "anime"),
+    }
+    active_library_kind = library_kind or "all"
+    filtered_library = (
+        [it for it in items if it.get("kind", "ranobe") == active_library_kind]
+        if active_library_kind != "all"
+        else items
+    )
+
     # PR 199: which of the "Добавить в друзья" button's states to show - only meaningful
     # for a logged-in visitor looking at someone else's profile; None otherwise (an
     # anonymous visitor, or your own profile, has no friend-request UI at all).
@@ -154,29 +203,83 @@ async def _render_profile(
         friend_state = await get_friend_button_state(conn, viewer_id, profile_user.id)
 
     friend_preview = friends[:_FRIEND_PREVIEW_LIMIT]
-    comment_count = await count_comments_by_user(
+    ranobe_comments = await count_comments_by_user(
         conn, profile_user.id, include_hidden=is_own_profile
     )
+    manga_comments = 0
+    anime_comments = 0
+    try:
+        manga_comments = await count_manga_comments_by_user(
+            conn, profile_user.id, include_hidden=is_own_profile
+        )
+        anime_comments = await count_anime_comments_by_user(
+            conn, profile_user.id, include_hidden=is_own_profile
+        )
+    except (PsycopgError, AttributeError):
+        pass
+    comment_count = ranobe_comments + manga_comments + anime_comments
+
     # PR 322: the profile owner's own days, on their own clock, whoever is looking at
     # them - the month calendar of «Активность» (without today's «Читать дальше»: the
     # hero has it).
     month, day = calendar_query
-    reading_month = await build_reading_month(profile_user, conn, month, day)
-    year_seconds = await daily_active_seconds(
+    reading_month = await build_reading_month(
+        profile_user, conn, month, day, media_kind=calendar_kind
+    )
+    year_by_kind = await active_seconds_by_media_kind(
         conn, profile_user.id, weeks=_YEAR_WEEKS, tz=user_timezone(profile_user.timezone)
     )
+    total_year_seconds = sum(year_by_kind.values())
+    year_time_breakdown = [
+        FormatTimeShare(
+            kind=k,
+            label=MEDIA_KIND_LABELS[k],
+            time_label=_format_duration(year_by_kind[k]),
+            seconds=year_by_kind[k],
+        )
+        for k in ("ranobe", "manga", "anime")
+        if year_by_kind.get(k, 0) > 0
+    ]
+    time_tooltip = (
+        " · ".join(f"{item.label}: {item.time_label}" for item in year_time_breakdown)
+        if year_time_breakdown
+        else None
+    )
+    lib_parts = [
+        f"{MEDIA_KIND_LABELS[k]}: {library_kind_counts[k]}"
+        for k in ("ranobe", "manga", "anime")
+        if library_kind_counts[k] > 0
+    ]
+    lib_tooltip = " · ".join(lib_parts) if len(lib_parts) > 1 else None
+    comment_parts = [
+        f"{MEDIA_KIND_LABELS[k]}: {n}"
+        for k, n in (
+            ("ranobe", ranobe_comments),
+            ("manga", manga_comments),
+            ("anime", anime_comments),
+        )
+        if n > 0
+    ]
+    comment_tooltip = " · ".join(comment_parts) if len(comment_parts) > 1 else None
+
     # PR 277: a hidden section counts as empty here too - the same neutral "0" a genuinely
     # empty library/friend list shows, never a different state that would reveal a flag.
     stats = [
-        ProfileStat(_format_duration(sum(year_seconds.values())), "за год"),
-        ProfileStat(str(len(items)), _plural(len(items), "тайтл", "тайтла", "тайтлов")),
+        ProfileStat(_format_duration(total_year_seconds), "за год", tooltip=time_tooltip),
+        ProfileStat(
+            str(len(items)),
+            _plural(len(items), "тайтл", "тайтла", "тайтлов"),
+            tooltip=lib_tooltip,
+        ),
         ProfileStat(str(len(friends)), _plural(len(friends), "друг", "друга", "друзей")),
         ProfileStat(
             str(comment_count),
             _plural(comment_count, "комментарий", "комментария", "комментариев"),
+            tooltip=comment_tooltip,
         ),
     ]
 
+    calendar_base = "/profile" if is_own_profile else f"/profile/{profile_user.id}"
     return templates.TemplateResponse(
         request,
         "profile.html",
@@ -191,10 +294,13 @@ async def _render_profile(
             "comment_count": comment_count,
             "reading": reading_month,
             "weekdays": WEEKDAYS,
-            "calendar_base": "/profile" if is_own_profile else f"/profile/{profile_user.id}",
+            "calendar_base": calendar_base,
             "currently_reading": currently_reading,
             "library_items": items,
-            "library_preview": items[:_LIBRARY_PREVIEW_LIMIT],
+            "library_preview": filtered_library[:_LIBRARY_PREVIEW_LIMIT],
+            "library_kind_counts": library_kind_counts,
+            "active_library_kind": active_library_kind,
+            "year_time_breakdown": year_time_breakdown,
             "published_user_titles": published_user_titles,
             "friend_preview": friend_preview,
             "friend_count": len(friends),
@@ -235,20 +341,22 @@ async def profile_friends_page(
     )
 
 
-async def _friends_reading(friends: list, conn: AsyncConnection) -> dict[int, str]:
-    """PR 277: the "Читает «…»" line under each friend in the profile's "Друзья" preview,
-    keyed by user id - the same lookup and the same show_currently_reading rule as the home
-    page's friend activity (PR 200), for at most _FRIEND_PREVIEW_LIMIT friends. A friend
-    with nothing to show is simply absent."""
+async def _friends_reading(friends: list, conn: AsyncConnection) -> dict[int, FriendStatus]:
+    """PR 277 + Unified Media: the "Читает «…»" / "Смотрит «…»" line under each friend in
+    the profile's "Друзья" preview, keyed by user id across Ranobe, Manga, and Anime."""
     if not friends:
         return {}
-    by_user = await currently_reading_for_users([f.user.id for f in friends], conn)
-    reading: dict[int, str] = {}
+    by_user = await currently_active_for_users([f.user.id for f in friends], conn)
+    reading: dict[int, FriendStatus] = {}
     for user_id, item in by_user.items():
         friend_user = await get_user_by_id(conn, user_id)
         if friend_user is None or not friend_user.show_currently_reading:
             continue
-        reading[user_id] = item["name"] or item["entry"].slug_url  # type: ignore[union-attr]
+        reading[user_id] = FriendStatus(
+            verb=str(item.get("verb") or "Читает"),
+            name=str(item["name"] or item["slug_url"]),
+            kind=str(item.get("kind") or "ranobe"),
+        )
     return reading
 
 
