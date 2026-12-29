@@ -69,7 +69,21 @@
     return `${Math.round(total / 60)} мин`;
   }
 
+  let timerId = null;
+  let inFlight = false;
+
+  function schedule(delay) {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    if (document.hidden) return;
+    timerId = setTimeout(poll, delay);
+  }
+
   async function poll() {
+    if (document.hidden || inFlight) return;
+    inFlight = true;
     let jobs;
     try {
       const response = await fetch("/downloads/status");
@@ -78,7 +92,8 @@
       // An error body ({"detail": ...}) has no .length - it showed the badge as «0».
       if (!Array.isArray(jobs)) throw new Error("unexpected body");
     } catch {
-      setTimeout(poll, 2000);
+      inFlight = false;
+      schedule(section ? 2000 : 10000);
       return;
     }
 
@@ -132,8 +147,27 @@
       }
     }
 
-    setTimeout(poll, section ? 1500 : 5000);
+    inFlight = false;
+    const nextDelay = section
+      ? jobs.length > 0
+        ? 1500
+        : 5000
+      : jobs.length > 0
+        ? 5000
+        : 30000;
+    schedule(nextDelay);
   }
 
-  poll();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    } else {
+      poll();
+    }
+  });
+
+  if (!document.hidden) poll();
 })();

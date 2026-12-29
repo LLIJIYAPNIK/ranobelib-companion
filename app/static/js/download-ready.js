@@ -67,16 +67,45 @@
     }
   }
 
+  const ACTIVE_POLL_INTERVAL = 10000;
+  const IDLE_POLL_INTERVAL = 30000;
+  let timerId = null;
+  let inFlight = false;
+
+  function schedule(delay) {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+    if (document.hidden) return;
+    timerId = setTimeout(poll, delay);
+  }
+
   async function poll() {
+    if (document.hidden || inFlight) return;
+    inFlight = true;
     try {
       const response = await fetch("/downloads/ready");
       if (response.ok) ready = await response.json();
     } catch {
       // Network hiccup - just try again on the next tick.
+    } finally {
+      inFlight = false;
     }
     render();
-    setTimeout(poll, 10000);
+    schedule(ready.length > 0 ? ACTIVE_POLL_INTERVAL : IDLE_POLL_INTERVAL);
   }
 
-  poll();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    } else {
+      poll();
+    }
+  });
+
+  if (!document.hidden) poll();
 })();
