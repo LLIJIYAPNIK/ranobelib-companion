@@ -110,6 +110,11 @@ def clear_title_caches() -> None:
     _info_toc_cache.clear()
 
 
+def peek_cached_title_and_toc(slug_url: str) -> tuple[Title, list[Volume]] | None:
+    """Return cached ``(Title, volumes)`` without triggering an SDK call on miss."""
+    return _info_toc_cache.get(slug_url)
+
+
 async def cached_title_info(slug_url: str) -> Title:
     """Return ``Title`` metadata for ``slug_url`` via the SDK with short in-memory caching."""
     existing_pair = _info_toc_cache.get(slug_url)
@@ -128,8 +133,9 @@ async def cached_title_info_and_toc(slug_url: str) -> tuple[Title, list[Volume]]
 
     async def _load() -> tuple[Title, list[Volume]]:
         async with open_client(slug_url) as lib:
-            title = await lib.get_info()
-            volumes = await lib.get_table_of_contents()
+            title, volumes = await asyncio.gather(
+                lib.get_info(), lib.get_table_of_contents()
+            )
         _info_cache.put(slug_url, title)
         return title, volumes
 

@@ -14,8 +14,10 @@ from app.db.users import User
 from app.reading_progress import reading_progress_percent
 from app.recent_titles import remember
 from app.services.client import open_client
+from app.services.client import open_client as _default_open_client
 from app.services.exports import available_export_formats
 from app.services.relations import title_relations
+from app.services.titles import cached_title_info, cached_title_info_and_toc
 from app.templating import templates
 from app.title_contents import translators, volume_views
 
@@ -56,9 +58,12 @@ async def title_data(
     the same central exception handler as always, just answered as JSON by default (this
     is a fetch() call, not a page navigation - see _wants_html() in app/exceptions.py) for
     title-content-load.js to read `detail` from and show in place of the skeleton."""
-    async with open_client(slug_url) as lib:
-        title = await lib.get_info()
-        volumes = await lib.get_table_of_contents()
+    if open_client is _default_open_client:
+        title, volumes = await cached_title_info_and_toc(slug_url)
+    else:
+        async with open_client(slug_url) as lib:
+            title = await lib.get_info()
+            volumes = await lib.get_table_of_contents()
     cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
     library_entry = None
     if current_user is not None:
@@ -158,8 +163,11 @@ async def title_quickview(request: Request, slug_url: str) -> HTMLResponse:
     shows the summary/badges/credits already available from get_info(), not the chapter
     list.
     """
-    async with open_client(slug_url) as lib:
-        title = await lib.get_info()
+    if open_client is _default_open_client:
+        title = await cached_title_info(slug_url)
+    else:
+        async with open_client(slug_url) as lib:
+            title = await lib.get_info()
     cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
     return templates.TemplateResponse(
         request,
@@ -179,8 +187,11 @@ async def title_lamp(
     библиотеку»; on phones the same markup fills the title's bottom sheet. The same one
     open_client()/get_info() call as title_quickview() above, one title at a time and
     kept by the SDK cache - never one per card of a page."""
-    async with open_client(slug_url) as lib:
-        title = await lib.get_info()
+    if open_client is _default_open_client:
+        title = await cached_title_info(slug_url)
+    else:
+        async with open_client(slug_url) as lib:
+            title = await lib.get_info()
     in_library = None
     if user is not None:
         async with connection() as conn:
