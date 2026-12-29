@@ -1,157 +1,265 @@
 "use strict";
 
 (() => {
-  const page = document.querySelector('[data-role="anime-catalog-page"]');
-  const mobileMq = window.matchMedia("(max-width: 767px)");
-  const desktopLampMq = window.matchMedia("(min-width: 1120px) and (hover: hover)");
-
-  // --- Mobile sheet mode & toolbar toggles --------------------------------------------
-  const sheetOpenBtns = Array.from(document.querySelectorAll('[data-role="anime-sheet-open"]'));
-  const toolbar = document.querySelector('[data-role="anime-toolbar"]');
-  const syncMobileMode = () => {
-    const mobile = mobileMq.matches;
-    if (page) page.classList.toggle("wn-catalog--sheet", mobile);
-    if (toolbar) toolbar.classList.add("catalog-toolbar--autosubmit");
-    sheetOpenBtns.forEach((btn) => {
-      btn.hidden = !mobile;
-    });
-  };
-  syncMobileMode();
-  mobileMq.addEventListener("change", syncMobileMode);
-
-  // --- Filters drawer (desktop popover/drawer & mobile sheet) -------------------------
-  const toggleBtn = document.querySelector('[data-role="anime-filters-toggle"]');
-  const drawer = document.querySelector('[data-role="anime-filters"]');
-  const scrim = document.querySelector('[data-role="anime-filters-scrim"]');
-  const closeBtn = document.querySelector('[data-role="anime-filters-close"]');
-  const allGenresBtn = document.querySelector('[data-role="anime-genre-bar-all"]');
-
-  if (drawer && scrim) {
-    const openFilters = (opener) => {
-      drawer.hidden = false;
-      scrim.hidden = false;
-      if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
-      document.documentElement.classList.add("an-filters-open");
-      drawer._opener = opener || toggleBtn;
-      if (closeBtn) closeBtn.focus();
-    };
-
-    const closeFilters = ({ restoreFocus = true } = {}) => {
-      if (drawer.hidden) return;
-      drawer.hidden = true;
-      scrim.hidden = true;
-      if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
-      document.documentElement.classList.remove("an-filters-open");
-      if (restoreFocus && drawer._opener) drawer._opener.focus();
-    };
-
-    if (toggleBtn) {
-      toggleBtn.addEventListener("click", () => {
-        if (drawer.hidden) openFilters(toggleBtn);
-        else closeFilters();
-      });
-    }
-    sheetOpenBtns.forEach((btn) => {
-      btn.addEventListener("click", () => openFilters(btn));
-    });
-    if (allGenresBtn) {
-      allGenresBtn.addEventListener("click", () => openFilters(allGenresBtn));
-    }
-    if (closeBtn) closeBtn.addEventListener("click", () => closeFilters());
-    scrim.addEventListener("click", () => closeFilters());
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !drawer.hidden) {
-        event.preventDefault();
-        closeFilters();
-      }
-    });
-  }
-
-  // --- Search clear, '/' shortcut, and auto-submit sort -------------------------------
-  const searchInput = document.querySelector('[data-role="anime-search-input"]');
-  const clearBtn = document.querySelector('[data-role="anime-search-clear"]');
-  const searchForm = document.getElementById("anime-search-form");
-
-  if (searchInput && clearBtn) {
-    searchInput.addEventListener("input", () => {
-      clearBtn.hidden = searchInput.value.trim().length === 0;
-    });
-    clearBtn.addEventListener("click", () => {
-      searchInput.value = "";
-      clearBtn.hidden = true;
-      searchInput.focus();
-    });
-  }
-
-  if (searchInput) {
-    document.addEventListener("keydown", (event) => {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
-      const t = event.target;
-      if (
-        t instanceof HTMLElement &&
-        (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))
-      ) {
-        return;
-      }
-      event.preventDefault();
-      searchInput.focus();
-      searchInput.select();
-    });
-  }
-
-  const sortSelect = document.querySelector('[data-role="anime-sort"]');
-  if (sortSelect && searchForm) {
-    sortSelect.addEventListener("change", () => {
-      // Keep radio sorting inputs synced so mobile radios don't override desktop select
-      document
-        .querySelectorAll('input[type="radio"][name="sorting"]')
-        .forEach((r) => {
-          r.checked = r.value === sortSelect.value;
+  // --- Schedule tabs (only present on /anime/schedule) --------------------------------
+  const nowTabs = Array.from(document.querySelectorAll('[data-role="anime-now-tab"]'));
+  const nowPanels = Array.from(document.querySelectorAll('[data-role="anime-now-panel"]'));
+  if (nowTabs.length && nowPanels.length) {
+    nowTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.nowKey;
+        nowTabs.forEach((btn) => {
+          const active = btn.dataset.nowKey === target;
+          btn.classList.toggle("is-active", active);
+          btn.setAttribute("aria-selected", active ? "true" : "false");
         });
-      searchForm.requestSubmit();
+        nowPanels.forEach((panel) => {
+          panel.hidden = panel.dataset.nowKey !== target;
+        });
+      });
     });
   }
 
-  // Keep desktop select synced when mobile radio sorting changes
-  document.querySelectorAll('input[type="radio"][name="sorting"]').forEach((radio) => {
-    radio.addEventListener("change", () => {
-      if (sortSelect && radio.checked) sortSelect.value = radio.value;
+  const dayTabs = Array.from(document.querySelectorAll('[data-role="anime-day-tab"]'));
+  const dayGroups = Array.from(document.querySelectorAll('[data-role="anime-day-group"]'));
+  if (dayTabs.length && dayGroups.length) {
+    dayTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.day;
+        dayTabs.forEach((btn) => {
+          const active = btn.dataset.day === target;
+          btn.classList.toggle("is-active", active);
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        dayGroups.forEach((group) => {
+          group.hidden = target !== "all" && group.dataset.day !== target;
+        });
+      });
     });
+  }
+
+  // --- Anime catalog page (1-to-1 parity with Ranobe & Manga catalogs) ----------------
+  const page = document.querySelector('[data-role="anime-catalog-page"]');
+  if (!page) return;
+
+  const wide = window.matchMedia("(min-width: 1024px)");
+  const mobile = window.matchMedia("(max-width: 767px)");
+  const HOVER_INTENT_MS = 90;
+  const FADE_MS = 120;
+
+  // --- Ambient & cover crossfade ------------------------------------------------------
+  function crossfade(img) {
+    if (!img) return () => {};
+    const layers = [img, img.cloneNode()];
+    layers[1].classList.add("is-hidden");
+    img.after(layers[1]);
+    let shown = 0;
+    return (src) => {
+      if (!src || layers[shown].getAttribute("src") === src) return;
+      const next = layers[1 - shown];
+      next.onload = () => {
+        next.onload = null;
+        if (next.getAttribute("src") !== src) return;
+        next.classList.remove("is-hidden");
+        layers[shown].classList.add("is-hidden");
+        shown = 1 - shown;
+      };
+      next.src = src;
+    };
+  }
+
+  const glow = crossfade(page.querySelector('[data-role="anime-ambient"]'));
+  const coverOf = (el) => el?.querySelector("img")?.getAttribute("src") || "";
+  const nameOf = (card) => card?.querySelector(".catalog-card__title")?.textContent.trim() || "";
+
+  const escapeHtml = (s) =>
+    String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  // --- Lamp data cache (GET /anime/{alias}/lamp) --------------------------------------
+  const kept = new Map();
+  function fetchLamp(alias) {
+    if (!kept.has(alias)) {
+      const req = fetch(`/anime/${encodeURIComponent(alias)}/lamp`, {
+        headers: { Accept: "text/html" },
+      }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))));
+      req.catch(() => kept.delete(alias));
+      kept.set(alias, req);
+    }
+    return kept.get(alias);
+  }
+
+  const lampFallback = (alias, name) =>
+    `<div class="cg-lamp__body cg-lamp__body--missing"><h3 class="cg-lamp__name">${escapeHtml(name)}</h3>` +
+    '<p class="cg-lamp__summary">Не удалось загрузить описание.</p>' +
+    `<div class="cg-lamp__actions"><a class="hm-go" href="/anime/${encodeURIComponent(alias)}"><span class="hm-go__label">Смотреть аниме</span></a></div></div>`;
+
+  // --- Desktop Lamp (1024px+) ---------------------------------------------------------
+  const grid = page.querySelector('[data-role="anime-grid"]');
+  const lamp = page.querySelector('[data-role="anime-lamp"]');
+  const lampInner = lamp?.querySelector('[data-role="anime-lamp-in"]');
+  const lampArt = crossfade(lamp?.querySelector('[data-role="anime-lamp-art"]'));
+  let litAlias = null;
+  let litCard = null;
+  let hoverTimer = 0;
+
+  async function lightCard(card) {
+    if (!lamp || !lampInner || !card) return;
+    litCard?.classList.remove("is-lit");
+    card.classList.add("is-lit");
+    litCard = card;
+    const alias = card.dataset.alias;
+    if (!alias || alias === litAlias) return;
+    litAlias = alias;
+    const cover = coverOf(card);
+    glow(cover);
+    lampArt(cover);
+
+    const started = performance.now();
+    lampInner.classList.add("is-out");
+    let html;
+    try {
+      html = await fetchLamp(alias);
+    } catch {
+      html = lampFallback(alias, nameOf(card));
+    }
+    const wait = Math.max(0, FADE_MS - (performance.now() - started));
+    window.setTimeout(() => {
+      if (litAlias !== alias) return;
+      lampInner.innerHTML = html;
+      lampInner.classList.remove("is-out");
+    }, wait);
+  }
+
+  function placeLamp() {
+    if (!lamp) return;
+    lamp.hidden = !wide.matches;
+    if (wide.matches && !litAlias) {
+      lightCard(grid?.querySelector('[data-role="anime-card"]'));
+    }
+  }
+
+  if (grid && lamp) {
+    grid.addEventListener("pointerover", (event) => {
+      const card = event.target.closest('[data-role="anime-card"]');
+      if (!card || event.pointerType !== "mouse" || !wide.matches) return;
+      grid.classList.add("is-pointing");
+      window.clearTimeout(hoverTimer);
+      hoverTimer = window.setTimeout(() => lightCard(card), HOVER_INTENT_MS);
+    });
+    grid.addEventListener("pointerleave", () => {
+      window.clearTimeout(hoverTimer);
+      grid.classList.remove("is-pointing");
+    });
+    grid.addEventListener("focusin", (event) => {
+      const card = event.target.closest('[data-role="anime-card"]');
+      if (card && wide.matches) lightCard(card);
+    });
+    wide.addEventListener("change", placeLamp);
+    placeLamp();
+  }
+
+  // --- Mobile quick-view bottom sheet (reuses /anime/{alias}/lamp) --------------------
+  const quickSheet = document.createElement("div");
+  quickSheet.className = "cg-sheet";
+  quickSheet.hidden = true;
+  page.append(quickSheet);
+  let quickSheetFor = null;
+
+  async function openQuickSheet(alias, name, opener) {
+    if (!window.bottomSheet) return false;
+    quickSheetFor = alias;
+    quickSheet.innerHTML =
+      '<div class="cg-lamp__body" aria-busy="true"><div class="cg-lamp__top">' +
+      '<span class="ui-skeleton ui-skeleton--cover cg-lamp__cover"></span>' +
+      '<div class="cg-lamp__side"><span class="ui-skeleton ui-skeleton--line"></span>' +
+      '<span class="ui-skeleton ui-skeleton--line" style="width: 60%"></span></div></div></div>';
+    window.bottomSheet.open({ title: "Об аниме", content: quickSheet, opener });
+    let html;
+    try {
+      html = await fetchLamp(alias);
+    } catch {
+      html = lampFallback(alias, name);
+    }
+    if (quickSheetFor === alias) quickSheet.innerHTML = html;
+    return true;
+  }
+
+  page.addEventListener("click", (event) => {
+    if (wide.matches || event.defaultPrevented) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const link = event.target.closest(".catalog-card__link");
+    const card = link?.closest('[data-role="anime-card"]');
+    if (!card || !window.bottomSheet) return;
+    event.preventDefault();
+    const alias = card.dataset.alias;
+    if (alias) openQuickSheet(alias, nameOf(card), link);
   });
 
-  // --- Drag-scroll genre bar ----------------------------------------------------------
-  const genreRow = document.querySelector('[data-role="anime-genre-bar-row"]');
-  if (genreRow) {
-    let dragging = false;
-    let moved = false;
-    let startX = 0;
-    let startScroll = 0;
-    genreRow.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.pointerType === "touch") return;
-      dragging = true;
-      moved = false;
-      startX = e.clientX;
-      startScroll = genreRow.scrollLeft;
-    });
-    window.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - startX;
-      if (Math.abs(dx) > 4) moved = true;
-      genreRow.scrollLeft = startScroll - dx;
-    });
-    window.addEventListener("pointerup", () => {
-      dragging = false;
-    });
-    genreRow.addEventListener(
-      "click",
-      (e) => {
-        if (moved) {
-          e.preventDefault();
-          moved = false;
+  // --- Mobile hero carousel strip (.cg-stage) -----------------------------------------
+  const stage = page.querySelector('[data-role="anime-stage"]');
+  if (stage) {
+    const row = stage.querySelector('[data-role="anime-stage-row"]');
+    const books = [...row.querySelectorAll('[data-role="anime-stage-book"]')];
+    const nameEl = stage.querySelector('[data-role="anime-stage-name"]');
+    const factsEl = stage.querySelector('[data-role="anime-stage-facts"]');
+    const posEl = stage.querySelector('[data-role="anime-stage-pos"]');
+    const stageArt = crossfade(stage.querySelector('[data-role="anime-stage-art"]'));
+    let mid = 0;
+    let raf = 0;
+
+    function choose(i) {
+      if (i === mid || !books[i]) return;
+      mid = i;
+      books.forEach((b, j) => b.classList.toggle("is-mid", j === i));
+      const book = books[i];
+      if (nameEl) nameEl.textContent = book.dataset.name || "";
+      if (factsEl) factsEl.textContent = book.dataset.facts || "";
+      if (posEl) posEl.textContent = `${i + 1} / ${books.length}`;
+      stageArt(coverOf(book));
+      glow(coverOf(book));
+    }
+
+    function detectMiddle() {
+      const centre = row.scrollLeft + row.clientWidth / 2;
+      let best = 0;
+      let bestDist = Infinity;
+      books.forEach((b, i) => {
+        const d = Math.abs(b.offsetLeft + b.offsetWidth / 2 - centre);
+        if (d < bestDist) {
+          bestDist = d;
+          best = i;
+        }
+      });
+      choose(best);
+    }
+
+    row.addEventListener(
+      "scroll",
+      () => {
+        if (!raf) {
+          raf = window.requestAnimationFrame(() => {
+            raf = 0;
+            detectMiddle();
+          });
         }
       },
-      true
+      { passive: true }
     );
+
+    row.addEventListener("click", (event) => {
+      const book = event.target.closest('[data-role="anime-stage-book"]');
+      if (!book || event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      const i = books.indexOf(book);
+      if (i === mid) {
+        openQuickSheet(book.dataset.alias, book.dataset.name, book);
+        return;
+      }
+      row.scrollTo({
+        left: book.offsetLeft + book.offsetWidth / 2 - row.clientWidth / 2,
+        behavior: "smooth",
+      });
+    });
   }
 
   // --- Live '+ / ✓' library toggle (syncs all cards & Lamp) ---------------------------
@@ -197,7 +305,7 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       syncAliasButtons(alias, Boolean(data.in_library));
-      lampCache.delete(alias);
+      kept.delete(alias);
     } catch (_err) {
       syncAliasButtons(alias, wasOn);
     } finally {
@@ -205,227 +313,304 @@
     }
   });
 
-  // --- Desktop sticky Lamp & mobile quick-view sheet (/anime/{alias}/lamp) ------------
-  const grid = document.querySelector('[data-role="anime-grid"]');
-  const lamp = document.querySelector('[data-role="anime-lamp"]');
-  const lampSlot = document.querySelector('[data-role="anime-lamp-slot"]');
-  const lampSkel = document.querySelector('[data-role="anime-lamp-skel"]');
-  const ambientImg = document.querySelector('[data-role="anime-ambient"]');
-  const lampCache = new Map();
-  let activeAlias = "";
-  let lampReqId = 0;
-
-  async function fetchLampHtml(alias) {
-    if (lampCache.has(alias)) return lampCache.get(alias);
-    const resp = await fetch(`/anime/${encodeURIComponent(alias)}/lamp`, {
-      headers: { Accept: "text/html" },
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const html = await resp.text();
-    lampCache.set(alias, html);
-    if (lampCache.size > 40) {
-      const oldest = lampCache.keys().next().value;
-      if (oldest !== undefined) lampCache.delete(oldest);
-    }
-    return html;
-  }
-
-  function updateAmbient(coverUrl) {
-    if (ambientImg && coverUrl) ambientImg.src = coverUrl;
-  }
-
-  async function showLamp(alias, cardEl) {
-    if (!lamp || !lampSlot || !alias || alias === activeAlias) return;
-    activeAlias = alias;
-    lamp.hidden = false;
-    if (grid) {
-      grid.classList.add("is-lit");
-      grid.querySelectorAll('[data-role="anime-card"].is-lit').forEach((el) => el.classList.remove("is-lit"));
-      if (cardEl) cardEl.classList.add("is-lit");
-    }
-    const cardImg = cardEl?.querySelector("img");
-    if (cardImg?.src) updateAmbient(cardImg.src);
-
-    const myId = ++lampReqId;
-    if (lampCache.has(alias)) {
-      if (lampSkel) lampSkel.hidden = true;
-      lampSlot.innerHTML = lampCache.get(alias);
-      return;
-    }
-    if (lampSkel) lampSkel.hidden = false;
-    lampSlot.innerHTML = "";
-    try {
-      const html = await fetchLampHtml(alias);
-      if (myId !== lampReqId) return;
-      if (lampSkel) lampSkel.hidden = true;
-      lampSlot.innerHTML = html;
-      const body = lampSlot.querySelector('[data-role="anime-lamp-body"]');
-      if (body?.dataset.cover) updateAmbient(body.dataset.cover);
-    } catch (_err) {
-      if (myId === lampReqId && lampSkel) lampSkel.hidden = true;
-    }
-  }
-
-  if (grid && lamp) {
-    let hoverTimer = null;
-    const initDesktopLamp = () => {
-      if (!desktopLampMq.matches) {
-        lamp.hidden = true;
-        grid.classList.remove("is-lit");
-        activeAlias = "";
-        return;
-      }
-      const firstCard = grid.querySelector('[data-role="anime-card"]');
-      if (firstCard?.dataset.alias && !activeAlias) {
-        showLamp(firstCard.dataset.alias, firstCard);
-      }
+  // --- Genre bar horizontal drag-scroll -----------------------------------------------
+  const genreRow = page.querySelector('[data-role="anime-genre-bar-row"]');
+  if (genreRow) {
+    const syncEnds = () => {
+      genreRow.classList.toggle("at-start", genreRow.scrollLeft < 4);
+      genreRow.classList.toggle(
+        "at-end",
+        genreRow.scrollLeft + genreRow.clientWidth > genreRow.scrollWidth - 4
+      );
     };
-    initDesktopLamp();
-    desktopLampMq.addEventListener("change", initDesktopLamp);
+    genreRow.addEventListener("scroll", syncEnds, { passive: true });
+    if (typeof ResizeObserver === "function") new ResizeObserver(syncEnds).observe(genreRow);
+    genreRow.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+    syncEnds();
 
-    grid.addEventListener("pointerover", (event) => {
-      if (!desktopLampMq.matches || event.pointerType === "touch") return;
-      const card = event.target.closest('[data-role="anime-card"]');
-      if (!card || !card.dataset.alias) return;
-      window.clearTimeout(hoverTimer);
-      hoverTimer = window.setTimeout(() => showLamp(card.dataset.alias, card), 90);
+    let drag = null;
+    const swallow = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    genreRow.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "mouse" || event.button !== 0) return;
+      drag = { x: event.clientX, left: genreRow.scrollLeft, moved: false, id: event.pointerId };
     });
-
-    grid.addEventListener("focusin", (event) => {
-      if (!desktopLampMq.matches) return;
-      const card = event.target.closest('[data-role="anime-card"]');
-      if (card?.dataset.alias) showLamp(card.dataset.alias, card);
+    genreRow.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      const dx = event.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 5) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        genreRow.setPointerCapture(drag.id);
+        genreRow.classList.add("is-dragging");
+      }
+      genreRow.scrollLeft = drag.left - dx;
     });
+    const endDrag = () => {
+      if (drag?.moved) {
+        genreRow.classList.remove("is-dragging");
+        genreRow.addEventListener("click", swallow, { capture: true, once: true });
+        window.setTimeout(() => genreRow.removeEventListener("click", swallow, { capture: true }), 0);
+      }
+      drag = null;
+    };
+    genreRow.addEventListener("pointerup", endDrag);
+    genreRow.addEventListener("pointercancel", endDrag);
   }
 
-  // --- Mobile hero cover carousel (.cg-stage) -----------------------------------------
-  const stageRow = document.querySelector('[data-role="anime-stage-row"]');
-  const stageBooks = Array.from(document.querySelectorAll('[data-role="anime-stage-book"]'));
-  const stageArt = document.querySelector('[data-role="anime-stage-art"]');
-  const stageName = document.querySelector('[data-role="anime-stage-name"]');
-  const stagePos = document.querySelector('[data-role="anime-stage-pos"]');
-  const stageFacts = document.querySelector('[data-role="anime-stage-facts"]');
+  // --- Desktop filter popover & Mobile filter bottom sheet ----------------------------
+  const toggleBtn = page.querySelector('[data-role="anime-filters-toggle"]');
+  const drawer = page.querySelector('[data-role="anime-filters"]');
+  const scrim = page.querySelector('[data-role="anime-filters-scrim"]');
+  const closeBtn = page.querySelector('[data-role="anime-filters-close"]');
+  const sheetEl = page.querySelector('[data-role="anime-filters-sheet"]');
+  const sheetForm = page.querySelector('[data-role="anime-sheet-form"]');
+  const sheetReset = page.querySelector('[data-role="anime-sheet-reset"]');
+  const sheetQuery = sheetForm?.querySelector('[data-role="anime-sheet-query"]');
+  const sheetOpenBtns = [...page.querySelectorAll('[data-role="anime-sheet-open"]')];
+  let sheetApplying = false;
 
-  if (stageRow && stageBooks.length) {
-    let rafId = 0;
-    const syncStage = () => {
-      rafId = 0;
-      const mid = stageRow.scrollLeft + stageRow.clientWidth / 2;
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      stageBooks.forEach((book, idx) => {
-        const center = book.offsetLeft + book.offsetWidth / 2;
-        const d = Math.abs(center - mid);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = idx;
-        }
-      });
-      stageBooks.forEach((book, idx) => book.classList.toggle("is-mid", idx === bestIdx));
-      const active = stageBooks[bestIdx];
-      if (active) {
-        if (stageName) stageName.textContent = active.dataset.name || "";
-        if (stagePos) stagePos.textContent = `${bestIdx + 1} / ${stageBooks.length}`;
-        if (stageFacts) stageFacts.textContent = active.dataset.facts || "";
-        const img = active.querySelector("img");
-        if (stageArt && img?.src) stageArt.src = img.src;
-      }
-    };
-    stageRow.addEventListener(
-      "scroll",
-      () => {
-        if (!rafId) rafId = window.requestAnimationFrame(syncStage);
+  function openMobileFilterSheet(opener) {
+    if (!window.bottomSheet || !sheetEl) return false;
+    window.bottomSheet.open({
+      title: "Фильтры аниме",
+      content: sheetEl,
+      opener,
+      onClose: () => {
+        if (!sheetApplying && sheetForm) sheetForm.reset();
       },
-      { passive: true }
-    );
+    });
+    return true;
   }
 
-  // --- Load more cards (AJAX pagination + optional intersection observer) -------------
-  const moreWrap = document.querySelector('[data-role="anime-more"]');
-  const loadMoreBtn = document.querySelector('[data-role="anime-load-more"]');
-  const loadError = document.querySelector('[data-role="anime-load-error"]');
+  const toolbarEl = page.querySelector('[data-role="catalog-scroll-header"]');
+  if (toolbarEl) toolbarEl.classList.add("catalog-toolbar--autosubmit");
 
-  if (grid && moreWrap && loadMoreBtn) {
-    let loading = false;
-    const loadNextPage = async () => {
-      const nextPage = grid.dataset.nextPage;
-      if (!nextPage || loading) return;
-      loading = true;
-      loadMoreBtn.disabled = true;
-      const originalText = loadMoreBtn.textContent;
-      loadMoreBtn.textContent = "Загружаем…";
-      if (loadError) {
-        loadError.hidden = true;
-        loadError.textContent = "";
+  function syncMobileToolbarButtons() {
+    const useSheet = mobile.matches && Boolean(document.querySelector('[data-role="bottom-sheet"]') && sheetEl);
+    page.classList.toggle("wn-catalog--sheet", useSheet);
+    sheetOpenBtns.forEach((btn) => {
+      btn.hidden = !useSheet;
+    });
+  }
+  mobile.addEventListener("change", syncMobileToolbarButtons);
+  syncMobileToolbarButtons();
+
+  sheetOpenBtns.forEach((btn) => {
+    btn.addEventListener("click", () => openMobileFilterSheet(btn));
+  });
+
+  if (sheetReset && sheetForm) {
+    sheetReset.addEventListener("click", () => {
+      sheetForm.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.checked = false;
+      });
+      sheetForm.querySelectorAll("select").forEach((sel) => {
+        sel.value = "";
+      });
+      const defSort = sheetForm.dataset.defaultSorting || "";
+      const sortRadio = defSort
+        ? sheetForm.querySelector(`input[name="sorting"][value="${CSS.escape(defSort)}"]`)
+        : sheetForm.querySelector('input[name="sorting"]');
+      if (sortRadio) sortRadio.checked = true;
+    });
+  }
+
+  if (sheetForm) {
+    sheetForm.addEventListener("submit", () => {
+      sheetApplying = true;
+      const searchEl = page.querySelector('[data-role="anime-search-input"]');
+      if (sheetQuery && searchEl) sheetQuery.value = searchEl.value.trim();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted || !window.bottomSheet?.isOpen()) return;
+      sheetApplying = false;
+      window.bottomSheet.close();
+    });
+  }
+
+  if (toggleBtn && drawer && scrim) {
+    const openDrawer = () => {
+      drawer.classList.add("catalog-filters--open");
+      scrim.hidden = false;
+      toggleBtn.setAttribute("aria-expanded", "true");
+      closeBtn?.focus();
+    };
+    const closeDrawer = ({ restoreFocus = true } = {}) => {
+      if (!drawer.classList.contains("catalog-filters--open")) return;
+      drawer.classList.remove("catalog-filters--open");
+      scrim.hidden = true;
+      toggleBtn.setAttribute("aria-expanded", "false");
+      if (restoreFocus) toggleBtn.focus();
+    };
+
+    toggleBtn.addEventListener("click", () => {
+      if (mobile.matches && openMobileFilterSheet(toggleBtn)) return;
+      if (drawer.classList.contains("catalog-filters--open")) closeDrawer();
+      else openDrawer();
+    });
+    closeBtn?.addEventListener("click", () => closeDrawer());
+    scrim.addEventListener("click", () => closeDrawer());
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && drawer.classList.contains("catalog-filters--open")) {
+        event.preventDefault();
+        closeDrawer();
       }
+    });
+  }
 
+  page.querySelector('[data-role="anime-genre-bar-all"]')?.addEventListener("click", (e) => {
+    if (mobile.matches && openMobileFilterSheet(e.currentTarget)) return;
+    toggleBtn?.click();
+  });
+
+  // --- Search input, "/" shortcut, clear button, sort auto-submit ---------------------
+  const searchInput = page.querySelector('[data-role="anime-search-input"]');
+  const clearBtn = page.querySelector('[data-role="anime-search-clear"]');
+  const searchForm = document.getElementById("anime-search-form");
+
+  if (searchInput && clearBtn) {
+    const hadQuery = searchInput.value.trim().length > 0;
+    searchInput.addEventListener("input", () => {
+      clearBtn.hidden = searchInput.value.trim().length === 0;
+    });
+    clearBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      clearBtn.hidden = true;
+      if (hadQuery && searchForm) searchForm.requestSubmit();
+      else searchInput.focus();
+    });
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+    const tag = event.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
+    if (searchInput) {
+      event.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+    }
+  });
+
+  const sortSelect = page.querySelector('[data-role="anime-sort"]');
+  if (sortSelect && searchForm) {
+    sortSelect.addEventListener("change", () => searchForm.requestSubmit());
+  }
+
+  // --- Infinite scroll (/anime/cards? — 1-to-1 parity with catalog-scroll.js) ---------
+  const sentinel = page.querySelector('[data-role="catalog-sentinel"]');
+  const statusEl = page.querySelector('[data-role="catalog-loading"]');
+  const errorBox = page.querySelector('[data-role="catalog-load-error"]');
+  const endEl = page.querySelector('[data-role="catalog-end"]');
+
+  if (grid && sentinel) {
+    let nextPage = grid.dataset.nextPage ? Number(grid.dataset.nextPage) : null;
+    let loading = false;
+    let failed = false;
+
+    const skeleton = (i) =>
+      `<div class="catalog-card catalog-grid__skeleton" style="--i: ${i}" aria-hidden="true">` +
+      '<span class="catalog-skeleton__cover"></span>' +
+      '<span class="catalog-skeleton__line catalog-skeleton__line--title"></span>' +
+      '<span class="catalog-skeleton__line catalog-skeleton__line--meta"></span></div>';
+
+    function showLoading() {
+      grid.insertAdjacentHTML("beforeend", [0, 1, 2, 3, 4, 5].map(skeleton).join(""));
+      grid.setAttribute("aria-busy", "true");
+      if (statusEl) statusEl.textContent = "Загружаем ещё…";
+    }
+
+    function hideLoading() {
+      grid.querySelectorAll(".catalog-grid__skeleton").forEach((el) => el.remove());
+      grid.removeAttribute("aria-busy");
+      if (statusEl) statusEl.textContent = "";
+    }
+
+    function showError() {
+      failed = true;
+      if (!errorBox) return;
+      errorBox.innerHTML =
+        '<div class="catalog-feed-error">' +
+        '<svg class="catalog-feed-error__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>' +
+        '<span class="catalog-feed-error__copy">' +
+        '<span class="catalog-feed-error__text">Не удалось загрузить ещё</span>' +
+        '<span class="catalog-feed-error__hint">Уже загруженные тайтлы останутся на месте</span>' +
+        "</span>" +
+        '<button type="button" class="catalog-feed-error__retry" data-role="catalog-retry">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>' +
+        "Повторить</button>" +
+        "</div>";
+    }
+
+    function clearError() {
+      failed = false;
+      if (errorBox) errorBox.innerHTML = "";
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!failed && entries.some((entry) => entry.isIntersecting)) loadNextPage();
+      },
+      { rootMargin: "800px 0px" }
+    );
+
+    function rearm() {
+      observer.unobserve(sentinel);
+      observer.observe(sentinel);
+    }
+
+    async function loadNextPage() {
+      if (loading || !nextPage) return;
+      loading = true;
+      showLoading();
+      let html = null;
+      let following = "";
       try {
-        const baseQuery = grid.dataset.query || "";
-        const params = new URLSearchParams(baseQuery);
-        params.set("page", nextPage);
+        const params = new URLSearchParams(grid.dataset.query || "");
+        params.set("page", String(nextPage));
         const resp = await fetch(`/anime/cards?${params.toString()}`, {
           headers: { Accept: "text/html" },
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const html = await resp.text();
-        if (html.trim()) {
-          grid.insertAdjacentHTML("beforeend", html);
+        if (resp.ok) {
+          html = await resp.text();
+          following = resp.headers.get("X-Next-Page") || "";
         }
-        const following = resp.headers.get("X-Next-Page") || "";
-        grid.dataset.nextPage = following;
-        if (!following) {
-          moreWrap.hidden = true;
-        }
-      } catch (_err) {
-        if (loadError) {
-          loadError.textContent = "Не удалось загрузить следующую страницу. Попробуйте ещё раз.";
-          loadError.hidden = false;
-        }
-      } finally {
-        loading = false;
-        loadMoreBtn.disabled = false;
-        loadMoreBtn.textContent = originalText;
+      } catch {
+        html = null;
       }
-    };
+      hideLoading();
+      loading = false;
 
-    loadMoreBtn.addEventListener("click", loadNextPage);
-  }
+      if (html === null) {
+        showError();
+        return;
+      }
 
-  // --- Schedule: Yesterday / Today / Tomorrow tabs ------------------------------------
-  const nowTabs = Array.from(document.querySelectorAll('[data-role="anime-now-tab"]'));
-  const nowPanels = Array.from(document.querySelectorAll('[data-role="anime-now-panel"]'));
-  if (nowTabs.length && nowPanels.length) {
-    nowTabs.forEach((tab) => {
-      tab.addEventListener("click", () => {
-        const target = tab.dataset.nowKey;
-        nowTabs.forEach((btn) => {
-          const active = btn.dataset.nowKey === target;
-          btn.classList.toggle("is-active", active);
-          btn.setAttribute("aria-selected", active ? "true" : "false");
-        });
-        nowPanels.forEach((panel) => {
-          panel.hidden = panel.dataset.nowKey !== target;
-        });
+      if (html.trim()) grid.insertAdjacentHTML("beforeend", html);
+      grid.dataset.nextPage = following;
+      nextPage = following ? Number(following) : null;
+      if (!nextPage) {
+        observer.unobserve(sentinel);
+        if (endEl) endEl.hidden = false;
+        return;
+      }
+      rearm();
+    }
+
+    if (errorBox) {
+      errorBox.addEventListener("click", (event) => {
+        if (!event.target.closest('[data-role="catalog-retry"]')) return;
+        clearError();
+        loadNextPage();
       });
-    });
-  }
+    }
 
-  // --- Schedule: Weekday filter tabs --------------------------------------------------
-  const dayTabs = Array.from(document.querySelectorAll('[data-role="anime-day-tab"]'));
-  const dayGroups = Array.from(document.querySelectorAll('[data-role="anime-day-group"]'));
-  if (dayTabs.length && dayGroups.length) {
-    dayTabs.forEach((tab) => {
-      tab.addEventListener("click", () => {
-        const target = tab.dataset.day;
-        dayTabs.forEach((btn) => {
-          const active = btn.dataset.day === target;
-          btn.classList.toggle("is-active", active);
-          btn.setAttribute("aria-selected", active ? "true" : "false");
-        });
-        dayGroups.forEach((group) => {
-          group.hidden = target !== "all" && group.dataset.day !== target;
-        });
-      });
-    });
+    if (nextPage) {
+      window.addEventListener("resize", rearm);
+      observer.observe(sentinel);
+    }
   }
 })();
