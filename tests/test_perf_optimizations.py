@@ -659,7 +659,7 @@ def test_rate_limit_prunes_stale_keys() -> None:
     from app.auth import rate_limit
 
     rate_limit._attempts.clear()
-    rate_limit._last_prune_at = 0.0
+    rate_limit._last_prune_at = None
     old = time.monotonic() - 10_000.0
     rate_limit._attempts["stale:1"] = [old]
     rate_limit._attempts["stale:2"] = [old]

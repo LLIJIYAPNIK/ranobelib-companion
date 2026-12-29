@@ -16,7 +16,7 @@ _MAX_TRACKED_KEYS = 10_000
 _PRUNE_INTERVAL_SECONDS = 300.0
 
 _attempts: dict[str, list[float]] = {}
-_last_prune_at: float = 0.0
+_last_prune_at: float | None = None
 _max_seen_window: float = _WINDOW_SECONDS
 
 
@@ -45,7 +45,9 @@ def is_rate_limited(
     if window_seconds > _max_seen_window:
         _max_seen_window = window_seconds
     if _attempts and (
-        len(_attempts) >= _MAX_TRACKED_KEYS or now - _last_prune_at >= _PRUNE_INTERVAL_SECONDS
+        len(_attempts) >= _MAX_TRACKED_KEYS
+        or _last_prune_at is None
+        or now - _last_prune_at >= _PRUNE_INTERVAL_SECONDS
     ):
         _prune_stale_keys(now)
     timestamps = _attempts.setdefault(key, [])
