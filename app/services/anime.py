@@ -10,8 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Hashable, Sequence
 from dataclasses import dataclass
+from typing import Any
+from weakref import WeakKeyDictionary
 
 from aniliberty import (
     AgeRating,
@@ -48,19 +51,102 @@ class CatalogReferences:
     sorting: list[SortingOption]
 
 
-# TODO(py-aniliberty#42): remove this lightweight in-memory TTL cache once py-aniliberty
+class _AsyncTTLCache[V]:
+    """Bounded in-memory LRU + TTL cache with per-key in-flight coalescing.
+
+    Temporary application-side cache until ``py-aniliberty`` ships built-in response
+    caching (https://github.com/LLIJIYAPNIK/py-aniliberty/issues/42).
+    """
+
+    def __init__(self, *, max_items: int, max_ttl: float) -> None:
+        self._max_items = max_items
+        self._max_ttl = max_ttl
+        self._store: OrderedDict[Hashable, tuple[float, V]] = OrderedDict()
+        self._in_flight: WeakKeyDictionary[
+            asyncio.AbstractEventLoop, dict[Hashable, asyncio.Task[V]]
+        ] = WeakKeyDictionary()
+
+    def clear(self) -> None:
+        self._store.clear()
+
+    def _effective_ttl(self) -> float:
+        configured = get_settings().aniliberty_cache_ttl
+        if configured <= 0:
+            return 0.0
+        return min(configured, self._max_ttl)
+
+    def _loop_bucket(self) -> dict[Hashable, asyncio.Task[V]]:
+        loop = asyncio.get_running_loop()
+        bucket = self._in_flight.get(loop)
+        if bucket is None:
+            bucket = {}
+            self._in_flight[loop] = bucket
+        return bucket
+
+    async def get_or_load(
+        self,
+        key: Hashable,
+        loader: Callable[[], Awaitable[V]],
+        *,
+        force_refresh: bool = False,
+    ) -> V:
+        ttl = self._effective_ttl()
+        if ttl <= 0:
+            return await loader()
+
+        now = time.monotonic()
+        if not force_refresh:
+            cached = self._store.get(key)
+            if cached is not None:
+                if now < cached[0]:
+                    self._store.move_to_end(key)
+                    return cached[1]
+                self._store.pop(key, None)
+
+        bucket = self._loop_bucket()
+        task = bucket.get(key)
+        if task is None:
+
+            async def _run() -> V:
+                value = await loader()
+                self._store[key] = (time.monotonic() + ttl, value)
+                self._store.move_to_end(key)
+                while len(self._store) > self._max_items:
+                    self._store.popitem(last=False)
+                return value
+
+            task = asyncio.create_task(_run())
+            bucket[key] = task
+
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if bucket.get(key) is task and task.done():
+                bucket.pop(key, None)
+
+
+# TODO(py-aniliberty#42): remove these lightweight in-memory TTL caches once py-aniliberty
 # adds built-in response caching (cache_dir / cache_ttl) like ranobelib-python-sdk:
 # https://github.com/LLIJIYAPNIK/py-aniliberty/issues/42
-# The SDK's own CatalogReferencesResource docstring notes these 8 small reference lists
-# change rarely and shouldn't be refetched on every page render.
 _references_cache: tuple[float, CatalogReferences] | None = None
 _references_lock = asyncio.Lock()
+_catalog_cache: _AsyncTTLCache[Page[Release]] = _AsyncTTLCache(max_items=128, max_ttl=300.0)
+_release_cache: _AsyncTTLCache[Release] = _AsyncTTLCache(max_items=256, max_ttl=600.0)
+_franchise_cache: _AsyncTTLCache[list[Franchise]] = _AsyncTTLCache(max_items=256, max_ttl=1800.0)
+_schedule_cache: _AsyncTTLCache[Any] = _AsyncTTLCache(max_items=16, max_ttl=300.0)
 
 
 def clear_references_cache() -> None:
-    """Clear the cached catalog references (primarily for tests)."""
+    """Clear all cached AniLiberty responses (catalog references, pages, releases, schedule)."""
     global _references_cache
     _references_cache = None
+    _catalog_cache.clear()
+    _release_cache.clear()
+    _franchise_cache.clear()
+    _schedule_cache.clear()
+
+
+clear_anime_caches = clear_references_cache
 
 
 async def get_catalog_references(*, force_refresh: bool = False) -> CatalogReferences:
@@ -137,21 +223,40 @@ async def list_catalog_releases(
     limit: int | None = None,
 ) -> Page[Release]:
     """Return one page of catalog releases matching the requested filters."""
-    async with open_anime_client() as client:
-        return await client.catalog.releases(
-            genres=genres or None,
-            types=types or None,
-            seasons=seasons or None,
-            year_from=year_from,
-            year_to=year_to,
-            search=(search or "").strip() or None,
-            sorting=sorting or None,  # type: ignore[arg-type]
-            age_ratings=age_ratings or None,  # type: ignore[arg-type]
-            publish_statuses=publish_statuses or None,  # type: ignore[arg-type]
-            production_statuses=production_statuses or None,  # type: ignore[arg-type]
-            page=page,
-            limit=limit,
-        )
+    cleaned_search = (search or "").strip() or None
+    cache_key = (
+        tuple(genres or ()),
+        tuple(types or ()),
+        tuple(seasons or ()),
+        year_from,
+        year_to,
+        cleaned_search,
+        sorting or None,
+        tuple(age_ratings or ()),
+        tuple(publish_statuses or ()),
+        tuple(production_statuses or ()),
+        page,
+        limit,
+    )
+
+    async def _load() -> Page[Release]:
+        async with open_anime_client() as client:
+            return await client.catalog.releases(
+                genres=genres or None,
+                types=types or None,
+                seasons=seasons or None,
+                year_from=year_from,
+                year_to=year_to,
+                search=cleaned_search,
+                sorting=sorting or None,  # type: ignore[arg-type]
+                age_ratings=age_ratings or None,  # type: ignore[arg-type]
+                publish_statuses=publish_statuses or None,  # type: ignore[arg-type]
+                production_statuses=production_statuses or None,  # type: ignore[arg-type]
+                page=page,
+                limit=limit,
+            )
+
+    return await _catalog_cache.get_or_load(cache_key, _load)
 
 
 async def search_anime_releases(query: str) -> list[Release]:
@@ -165,8 +270,12 @@ async def search_anime_releases(query: str) -> list[Release]:
 
 async def get_latest_releases(*, limit: int = 12) -> list[Release]:
     """Return releases that recently received new episodes."""
-    async with open_anime_client() as client:
-        return await client.releases.latest(limit=limit)
+
+    async def _load() -> list[Release]:
+        async with open_anime_client() as client:
+            return await client.releases.latest(limit=limit)
+
+    return await _schedule_cache.get_or_load(("latest", limit), _load)
 
 
 async def pick_random_release() -> Release | None:
@@ -178,8 +287,13 @@ async def pick_random_release() -> Release | None:
 
 async def get_release(alias_or_id: int | str) -> Release:
     """Fetch full release details (including episodes and HLS links) by alias or ID."""
-    async with open_anime_client() as client:
-        return await client.releases.get(alias_or_id)
+    cache_key = str(alias_or_id)
+
+    async def _load() -> Release:
+        async with open_anime_client() as client:
+            return await client.releases.get(alias_or_id)
+
+    return await _release_cache.get_or_load(cache_key, _load)
 
 
 async def get_episode(episode_id: str) -> Episode:
@@ -194,9 +308,14 @@ async def get_release_franchises(release: int | Release) -> list[Franchise]:
     Franchises are an auxiliary block on the release page, never a reason to fail the page:
     any SDK error is logged and degrades cleanly to an empty list.
     """
-    try:
+    cache_key = release.id if isinstance(release, Release) else int(release)
+
+    async def _load() -> list[Franchise]:
         async with open_anime_client() as client:
             return await client.franchises.for_release(release)
+
+    try:
+        return await _franchise_cache.get_or_load(cache_key, _load)
     except AniLibertyError:
         release_key = release.alias if isinstance(release, Release) else str(release)
         logger.warning("couldn't fetch franchises for anime release %s", release_key, exc_info=True)
@@ -205,14 +324,22 @@ async def get_release_franchises(release: int | Release) -> list[Franchise]:
 
 async def get_schedule_now() -> ScheduleNow:
     """Fetch the airing schedule for yesterday, today, and tomorrow."""
-    async with open_anime_client() as client:
-        return await client.schedule.now()
+
+    async def _load() -> ScheduleNow:
+        async with open_anime_client() as client:
+            return await client.schedule.now()
+
+    return await _schedule_cache.get_or_load(("schedule", "now"), _load)
 
 
 async def get_schedule_week() -> list[ScheduledRelease]:
     """Fetch the airing schedule for the entire current week."""
-    async with open_anime_client() as client:
-        return await client.schedule.week()
+
+    async def _load() -> list[ScheduledRelease]:
+        async with open_anime_client() as client:
+            return await client.schedule.week()
+
+    return await _schedule_cache.get_or_load(("schedule", "week"), _load)
 
 
 def poster_url(image: Image | None) -> str | None:

@@ -1,6 +1,7 @@
 """The only place in this application allowed to construct ``Catalog(...)``."""
 
 import random
+import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,26 @@ from ranobelib.models import Country, Genre, Label, Title
 
 from app.config import get_settings
 from app.services import sdk_outcomes
+
+_REF_MEM_TTL_S = 300.0
+_genres_cache: tuple[float, list[Genre]] | None = None
+_countries_cache: tuple[float, list[Country]] | None = None
+_statuses_cache: tuple[float, list[Label]] | None = None
+_popular_cache: dict[int, tuple[float, list[Title]]] = {}
+
+
+def clear_catalog_cache() -> None:
+    """Clear in-memory catalog reference/popular caches (primarily for tests)."""
+    global _genres_cache, _countries_cache, _statuses_cache
+    _genres_cache = None
+    _countries_cache = None
+    _statuses_cache = None
+    _popular_cache.clear()
+
+
+def _mem_ttl() -> float:
+    ttl = get_settings().cache_ttl
+    return min(ttl, _REF_MEM_TTL_S) if ttl > 0 else 0.0
 
 
 @asynccontextmanager
@@ -36,8 +57,16 @@ async def list_genres() -> list[Genre]:
     genre-filter checkboxes), sourced from `Catalog.list_genres()` (SDK >=0.7.0) rather
     than a hardcoded id -> name table on the web layer, per CLAUDE.md's Golden rule.
     """
+    global _genres_cache
+    ttl = _mem_ttl()
+    now = time.monotonic()
+    if ttl > 0 and _genres_cache is not None and now < _genres_cache[0]:
+        return _genres_cache[1]
     async with get_catalog() as catalog:
-        return await catalog.list_genres()
+        result = await catalog.list_genres()
+    if ttl > 0 and result:
+        _genres_cache = (time.monotonic() + ttl, result)
+    return result
 
 
 async def list_countries() -> list[Country]:
@@ -46,8 +75,16 @@ async def list_countries() -> list[Country]:
     `Catalog.list_countries()` (SDK >=0.8.0) rather than a hardcoded id -> name table on
     the web layer, same reasoning as `list_genres()`.
     """
+    global _countries_cache
+    ttl = _mem_ttl()
+    now = time.monotonic()
+    if ttl > 0 and _countries_cache is not None and now < _countries_cache[0]:
+        return _countries_cache[1]
     async with get_catalog() as catalog:
-        return await catalog.list_countries()
+        result = await catalog.list_countries()
+    if ttl > 0 and result:
+        _countries_cache = (time.monotonic() + ttl, result)
+    return result
 
 
 async def list_statuses() -> list[Label]:
@@ -55,8 +92,16 @@ async def list_statuses() -> list[Label]:
     «Статус» filter group), sourced from `Catalog.list_statuses()` (SDK >=0.12.0) rather
     than a hardcoded id -> label table, same reasoning as `list_genres()`.
     """
+    global _statuses_cache
+    ttl = _mem_ttl()
+    now = time.monotonic()
+    if ttl > 0 and _statuses_cache is not None and now < _statuses_cache[0]:
+        return _statuses_cache[1]
     async with get_catalog() as catalog:
-        return await catalog.list_statuses()
+        result = await catalog.list_statuses()
+    if ttl > 0 and result:
+        _statuses_cache = (time.monotonic() + ttl, result)
+    return result
 
 
 # How many titles one page of the merged any-genre listing holds - list_titles()'s own
@@ -272,6 +317,11 @@ async def popular_titles(limit: int = 12) -> list[Title]:
     """The most viewed titles (the catalog's own «По просмотрам» sort), for the home
     page's «Популярное» shelf - a guest's and a new reader's way in. ranobelib.me being
     unreachable just means no shelf, not a failed home page."""
+    ttl = _mem_ttl()
+    now = time.monotonic()
+    cached = _popular_cache.get(limit)
+    if ttl > 0 and cached is not None and now < cached[0]:
+        return cached[1]
     try:
         async with get_catalog() as catalog:
             page = await catalog.list_titles(
@@ -279,7 +329,10 @@ async def popular_titles(limit: int = 12) -> list[Title]:
             )
     except (RanobeLibError, httpx.TransportError):
         return []
-    return page.items[:limit]
+    items = page.items[:limit]
+    if ttl > 0 and items:
+        _popular_cache[limit] = (time.monotonic() + ttl, items)
+    return items
 
 
 # Issue 394: the shortest query worth a request, and the most suggestions one returns.

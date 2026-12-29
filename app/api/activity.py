@@ -3,9 +3,10 @@ people read on the site."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -987,44 +988,49 @@ async def heartbeat(
 
 async def _read_today_items(user: User, conn: AsyncConnection, tz: str) -> list[ReadToday]:
     """Each active-today title's display name/cover across Ranobe, Manga, and Anime,
-    fetched through the respective SDK."""
-    items: list[ReadToday] = []
-    for count in await list_chapters_read_today(conn, user.id, tz):
+    fetched through the respective SDK concurrently."""
+    counts = await list_chapters_read_today(conn, user.id, tz)
+    if not counts:
+        return []
+
+    sem = asyncio.Semaphore(6)
+
+    async def _enrich(count: Any) -> ReadToday:
         name: str | None = None
         cover_url: str | None = None
-        if count.media_kind == "manga":
-            try:
-                m_title = await get_manga_info(count.slug_url)
-                name = m_title.rus_name or m_title.name
-                cover_url = manga_cover_url(m_title)
-            except (MangaLibError, httpx.TransportError, RuntimeError):
-                pass
-        elif count.media_kind == "anime":
-            try:
-                release = await get_release(count.slug_url)
-                name = release.name.main
-                cover_url = poster_url(release.poster)
-            except (AniLibertyError, httpx.TransportError, RuntimeError):
-                pass
-        else:
-            try:
-                async with open_client(count.slug_url) as lib:
-                    title = await lib.get_info()
-                name = title.rus_name or title.name
-                cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
-            except (RanobeLibError, httpx.TransportError, RuntimeError):
-                pass
-        items.append(
-            ReadToday(
-                slug_url=count.slug_url,
-                chapters_read=count.chapters_read,
-                name=name,
-                cover_url=cover_url,
-                media_kind=count.media_kind,
-                href=media_href(count.media_kind, count.slug_url),
-            )
+        async with sem:
+            if count.media_kind == "manga":
+                try:
+                    m_title = await get_manga_info(count.slug_url)
+                    name = m_title.rus_name or m_title.name
+                    cover_url = manga_cover_url(m_title)
+                except (MangaLibError, httpx.TransportError, RuntimeError):
+                    pass
+            elif count.media_kind == "anime":
+                try:
+                    release = await get_release(count.slug_url)
+                    name = release.name.main
+                    cover_url = poster_url(release.poster)
+                except (AniLibertyError, httpx.TransportError, RuntimeError):
+                    pass
+            else:
+                try:
+                    async with open_client(count.slug_url) as lib:
+                        title = await lib.get_info()
+                    name = title.rus_name or title.name
+                    cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
+                except (RanobeLibError, httpx.TransportError, RuntimeError):
+                    pass
+        return ReadToday(
+            slug_url=count.slug_url,
+            chapters_read=count.chapters_read,
+            name=name,
+            cover_url=cover_url,
+            media_kind=count.media_kind,
+            href=media_href(count.media_kind, count.slug_url),
         )
-    return items
+
+    return list(await asyncio.gather(*(_enrich(count) for count in counts)))
 
 
 def _format_active_time(seconds: int) -> str:

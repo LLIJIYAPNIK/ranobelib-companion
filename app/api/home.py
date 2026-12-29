@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -57,12 +58,17 @@ async def home(
     # «Популярное» is the way in for a guest and for a reader with nothing read yet.
     popular = await popular_titles(_POPULAR_LIMIT) if hero is None else []
     # «Витрина» shows any book on the shelf in depth once it's brought forward, so each
-    # gets its description and chapters ahead - one SDK lookup per book, in turn (no
-    # parallel requests past the SDK's own pacing), cached by the SDK after the first.
-    focus = {
-        item["entry"].slug_url: await book_focus(item)  # type: ignore[attr-defined]
+    # gets its description and chapters ahead - reusing pre-fetched details from
+    # library_items_for_user() when present and resolving any remainder concurrently.
+    ranobe_reading_items = [
+        item
         for item in (dashboard.reading if dashboard else [])
         if item.get("kind", "ranobe") == "ranobe"
+    ]
+    focus_values = await asyncio.gather(*(book_focus(item) for item in ranobe_reading_items))
+    focus = {
+        item["entry"].slug_url: value  # type: ignore[attr-defined]
+        for item, value in zip(ranobe_reading_items, focus_values, strict=True)
     }
     return templates.TemplateResponse(
         request,

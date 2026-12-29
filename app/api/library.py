@@ -44,6 +44,7 @@ from app.services.catalog import (
     suggest_titles,
 )
 from app.services.client import open_client
+from app.services.titles import TitleDetails
 from app.services.unified_catalog import (
     fetch_anime_unified_items,
     fetch_manga_unified_items,
@@ -192,10 +193,17 @@ async def show_library(
         user_titles = await list_user_titles(conn, user.id)
     # Each Ranobe book's place among its chapters (and so which shelf it stands on):
     # Manga and Anime items already carry their computed shelf & progress.
+    ranobe_focus_items = [item for item in items if item.get("kind", "ranobe") == "ranobe"]
+    sem = asyncio.Semaphore(8)
+
+    async def _bounded_focus(item: dict[str, object]) -> BookFocus | None:
+        async with sem:
+            return await book_focus(item, limit=0)
+
+    focus_results = await asyncio.gather(*(_bounded_focus(item) for item in ranobe_focus_items))
     focus = {
-        item["entry"].slug_url: await book_focus(item, limit=0)  # type: ignore[union-attr]
-        for item in items
-        if item.get("kind", "ranobe") == "ranobe"
+        item["entry"].slug_url: result  # type: ignore[union-attr]
+        for item, result in zip(ranobe_focus_items, focus_results, strict=True)
     }
     return templates.TemplateResponse(
         request,
@@ -369,18 +377,20 @@ async def _unified_library_sets(
     """Return ``(ranobe_slugs, manga_slugs, anime_aliases, total_count)`` for ``user``."""
     if user is None:
         return None, None, None, None
-    ranobe_set = await _in_library(user)
-    if ranobe_set is None:
-        return None, None, None, None
+    ranobe_set: set[str] | None = None
     manga_set: set[str] = set()
     anime_set: set[str] = set()
     try:
         async with connection() as conn:
+            ranobe_set = await library_slugs(conn, user.id)
             if hasattr(conn, "execute"):
                 manga_set = await manga_library_slugs(conn, user.id)
                 anime_set = await anime_library_aliases(conn, user.id)
     except (PsycopgError, AttributeError, RuntimeError):
-        pass
+        if ranobe_set is None:
+            ranobe_set = await _in_library(user)
+    if ranobe_set is None:
+        return None, None, None, None
     total = len(ranobe_set) + len(manga_set) + len(anime_set)
     return ranobe_set, manga_set, anime_set, total
 
@@ -470,9 +480,11 @@ async def show_catalog(
         )
         return RedirectResponse(url=f"/catalog/random?{urlencode(params)}", status_code=303)
 
-    all_genres = await list_genres()
-    all_countries = await list_countries()
-    all_statuses = await list_statuses()
+    all_genres, all_countries, all_statuses = await asyncio.gather(
+        list_genres(),
+        list_countries(),
+        list_statuses(),
+    )
     editorial = _is_editorial(query, sort, genres, countries, tags, statuses, min_chapters_int)
     sections = _catalog_sections(all_statuses)
     current = next((s for s in sections if s.key == section), sections[0]) if editorial else None
@@ -959,7 +971,7 @@ def _safe_next(next_url: str | None, default: str) -> str:
 
 async def library_items_for_user(
     user: User, conn: AsyncConnection
-) -> list[dict[str, LibraryEntry | str | int | None]]:
+) -> list[dict[str, object]]:
     """Each entry's display name/cover/reading-progress, fetched fresh through the SDK
     (cheap - cache_dir makes it a local cache hit after the first request) rather than
     stored in our own DB, which would duplicate SDK response data. A title that's gone/
@@ -970,34 +982,50 @@ async def library_items_for_user(
     сейчас"/"Библиотека" sections on a profile page, instead of re-fetching the same SDK
     data through a second code path.
     """
-    items: list[dict[str, LibraryEntry | str | int | None]] = []
-    for entry in await list_entries(conn, user.id):
+    entries = await list_entries(conn, user.id)
+    if not entries:
+        return []
+
+    sem = asyncio.Semaphore(8)
+
+    async def _enrich(entry: LibraryEntry) -> dict[str, object]:
         name: str | None = None
         cover_url: str | None = None
         progress_percent: int | None = None
-        try:
-            async with open_client(entry.slug_url) as lib:
-                title = await lib.get_info()
-                name = title.rus_name or title.name
-                cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
-                # Only worth the extra fetch once there's a recorded position to place -
-                # nothing to compute a percentage against for a never-opened entry.
-                if entry.last_read_volume is not None:
-                    volumes = await lib.get_table_of_contents()
-                    progress_percent = reading_progress_percent(
-                        volumes, entry.last_read_volume, entry.last_read_number
-                    )
-        except RanobeLibError:
-            pass
-        items.append(
-            {
-                "entry": entry,
-                "name": name,
-                "cover_url": cover_url,
-                "progress_percent": progress_percent,
-            }
-        )
-    return items
+        prefetched_details: TitleDetails | None = None
+        async with sem:
+            try:
+                async with open_client(entry.slug_url) as lib:
+                    title = await lib.get_info()
+                    name = title.rus_name or title.name
+                    cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
+                    # Only worth the extra fetch once there's a recorded position to place -
+                    # nothing to compute a percentage against for a never-opened entry.
+                    if entry.last_read_volume is not None:
+                        volumes = await lib.get_table_of_contents()
+                        progress_percent = reading_progress_percent(
+                            volumes, entry.last_read_volume, entry.last_read_number
+                        )
+                        prefetched_details = TitleDetails(
+                            name=name,
+                            cover_url=cover_url,
+                            status=title.status.label if title.status else None,
+                            volumes=volumes,
+                            summary=title.summary,
+                        )
+            except RanobeLibError:
+                pass
+        item: dict[str, object] = {
+            "entry": entry,
+            "name": name,
+            "cover_url": cover_url,
+            "progress_percent": progress_percent,
+        }
+        if prefetched_details is not None:
+            item["_title_details"] = prefetched_details
+        return item
+
+    return list(await asyncio.gather(*(_enrich(entry) for entry in entries)))
 
 
 async def currently_reading_for_users(

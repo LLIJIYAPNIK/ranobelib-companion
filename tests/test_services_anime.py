@@ -256,6 +256,7 @@ async def test_get_release_franchises_returns_data_and_degrades_on_error() -> No
     with _patch_open_client(fake_ok):
         assert await anime.get_release_franchises(10297) == [franchise]
 
+    anime.clear_references_cache()
     fake_err = SimpleNamespace(
         franchises=SimpleNamespace(
             for_release=AsyncMock(

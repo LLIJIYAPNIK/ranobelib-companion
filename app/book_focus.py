@@ -53,9 +53,15 @@ class BookFocus:
 
 async def book_focus(item: dict[str, object], limit: int = NEXT_CHAPTERS) -> BookFocus | None:
     """A library item's book in depth; None when ranobelib.me can't be reached (the page
-    then does without)."""
+    then does without).
+
+    Reuses pre-fetched ``_title_details`` when ``library_items_for_user()`` already loaded
+    the title's info and TOC during the same request, avoiding a duplicate SDK round-trip.
+    """
     entry = item["entry"]
-    details = await title_details(entry.slug_url)  # type: ignore[attr-defined]
+    details = item.get("_title_details")
+    if details is None:
+        details = await title_details(entry.slug_url)  # type: ignore[attr-defined]
     if details is None:
         return None
     chapters = [chapter for volume in details.volumes for chapter in volume.chapters]
