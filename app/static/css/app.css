@@ -38068,3 +38068,117 @@ a.lb-kinds__btn {
     gap: 6px 12px;
   }
 }
+
+/* ==========================================================================
+   Mobile Button & Control Fit Guardrails (320px–480px)
+   ========================================================================== */
+.catalog-sheet__option {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.catalog-sheet__option span {
+  overflow-wrap: anywhere;
+}
+
+.catalog-feed-end__actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+@media (max-width: 767px) {
+  .hm--catalog.wn-catalog .an-head__title {
+    gap: 6px 10px;
+  }
+
+  .an-stage__nav-btn {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .tp-btn {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  /* Quick-view bottom sheet: stack primary CTA & «В библиотеку» so Russian labels
+     never clip on 320px–430px viewports. */
+  .cg-sheet .cg-lamp__actions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .cg-sheet .cg-lamp__actions .hm-go {
+    width: 100%;
+    min-width: 0;
+    padding: 10px 18px;
+    justify-content: space-between;
+  }
+
+  .cg-sheet .cg-lamp__actions .hm-go .hm-go__label {
+    white-space: normal;
+    text-align: left;
+  }
+
+  .cg-sheet .cg-lamp__actions .cg-lamp__lib {
+    width: 100%;
+    min-width: 0;
+    padding: 0 14px;
+  }
+
+  /* Format switcher bar: compact pills so all 4 fit cleanly at 320px–390px. */
+  .cg-kinds {
+    gap: 8px;
+  }
+
+  .cg-kinds__tab {
+    padding: 7px 11px;
+    font-size: 12.5px;
+  }
+
+  .cg-kinds__sched {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  /* Catalog mobile toolbar: keep sort + «Фильтры» + random comfortably on one row. */
+  .hm--catalog.wn-catalog .catalog-toolbar__sheet-sort {
+    padding: 0 12px;
+    font-size: 14px;
+  }
+
+  .hm--catalog.wn-catalog .catalog-toolbar__sheet-filters {
+    padding: 0 12px;
+    gap: 6px;
+    font-size: 14px;
+  }
+
+  .hm--catalog.wn-catalog .catalog-toolbar__random {
+    padding: 0 11px;
+  }
+
+  /* Infinite scroll error plate: allow retry button to wrap on narrow phones. */
+  .catalog-feed-error {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .catalog-feed-error__retry {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 400px) {
+  /* Cookie notice: stack «Принять» & «Только необходимые» so neither overflows 320px. */
+  .cookie-notice__actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cookie-notice__btn {
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+    padding: 8px 12px;
+  }
+}

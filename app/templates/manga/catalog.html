@@ -24,7 +24,7 @@
   </header>
   {% include "_catalog_kind_bar.html" %}
 
-  <header class="catalog-toolbar" data-role="manga-toolbar">
+  <header class="catalog-toolbar" data-role="catalog-scroll-header">
     <form class="catalog-toolbar__form" id="manga-search-form" method="get" action="/catalog">
       <input type="hidden" name="kind" value="manga">
       <label class="ui-input-group catalog-toolbar__search">
@@ -213,18 +213,29 @@
       >
         {% include "manga/_catalog_cards.html" %}
       </div>
-
-      <div class="mg-more" data-role="manga-more"{% if not has_next_page %} hidden{% endif %}>
-        <button type="button" class="ui-btn mg-more__btn" data-role="manga-load-more">
-          Загрузить ещё
-        </button>
-        <p class="catalog-feed-status" data-role="manga-load-error" role="alert" hidden></p>
-        {% if next_href %}
-        <noscript>
-          <a class="ui-btn" href="{{ next_href }}">Следующая страница</a>
-        </noscript>
+      <div class="catalog-grid__sentinel" data-role="catalog-sentinel" aria-hidden="true"></div>
+      <p class="catalog-feed-status" data-role="catalog-loading" role="status"></p>
+      <div data-role="catalog-load-error" role="alert"></div>
+      <div class="catalog-feed-end" data-role="catalog-end"{% if has_next_page or not items %} hidden{% endif %}>
+        <span class="catalog-feed-end__rule" aria-hidden="true"><span class="catalog-feed-end__diamond"></span></span>
+        <p class="catalog-feed-end__title">Вы посмотрели все тайтлы</p>
+        {% if editorial %}
+        <p class="catalog-feed-end__text">{% if section and section.key == 'fresh' %}Новые главы появятся в начале каталога{% else %}Загляните в другой раздел{% endif %}</p>
+        {% else %}
+        <p class="catalog-feed-end__text">Больше ничего не подходит под условия</p>
         {% endif %}
+        <div class="catalog-feed-end__actions">
+          <a class="catalog-feed-end__action" href="#">Наверх ↑</a>
+          {% if not editorial %}<a class="catalog-feed-end__action catalog-feed-end__action--reset" href="/catalog?kind=manga">Сбросить условия</a>{% endif %}
+        </div>
       </div>
+      <noscript>
+        {% if next_href %}
+        <p class="catalog-page__hint">
+          <a href="{{ next_href }}">Следующая страница</a>
+        </p>
+        {% endif %}
+      </noscript>
     </section>
 
     {# Desktop Lamp (1024px+): filled by manga-catalog.js from GET /manga/{slug}/lamp #}
@@ -256,11 +267,25 @@
 
       <div class="catalog-filters__body">
         {% if refs.types %}
-        <section class="catalog-filters__section">
+        <section
+          class="catalog-filters__section"
+          data-role="catalog-filters-section"
+          data-section-key="manga-types"
+        >
           <h3 class="catalog-filters__section-title">
-            <span class="catalog-filters__section-toggle">Тип{% if filters.countries %} ({{ filters.countries | length }}){% endif %}</span>
+            <button
+              class="catalog-filters__section-toggle"
+              type="button"
+              data-role="catalog-filters-section-toggle"
+              aria-expanded="true"
+              aria-controls="manga-filters-types-options"
+            >Тип{% if filters.countries %} ({{ filters.countries | length }}){% endif %}</button>
           </h3>
-          <div class="catalog-filters__options">
+          <div
+            class="catalog-filters__options"
+            id="manga-filters-types-options"
+            data-role="catalog-filters-section-options"
+          >
             {% for item in refs.types %}
             <label class="ui-checkbox catalog-filters__option">
               <input type="checkbox" name="countries" value="{{ item.id }}" form="manga-search-form"{% if item.id in filters.countries %} checked{% endif %}>
@@ -272,11 +297,25 @@
         {% endif %}
 
         {% if refs.statuses %}
-        <section class="catalog-filters__section">
+        <section
+          class="catalog-filters__section"
+          data-role="catalog-filters-section"
+          data-section-key="manga-statuses"
+        >
           <h3 class="catalog-filters__section-title">
-            <span class="catalog-filters__section-toggle">Статус{% if filters.statuses %} ({{ filters.statuses | length }}){% endif %}</span>
+            <button
+              class="catalog-filters__section-toggle"
+              type="button"
+              data-role="catalog-filters-section-toggle"
+              aria-expanded="true"
+              aria-controls="manga-filters-statuses-options"
+            >Статус{% if filters.statuses %} ({{ filters.statuses | length }}){% endif %}</button>
           </h3>
-          <div class="catalog-filters__options">
+          <div
+            class="catalog-filters__options"
+            id="manga-filters-statuses-options"
+            data-role="catalog-filters-section-options"
+          >
             {% for status in refs.statuses %}
             <label class="ui-checkbox catalog-filters__option">
               <input type="checkbox" name="statuses" value="{{ status.id }}" form="manga-search-form"{% if status.id in filters.statuses %} checked{% endif %}>
@@ -287,11 +326,25 @@
         </section>
         {% endif %}
 
-        <section class="catalog-filters__section">
+        <section
+          class="catalog-filters__section"
+          data-role="catalog-filters-section"
+          data-section-key="manga-min-chapters"
+        >
           <h3 class="catalog-filters__section-title">
-            <span class="catalog-filters__section-toggle">Количество глав{% if filters.min_chapters %} (от {{ filters.min_chapters }}){% endif %}</span>
+            <button
+              class="catalog-filters__section-toggle"
+              type="button"
+              data-role="catalog-filters-section-toggle"
+              aria-expanded="true"
+              aria-controls="manga-filters-min-chapters-options"
+            >Количество глав{% if filters.min_chapters %} (от {{ filters.min_chapters }}){% endif %}</button>
           </h3>
-          <div class="catalog-filters__options">
+          <div
+            class="catalog-filters__options"
+            id="manga-filters-min-chapters-options"
+            data-role="catalog-filters-section-options"
+          >
             <label class="ui-checkbox catalog-filters__option">
               <input type="radio" name="min_chapters" value="" form="manga-search-form"{% if not filters.min_chapters %} checked{% endif %}>
               <span>Любое</span>
@@ -306,11 +359,25 @@
         </section>
 
         {% if refs.genres %}
-        <section class="catalog-filters__section">
+        <section
+          class="catalog-filters__section"
+          data-role="catalog-filters-section"
+          data-section-key="manga-genres"
+        >
           <h3 class="catalog-filters__section-title">
-            <span class="catalog-filters__section-toggle">Жанры{% if filters.genres %} ({{ filters.genres | length }}){% endif %}</span>
+            <button
+              class="catalog-filters__section-toggle"
+              type="button"
+              data-role="catalog-filters-section-toggle"
+              aria-expanded="true"
+              aria-controls="manga-filters-genres-options"
+            >Жанры{% if filters.genres %} ({{ filters.genres | length }}){% endif %}</button>
           </h3>
-          <div class="catalog-filters__options">
+          <div
+            class="catalog-filters__options"
+            id="manga-filters-genres-options"
+            data-role="catalog-filters-section-options"
+          >
             {% for genre in refs.genres %}
             <label class="ui-checkbox catalog-filters__option">
               <input type="checkbox" name="genres" value="{{ genre.id }}" form="manga-search-form"{% if genre.id in filters.genres %} checked{% endif %}>
@@ -323,7 +390,7 @@
       </div>
 
       <div class="catalog-filters__foot">
-        <a class="ui-btn ui-btn--quiet catalog-filters__reset" href="/manga">Сбросить</a>
+        <a class="ui-btn ui-btn--quiet catalog-filters__reset" href="/catalog?kind=manga{% if filters.query %}&query={{ filters.query | urlencode }}{% endif %}{% if filters.sort != filters.default_sort %}&sort={{ filters.sort }}{% endif %}">Сбросить</a>
         <button class="ui-btn catalog-filters__apply" type="submit" form="manga-search-form">Показать</button>
       </div>
     </aside>
@@ -333,7 +400,8 @@
   {# Mobile bottom sheet filters (identical UX to ranobe catalog.html) #}
   <div class="catalog-sheet" id="manga-filters-sheet" data-role="manga-filters-sheet" data-bottom-sheet-title="Фильтры манги" hidden>
     <button class="catalog-sheet__reset" type="button" data-role="manga-sheet-reset" data-bottom-sheet-action>Сбросить</button>
-    <form class="catalog-sheet__form" method="get" action="/manga" data-role="manga-sheet-form" data-default-sort="{{ filters.default_sort }}" autocomplete="off">
+    <form class="catalog-sheet__form" method="get" action="/catalog" data-role="manga-sheet-form" data-default-sort="{{ filters.default_sort }}" autocomplete="off">
+      <input type="hidden" name="kind" value="manga">
       <input type="hidden" name="query" value="{{ filters.query }}" data-role="manga-sheet-query">
       {% set check %}<svg class="catalog-sheet__check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>{% endset %}
       <fieldset class="catalog-sheet__group">
@@ -388,8 +456,22 @@
       </div>
     </form>
   </div>
+  <button
+    type="button"
+    class="ui-icon-btn back-to-top"
+    data-role="catalog-back-to-top"
+    aria-label="Наверх"
+    hidden
+  ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
 </main>
+<script src="{{ static_url('js/catalog-header-scroll.js') }}" defer></script>
+<script src="{{ static_url('js/catalog-back-to-top.js') }}" defer></script>
 <script src="{{ static_url('js/custom-dropdown.js') }}" defer></script>
+{% if has_filters %}
+<script src="{{ static_url('js/catalog-filters-accordion.js') }}" defer></script>
+{% endif %}
+<script src="{{ static_url('js/image-lightbox.js') }}" defer></script>
+<script src="{{ static_url('js/library-tabs-swipe.js') }}" defer></script>
 <script src="{{ static_url('js/library-switch.js') }}" defer></script>
 <script src="{{ static_url('js/manga-catalog.js') }}" defer></script>
 {% endblock %}
