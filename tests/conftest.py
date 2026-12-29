@@ -61,14 +61,17 @@ def _reset_admin_stats() -> Iterator[None]:
     process-wide too - one test's numbers mustn't show up on the next test's /admin.
     Imported here rather than at the top, like the email patch below, so conftest.py
     loading doesn't pull in the app."""
+    from app.api.images import clear_view_cache
     from app.db.admin_stats import clear_cache
     from app.services.sdk_outcomes import clear
 
     clear_cache()
     clear()
+    clear_view_cache()
     yield
     clear_cache()
     clear()
+    clear_view_cache()
 
 
 @pytest.fixture(autouse=True)

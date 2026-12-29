@@ -246,3 +246,65 @@ def test_view_image_surfaces_upstream_failure_as_502() -> None:
         response = client.get("/images/view", params={"url": _CHAPTER_IMAGE})
 
     assert response.status_code == 502
+
+
+def test_view_image_allows_aniliberty_posters_without_ranobelib_referer() -> None:
+    poster = "https://aniliberty.top/storage/releases/posters/10329/poster.webp"
+    fake = _FakeHttpxClient(_FakeResponse(b"RIFFWEBP", content_type="image/webp"))
+    with patch("app.api.images.httpx.AsyncClient", return_value=fake):
+        response = client.get("/images/view", params={"url": poster})
+
+    assert response.status_code == 200
+    assert response.content == b"RIFFWEBP"
+    assert response.headers["content-type"] == "image/webp"
+    assert response.headers["cache-control"] == "public, max-age=604800"
+    assert "etag" in response.headers
+    assert fake.received_url == poster
+    assert fake.received_headers == {}
+
+
+def test_view_image_allows_anilibria_and_custom_mirror_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("ANILIBERTY_BASE_URL", "https://mirror.anime.example/api/v1")
+    get_settings.cache_clear()
+    try:
+        for url in (
+            "https://anilibria.top/storage/releases/posters/1/a.webp",
+            "https://mirror.anime.example/storage/releases/posters/1/b.webp",
+        ):
+            fake = _FakeHttpxClient(_FakeResponse(b"RIFFWEBP", content_type="image/webp"))
+            with patch("app.api.images.httpx.AsyncClient", return_value=fake):
+                response = client.get("/images/view", params={"url": url})
+            assert response.status_code == 200
+    finally:
+        get_settings.cache_clear()
+
+
+def test_view_image_rejects_aniliberty_lookalike_host() -> None:
+    response = client.get(
+        "/images/view",
+        params={"url": "https://aniliberty.top.evil.com/storage/posters/1.webp"},
+    )
+    assert response.status_code == 400
+
+
+def test_view_image_caches_response_in_memory_and_supports_etag_304() -> None:
+    poster = "https://aniliberty.top/storage/releases/posters/99/cached.webp"
+    fake = _FakeHttpxClient(_FakeResponse(b"RIFFWEBP", content_type="image/webp"))
+    with patch("app.api.images.httpx.AsyncClient", return_value=fake) as mock_cls:
+        first = client.get("/images/view", params={"url": poster})
+        second = client.get("/images/view", params={"url": poster})
+        not_modified = client.get(
+            "/images/view",
+            params={"url": poster},
+            headers={"If-None-Match": first.headers["etag"]},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.content == b"RIFFWEBP"
+    assert not_modified.status_code == 304
+    assert mock_cls.call_count == 1

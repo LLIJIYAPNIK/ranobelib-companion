@@ -1502,11 +1502,7 @@ async def anime_release_page(
 
     cover_url = poster_url(release.poster)
     bg_cover = next(
-        (
-            bg.preview_url or bg.src_url
-            for bg in release.background_covers
-            if bg.preview_url or bg.src_url
-        ),
+        (url for bg in release.background_covers if (url := poster_url(bg))),
         cover_url,
     )
     franchises = _build_franchise_groups(franchises_raw, release.id)
