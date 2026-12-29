@@ -65,6 +65,7 @@ async def retry_download_with_translation(
     job = _get_job_or_404(slug_url, job_id, current_user)
     if job.status != "needs_translation":
         raise HTTPException(status_code=409, detail="Задача не ожидает выбора перевода")
+    job.status = "queued"
     task = asyncio.create_task(run_download_job(job, translation_index=translation_index))
     track_task(job.id, task)
     return RedirectResponse(f"/titles/{slug_url}/download/{job.id}", status_code=303)
