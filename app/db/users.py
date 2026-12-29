@@ -15,6 +15,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from app.db.bans import Ban
+
 
 @dataclass(frozen=True)
 class User:
@@ -359,6 +361,55 @@ async def get_user_by_id(conn: AsyncConnection, user_id: int) -> User | None:
     )
     row = await cursor.fetchone()
     return _row_to_user(row) if row is not None else None
+
+
+_USER_WITH_BAN_COLUMNS = (
+    "u.id, u.email, u.password_hash, u.created_at, u.nickname, u.bio, u.avatar_path, "
+    "u.show_currently_reading, u.show_library, "
+    "u.show_friends_activity_home, u.show_friends, "
+    "u.notifications_enabled, u.do_not_disturb, u.session_version, "
+    "u.email_verified_at, u.timezone, "
+    "b.id AS ban_id, b.reason AS ban_reason, b.created_at AS ban_created_at, "
+    "b.expires_at AS ban_expires_at, b.lifted_at AS ban_lifted_at, "
+    "b.lifted_reason AS ban_lifted_reason"
+)
+
+
+async def get_user_with_active_ban(
+    conn: AsyncConnection, user_id: int, now: datetime | None = None
+) -> tuple[User | None, Ban | None]:
+    """Fetch a user and their currently active ban (if any) in a single round-trip."""
+    at_iso = (now or datetime.now(UTC)).isoformat()
+    cursor = await conn.execute(
+        f"SELECT {_USER_WITH_BAN_COLUMNS} FROM users u "
+        "LEFT JOIN LATERAL ("
+        "  SELECT id, reason, created_at, expires_at, lifted_at, lifted_reason "
+        "  FROM user_bans "
+        "  WHERE user_id = u.id AND lifted_at IS NULL "
+        "    AND (expires_at IS NULL OR expires_at > %s) "
+        "  ORDER BY id DESC LIMIT 1"
+        ") b ON TRUE "
+        "WHERE u.id = %s",
+        (at_iso, user_id),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return None, None
+    user = _row_to_user(row)
+    ban = (
+        Ban(
+            id=row["ban_id"],
+            user_id=user.id,
+            reason=row["ban_reason"],
+            created_at=row["ban_created_at"],
+            expires_at=row["ban_expires_at"],
+            lifted_at=row["ban_lifted_at"],
+            lifted_reason=row["ban_lifted_reason"],
+        )
+        if row["ban_id"] is not None
+        else None
+    )
+    return user, ban
 
 
 def _row_to_user(row: dict[str, Any]) -> User:
