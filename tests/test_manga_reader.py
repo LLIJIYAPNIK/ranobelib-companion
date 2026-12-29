@@ -268,3 +268,48 @@ def test_reader_exposes_ai_panels_and_guided_view_elements() -> None:
     assert ".mg-paged__frame:not(.is-guided-ai) .mg-page-img" in css
     assert ".mg-webtoon[hidden]" in css
     assert ".mg-hud__btn[hidden]" in css
+
+
+def test_page_proxy_passes_fresh_on_retry_query() -> None:
+    jpeg_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+    with (
+        patch("app.api.manga.get_manga_chapter", AsyncMock(return_value=_sample_chapter())),
+        patch("app.api.manga.download_manga_page", AsyncMock(return_value=jpeg_bytes)) as dl,
+    ):
+        resp = client.get("/manga/7965--chainsaw-man/chapters/1/1/pages/1?retry=1")
+
+    assert resp.status_code == 200
+    dl.assert_awaited_once()
+    assert dl.call_args.kwargs.get("fresh") is True
+
+
+def test_chapter_data_times_out_with_504(monkeypatch) -> None:
+    import asyncio
+
+    import app.api.manga as manga_api
+
+    async def _hanging_context(*_args, **_kwargs):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(manga_api, "CHAPTER_DATA_TIMEOUT_S", 0.05)
+    with patch("app.api.manga.get_manga_chapter_with_context", _hanging_context):
+        resp = client.get("/manga/7965--chainsaw-man/chapters/1/1/data")
+
+    assert resp.status_code == 504
+    assert "detail" in resp.json()
+
+
+def test_manga_reader_js_loading_resilience_contracts() -> None:
+    js = (ROOT / "app/static/js/manga-reader.js").read_text(encoding="utf-8")
+    for token in (
+        "PAGE_LOAD_TIMEOUT_MS",
+        "MAX_AUTO_RETRIES",
+        "SEAMLESS_FETCH_TIMEOUT_MS",
+        "fetchJsonWithTimeout",
+        "abortSeamlessFetch",
+        "abortPreloadImage",
+        "lazyWatchdogObserver",
+        "_mgRecoverIfStalled",
+        "visibilitychange",
+    ):
+        assert token in js

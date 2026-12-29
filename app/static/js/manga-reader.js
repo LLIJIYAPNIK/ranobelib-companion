@@ -174,7 +174,19 @@
   const loadedChapters = new Set([`${activeChapter.volume}:${activeChapter.number}`]);
   let seamlessLoading = false;
   let seamlessNextDataUrl = activeChapter.nextDataUrl;
+  let seamlessAbortController = null;
   let webtoonObserver = null;
+  let lazyWatchdogObserver = null;
+  let activeSheetCleanups = [];
+  let webtoonCleanups = [];
+  let preloadTimer = null;
+
+  const PAGE_LOAD_TIMEOUT_MS = 22000;
+  const MAX_AUTO_RETRIES = 2;
+  const PRELOAD_AHEAD = 2;
+  const PRELOAD_DELAY_MS = 220;
+  const SEAMLESS_FETCH_TIMEOUT_MS = 18000;
+  const MAX_SEAMLESS_RETRIES = 1;
 
   // Autoscroll
   let autoScrollActive = false;
@@ -222,18 +234,68 @@
 
   // --- Page preloading & resilient <img> factory --------------------------------------
   const preloaded = new Map();
-  const MAX_PRELOAD_REFS = 16;
-  function preloadPages(pages, fromIndex, count = 4) {
+  const MAX_PRELOAD_REFS = 12;
+
+  function abortPreloadImage(img) {
+    if (img && !img.complete) {
+      img.removeAttribute("src");
+    }
+  }
+
+  function cancelPendingPreloadTimer() {
+    if (preloadTimer !== null) {
+      window.clearTimeout(preloadTimer);
+      preloadTimer = null;
+    }
+  }
+
+  function preloadPages(pages, fromIndex, count = PRELOAD_AHEAD, keepUrls = null) {
+    const desired = new Set(keepUrls || []);
+    for (let i = fromIndex; i < Math.min(pages.length, fromIndex + count); i += 1) {
+      const url = pages[i]?.url;
+      if (url) desired.add(url);
+    }
+
+    // Abort stale in-flight preloads from previous sheets so they don't starve
+    // the browser's connection pool or the server's image host pacer.
+    for (const [url, img] of preloaded.entries()) {
+      if (!desired.has(url) && !img.complete) {
+        abortPreloadImage(img);
+        preloaded.delete(url);
+      }
+    }
+
     for (let i = fromIndex; i < Math.min(pages.length, fromIndex + count); i += 1) {
       const url = pages[i]?.url;
       if (!url || preloaded.has(url)) continue;
       const img = new Image();
       img.decoding = "async";
+      img.addEventListener(
+        "error",
+        () => {
+          if (preloaded.get(url) === img) preloaded.delete(url);
+        },
+        { once: true }
+      );
       img.src = url;
       preloaded.set(url, img);
       if (preloaded.size > MAX_PRELOAD_REFS) {
         const oldestKey = preloaded.keys().next().value;
-        if (oldestKey !== undefined) preloaded.delete(oldestKey);
+        if (oldestKey !== undefined) {
+          abortPreloadImage(preloaded.get(oldestKey));
+          preloaded.delete(oldestKey);
+        }
+      }
+    }
+  }
+
+  function runSlotCleanups(list) {
+    while (list.length) {
+      const fn = list.pop();
+      try {
+        fn();
+      } catch (_err) {
+        // Ignore cleanup errors.
       }
     }
   }
@@ -272,19 +334,38 @@
     retryBtn.type = "button";
     retryBtn.className = "wn-btn wn-btn--secondary";
     retryBtn.textContent = "Повторить";
+
     let retryCount = 0;
-    retryBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      retryCount += 1;
-      retryWrap.hidden = true;
-      figure.classList.remove("is-error");
-      figure.classList.add("is-loading");
+    let autoRetries = 0;
+    let attemptId = 0;
+    let loaded = false;
+    let disposed = false;
+    let watchdogArmed = eager;
+    let watchdogTimer = null;
+    let retryTimer = null;
+    let loadStartedAt = 0;
+
+    const clearTimers = () => {
+      if (watchdogTimer !== null) {
+        window.clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+      }
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const urlForAttempt = (num) => {
+      if (num <= 0) return page.url;
       const sep = page.url.includes("?") ? "&" : "?";
-      img.src = `${page.url}${sep}retry=${retryCount}`;
-    });
-    retryWrap.append(retryText, retryBtn);
+      return `${page.url}${sep}retry=${num}`;
+    };
 
     const markLoaded = () => {
+      if (disposed || loaded) return;
+      loaded = true;
+      clearTimers();
       figure.classList.remove("is-loading", "is-error");
       retryWrap.hidden = true;
       if (!page.width && img.naturalWidth && img.naturalHeight) {
@@ -294,22 +375,126 @@
     };
 
     const markErrored = () => {
+      if (disposed || loaded) return;
+      clearTimers();
       figure.classList.remove("is-loading");
       figure.classList.add("is-error");
       retryWrap.hidden = false;
       if (typeof onError === "function") onError(img, figure);
     };
 
+    const armWatchdog = () => {
+      if (disposed || loaded) return;
+      if (!watchdogArmed) {
+        loadStartedAt = Date.now();
+      }
+      watchdogArmed = true;
+      if (watchdogTimer !== null) window.clearTimeout(watchdogTimer);
+      const myAttempt = attemptId;
+      watchdogTimer = window.setTimeout(() => {
+        if (disposed || loaded || myAttempt !== attemptId) return;
+        if (img.complete && img.naturalWidth > 0) {
+          markLoaded();
+          return;
+        }
+        handleFailure("timeout");
+      }, PAGE_LOAD_TIMEOUT_MS);
+    };
+
+    const startLoad = ({ isRetry = false } = {}) => {
+      if (disposed) return;
+      clearTimers();
+      loaded = false;
+      attemptId += 1;
+      const myAttempt = attemptId;
+      loadStartedAt = Date.now();
+      retryWrap.hidden = true;
+      figure.classList.remove("is-error");
+      figure.classList.add("is-loading");
+
+      if (isRetry) {
+        img.loading = "eager";
+        img.removeAttribute("src");
+        img.src = urlForAttempt(retryCount);
+      } else {
+        img.src = page.url;
+      }
+
+      if (watchdogArmed) {
+        armWatchdog();
+      }
+
+      if (img.complete && img.naturalWidth > 0) {
+        markLoaded();
+      } else if (img.complete && img.naturalWidth === 0 && (eager || isRetry)) {
+        window.setTimeout(() => {
+          if (!disposed && !loaded && myAttempt === attemptId && img.complete && img.naturalWidth === 0) {
+            handleFailure("broken");
+          }
+        }, 0);
+      }
+    };
+
+    const handleFailure = (reason) => {
+      if (disposed || loaded) return;
+      clearTimers();
+      if (autoRetries < MAX_AUTO_RETRIES) {
+        autoRetries += 1;
+        retryCount += 1;
+        watchdogArmed = true;
+        const delay = reason === "timeout" ? 200 : 500 * autoRetries;
+        const myAttempt = attemptId;
+        retryTimer = window.setTimeout(() => {
+          if (disposed || loaded || myAttempt !== attemptId) return;
+          startLoad({ isRetry: true });
+        }, delay);
+        return;
+      }
+      markErrored();
+    };
+
+    retryBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      autoRetries = 0;
+      retryCount += 1;
+      watchdogArmed = true;
+      startLoad({ isRetry: true });
+    });
+    retryWrap.append(retryText, retryBtn);
+
     // Attach listeners BEFORE setting img.src so cached images never miss load/error.
-    figure.classList.add("is-loading");
-    img.addEventListener("load", markLoaded);
-    img.addEventListener("error", markErrored);
-    img.src = page.url;
+    img.addEventListener("load", () => {
+      if (!img.getAttribute("src")) return;
+      if (img.naturalWidth > 0) markLoaded();
+      else handleFailure("empty");
+    });
+    img.addEventListener("error", () => {
+      if (!img.getAttribute("src")) return;
+      handleFailure("error");
+    });
 
     figure.append(img, retryWrap);
-    if (img.complete && img.naturalWidth > 0) {
-      figure.classList.remove("is-loading", "is-error");
-    }
+    startLoad({ isRetry: false });
+
+    figure._mgArmWatchdog = armWatchdog;
+    figure._mgRecoverIfStalled = () => {
+      if (disposed || loaded) return;
+      if (img.complete && img.naturalWidth > 0) {
+        markLoaded();
+        return;
+      }
+      if (watchdogArmed && Date.now() - loadStartedAt > 3000) {
+        retryCount += 1;
+        startLoad({ isRetry: true });
+      }
+    };
+    figure._mgCleanup = () => {
+      disposed = true;
+      clearTimers();
+      if (!loaded && !img.complete) {
+        img.removeAttribute("src");
+      }
+    };
     return figure;
   }
 
@@ -438,6 +623,15 @@
     if (minimapEl) {
       minimapEl.hidden = !minimapOpen;
     }
+    if (minimapImg) {
+      if (minimapOpen && page?.url) {
+        if (minimapImg.getAttribute("src") !== page.url) {
+          minimapImg.src = page.url;
+        }
+      } else {
+        minimapImg.removeAttribute("src");
+      }
+    }
     root.classList.toggle("mg-reader--minimap-open", Boolean(minimapOpen));
     if (minimapSvg) {
       minimapSvg.querySelectorAll("rect").forEach((r, idx) => {
@@ -455,11 +649,16 @@
     if (!minimapEl || !minimapSvg || !minimapChips || !minimapImg) return;
     const panels = Array.isArray(page?.panels) ? page.panels : [];
     if (!panels.length) {
+      minimapImg.removeAttribute("src");
       minimapSvg.innerHTML = "";
       minimapChips.innerHTML = "";
       return;
     }
-    minimapImg.src = page.url;
+    if (desktopMinimapQuery.matches && prefs.minimap) {
+      minimapImg.src = page.url;
+    } else {
+      minimapImg.removeAttribute("src");
+    }
     if (minimapCount) minimapCount.textContent = `${panels.length} кадр.`;
     minimapSvg.innerHTML = "";
     minimapChips.innerHTML = "";
@@ -697,6 +896,8 @@
     panX = 0;
     panY = 0;
 
+    cancelPendingPreloadTimer();
+    runSlotCleanups(activeSheetCleanups);
     frameEl.innerHTML = "";
     frameEl.classList.toggle("is-double", sheet.length > 1);
     frameEl.classList.toggle("is-spread", sheet.length === 1 && Boolean(sheet[0].is_spread));
@@ -727,6 +928,9 @@
             }
           : null,
       });
+      if (typeof slot._mgCleanup === "function") {
+        activeSheetCleanups.push(slot._mgCleanup);
+      }
       frameEl.appendChild(slot);
     });
 
@@ -743,7 +947,14 @@
     updateCounterUi(firstPage.number, activeChapter.pages.length);
 
     const flatIdx = activeChapter.pages.findIndex((p) => p.number === firstPage.number);
-    if (flatIdx >= 0) preloadPages(activeChapter.pages, flatIdx + sheet.length, 4);
+    const keepUrls = sheet.map((p) => p.url).filter(Boolean);
+    if (flatIdx >= 0) {
+      const preloadCount = Math.max(PRELOAD_AHEAD, sheet.length);
+      preloadTimer = window.setTimeout(() => {
+        preloadTimer = null;
+        preloadPages(activeChapter.pages, flatIdx + sheet.length, preloadCount, keepUrls);
+      }, PRELOAD_DELAY_MS);
+    }
   }
 
   function stepForward() {
@@ -817,6 +1028,29 @@
   }
 
   // --- Webtoon mode + seamless next-chapter loading -----------------------------------
+  function abortSeamlessFetch() {
+    if (seamlessAbortController) {
+      seamlessAbortController.abort();
+      seamlessAbortController = null;
+    }
+    seamlessLoading = false;
+    if (seamlessStatusEl) seamlessStatusEl.hidden = true;
+  }
+
+  function updateEndCardForChapter(chData) {
+    if (!endCardEl || !chData) return;
+    const kicker = endCardEl.querySelector(".reader-end__kicker");
+    if (kicker && chData.number) {
+      kicker.textContent = `Глава ${chData.number} завершена`;
+    }
+    const nextBtn = endCardEl.querySelector('[data-role="mr-end-next"]');
+    const titleEl = endCardEl.querySelector(".reader-end__title");
+    if (chData.next_url) {
+      if (nextBtn) nextBtn.href = chData.next_url;
+      if (titleEl && chData.next_label) titleEl.textContent = `Далее — ${chData.next_label}`;
+    }
+  }
+
   function appendWebtoonChapter(chData, { isInitial = false } = {}) {
     if (!webtoonEl) return;
     if (!isInitial) {
@@ -826,13 +1060,40 @@
       webtoonEl.appendChild(divider);
     }
     chData.pages.forEach((page, idx) => {
+      const eager = idx < 3;
       const slot = buildPageSlot(page, {
-        eager: isInitial && idx < 3,
+        eager,
         chapterMeta: chData,
       });
+      if (typeof slot._mgCleanup === "function") {
+        webtoonCleanups.push(slot._mgCleanup);
+      }
       webtoonEl.appendChild(slot);
       if (webtoonObserver) webtoonObserver.observe(slot);
+      if (!eager && lazyWatchdogObserver) lazyWatchdogObserver.observe(slot);
     });
+  }
+
+  async function fetchJsonWithTimeout(url, { timeoutMs, signal }) {
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener("abort", onParentAbort, { once: true });
+      }
+    }
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onParentAbort);
+    }
   }
 
   async function maybeLoadNextChapterSeamlessly() {
@@ -848,17 +1109,46 @@
       window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1400;
     if (!nearBottom) return;
 
+    const targetUrl = seamlessNextDataUrl;
+    const controller = new AbortController();
+    seamlessAbortController = controller;
     seamlessLoading = true;
     if (seamlessStatusEl) seamlessStatusEl.hidden = false;
+
     try {
-      const res = await fetch(seamlessNextDataUrl, { headers: { Accept: "application/json" } });
-      if (!res.ok) {
-        // 409 (multiple translations) or error: fall back to end card
+      let res = null;
+      let lastError = null;
+      for (let attempt = 0; attempt <= MAX_SEAMLESS_RETRIES; attempt += 1) {
+        if (controller.signal.aborted) return;
+        try {
+          res = await fetchJsonWithTimeout(targetUrl, {
+            timeoutMs: SEAMLESS_FETCH_TIMEOUT_MS,
+            signal: controller.signal,
+          });
+          if (res.ok || (res.status < 500 && res.status !== 429)) {
+            break;
+          }
+          lastError = new Error(`HTTP ${res.status}`);
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          lastError = err;
+          res = null;
+        }
+        if (attempt < MAX_SEAMLESS_RETRIES) {
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+        }
+      }
+
+      if (controller.signal.aborted) return;
+      if (!res || !res.ok) {
+        // 409 (multiple translations) or unrecoverable error: fall back to end card
+        void lastError;
         seamlessNextDataUrl = "";
         if (endCardEl) endCardEl.hidden = false;
         return;
       }
       const data = await res.json();
+      if (controller.signal.aborted) return;
       const key = `${data.volume}:${data.number}`;
       if (loadedChapters.has(key) || !Array.isArray(data.pages) || !data.pages.length) {
         seamlessNextDataUrl = "";
@@ -875,26 +1165,48 @@
         pages: data.pages,
       };
       appendWebtoonChapter(chMeta, { isInitial: false });
+      updateEndCardForChapter(data);
       seamlessNextDataUrl = data.next_data_url || "";
       if (!seamlessNextDataUrl && endCardEl) {
         endCardEl.hidden = false;
       }
     } catch (_err) {
+      if (controller.signal.aborted) return;
       seamlessNextDataUrl = "";
       if (endCardEl) endCardEl.hidden = false;
     } finally {
-      seamlessLoading = false;
-      if (seamlessStatusEl) seamlessStatusEl.hidden = true;
+      if (seamlessAbortController === controller) {
+        seamlessAbortController = null;
+        seamlessLoading = false;
+        if (seamlessStatusEl) seamlessStatusEl.hidden = true;
+      }
     }
   }
 
   function renderWebtoon() {
     if (!webtoonEl) return;
+    abortSeamlessFetch();
     if (webtoonObserver) webtoonObserver.disconnect();
+    if (lazyWatchdogObserver) lazyWatchdogObserver.disconnect();
+    runSlotCleanups(webtoonCleanups);
     webtoonEl.innerHTML = "";
     loadedChapters.clear();
     loadedChapters.add(`${activeChapter.volume}:${activeChapter.number}`);
     seamlessNextDataUrl = activeChapter.nextDataUrl;
+
+    if (typeof IntersectionObserver === "function") {
+      lazyWatchdogObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const el = entry.target;
+            if (typeof el._mgArmWatchdog === "function") el._mgArmWatchdog();
+            lazyWatchdogObserver?.unobserve(el);
+          }
+        },
+        { rootMargin: "800px 0px" }
+      );
+    }
 
     webtoonObserver = new IntersectionObserver(
       (entries) => {
@@ -1060,18 +1372,24 @@
 
   function mountMode() {
     stopAutoScroll({ silent: true });
+    abortSeamlessFetch();
+    cancelPendingPreloadTimer();
     const mode = effectiveMode();
     root.dataset.activeMode = mode;
     applyVisualFilters();
     syncSettingsUi();
 
     if (mode === "webtoon") {
+      runSlotCleanups(activeSheetCleanups);
       if (pagedEl) pagedEl.hidden = true;
       if (webtoonEl) webtoonEl.hidden = false;
       if (guidedBarEl) guidedBarEl.hidden = true;
       if (zonePillEl) zonePillEl.hidden = true;
       renderWebtoon();
     } else {
+      if (webtoonObserver) webtoonObserver.disconnect();
+      if (lazyWatchdogObserver) lazyWatchdogObserver.disconnect();
+      runSlotCleanups(webtoonCleanups);
       if (webtoonEl) webtoonEl.hidden = true;
       if (pagedEl) pagedEl.hidden = false;
       sheets = buildSheets(activeChapter.pages, mode);
@@ -1079,6 +1397,16 @@
       renderCurrentSheet({ step: isAiGuidedActive(sheets[currentSheetIdx]) ? "auto" : 0 });
     }
   }
+
+  // Recover images that stalled silently when a mobile tab was suspended/backgrounded.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    root.querySelectorAll(".mg-page-slot.is-loading").forEach((slot) => {
+      if (typeof slot._mgRecoverIfStalled === "function") {
+        slot._mgRecoverIfStalled();
+      }
+    });
+  });
 
   function goToPage(pageNum) {
     const safe = Math.max(1, Math.min(activeChapter.pages.length || 1, Number(pageNum) || 1));
