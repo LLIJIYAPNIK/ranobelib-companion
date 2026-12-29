@@ -38,9 +38,13 @@ class _TitleTTLCache[V]:
         self._in_flight: WeakKeyDictionary[
             asyncio.AbstractEventLoop, dict[str, asyncio.Task[V]]
         ] = WeakKeyDictionary()
+        self.hits = 0
+        self.misses = 0
 
     def clear(self) -> None:
         self._store.clear()
+        self.hits = 0
+        self.misses = 0
 
     def _ttl(self) -> float:
         if _client_mod.RanobeLib is not _DEFAULT_RANOBELIB:
@@ -73,7 +77,9 @@ class _TitleTTLCache[V]:
     async def get_or_load(self, key: str, loader: Callable[[], Awaitable[V]]) -> V:
         cached = self.get(key)
         if cached is not None:
+            self.hits += 1
             return cached
+        self.misses += 1
         ttl = self._ttl()
         if ttl <= 0:
             return await loader()
@@ -112,6 +118,16 @@ def clear_title_caches() -> None:
     """Clear in-memory Ranobe title/TOC caches (primarily for tests)."""
     _info_cache.clear()
     _info_toc_cache.clear()
+
+
+def title_cache_stats() -> dict[str, int]:
+    """Snapshot of Ranobe in-memory title/TOC cache utilization and hits/misses."""
+    return {
+        "items": len(_info_cache._store) + len(_info_toc_cache._store),
+        "max_items": _info_cache._max_items + _info_toc_cache._max_items,
+        "hits": _info_cache.hits + _info_toc_cache.hits,
+        "misses": _info_cache.misses + _info_toc_cache.misses,
+    }
 
 
 def peek_cached_title_and_toc(slug_url: str) -> tuple[Title, list[Volume]] | None:

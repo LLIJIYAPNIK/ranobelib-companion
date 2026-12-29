@@ -60,6 +60,8 @@ class _CachedImage:
 
 _view_cache: OrderedDict[str, _CachedImage] = OrderedDict()
 _view_cache_bytes = 0
+_view_cache_hits = 0
+_view_cache_misses = 0
 _in_flight_views: WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[str, asyncio.Task[tuple[bytes, str, str]]]
 ] = WeakKeyDictionary()
@@ -75,9 +77,23 @@ def build_image_proxy_http_client() -> httpx.AsyncClient:
 
 def clear_view_cache() -> None:
     """Reset the in-memory /images/view cache (used between tests)."""
-    global _view_cache_bytes
+    global _view_cache_bytes, _view_cache_hits, _view_cache_misses
     _view_cache.clear()
     _view_cache_bytes = 0
+    _view_cache_hits = 0
+    _view_cache_misses = 0
+
+
+def view_cache_stats() -> dict[str, int]:
+    """Snapshot of in-memory /images/view cache utilization and hit/miss counters."""
+    return {
+        "items": len(_view_cache),
+        "max_items": _VIEW_CACHE_MAX_ITEMS,
+        "bytes": _view_cache_bytes,
+        "max_bytes": _VIEW_CACHE_MAX_BYTES,
+        "hits": _view_cache_hits,
+        "misses": _view_cache_misses,
+    }
 
 
 def _loop_in_flight() -> dict[str, asyncio.Task[tuple[bytes, str, str]]]:
@@ -90,15 +106,18 @@ def _loop_in_flight() -> dict[str, asyncio.Task[tuple[bytes, str, str]]]:
 
 
 def _cache_get(url: str) -> _CachedImage | None:
-    global _view_cache_bytes
+    global _view_cache_bytes, _view_cache_hits, _view_cache_misses
     entry = _view_cache.get(url)
     if entry is None:
+        _view_cache_misses += 1
         return None
     if time.monotonic() >= entry.expires_at:
         _view_cache.pop(url, None)
         _view_cache_bytes = max(0, _view_cache_bytes - len(entry.content))
+        _view_cache_misses += 1
         return None
     _view_cache.move_to_end(url)
+    _view_cache_hits += 1
     return entry
 
 

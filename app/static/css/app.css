@@ -38182,3 +38182,10 @@ a.lb-kinds__btn {
     padding: 8px 12px;
   }
 }
+
+/* Wave 4: skip layout and paint for off-screen catalog and library cards during scroll. */
+.catalog-card,
+.ui-title-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px auto 340px;
+}

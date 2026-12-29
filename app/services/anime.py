@@ -67,9 +67,13 @@ class _AsyncTTLCache[V]:
         self._in_flight: WeakKeyDictionary[
             asyncio.AbstractEventLoop, dict[Hashable, asyncio.Task[V]]
         ] = WeakKeyDictionary()
+        self.hits = 0
+        self.misses = 0
 
     def clear(self) -> None:
         self._store.clear()
+        self.hits = 0
+        self.misses = 0
 
     def _effective_ttl(self) -> float:
         configured = get_settings().aniliberty_cache_ttl
@@ -102,8 +106,10 @@ class _AsyncTTLCache[V]:
             if cached is not None:
                 if now < cached[0]:
                     self._store.move_to_end(key)
+                    self.hits += 1
                     return cached[1]
                 self._store.pop(key, None)
+        self.misses += 1
 
         bucket = self._loop_bucket()
         task = bucket.get(key)
@@ -149,6 +155,17 @@ def clear_references_cache() -> None:
 
 
 clear_anime_caches = clear_references_cache
+
+
+def anime_cache_stats() -> dict[str, int]:
+    """Snapshot of AniLiberty in-memory LRU/TTL caches across catalog, releases, schedule."""
+    caches = (_catalog_cache, _release_cache, _franchise_cache, _schedule_cache)
+    return {
+        "items": sum(len(c._store) for c in caches),
+        "max_items": sum(c._max_items for c in caches),
+        "hits": sum(c.hits for c in caches),
+        "misses": sum(c.misses for c in caches),
+    }
 
 
 async def get_catalog_references(*, force_refresh: bool = False) -> CatalogReferences:

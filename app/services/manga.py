@@ -46,6 +46,8 @@ _MANGA_TOC_MAX_ITEMS = 256
 _manga_refs_cache: tuple[float, MangaCatalogReferences] | None = None
 _manga_info_cache: OrderedDict[str, tuple[float, Title]] = OrderedDict()
 _manga_info_toc_cache: OrderedDict[str, tuple[float, tuple[Title, list[Volume]]]] = OrderedDict()
+_manga_cache_hits = 0
+_manga_cache_misses = 0
 _manga_in_flight: WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Task[object]]
 ] = WeakKeyDictionary()
@@ -53,10 +55,22 @@ _manga_in_flight: WeakKeyDictionary[
 
 def clear_manga_catalog_cache() -> None:
     """Clear in-memory Manga catalog and title/TOC caches (primarily for tests)."""
-    global _manga_refs_cache
+    global _manga_refs_cache, _manga_cache_hits, _manga_cache_misses
     _manga_refs_cache = None
     _manga_info_cache.clear()
     _manga_info_toc_cache.clear()
+    _manga_cache_hits = 0
+    _manga_cache_misses = 0
+
+
+def manga_cache_stats() -> dict[str, int]:
+    """Snapshot of Manga in-memory title/TOC cache utilization and hits/misses."""
+    return {
+        "items": len(_manga_info_cache) + len(_manga_info_toc_cache),
+        "max_items": _MANGA_INFO_MAX_ITEMS + _MANGA_TOC_MAX_ITEMS,
+        "hits": _manga_cache_hits,
+        "misses": _manga_cache_misses,
+    }
 
 
 def _manga_mem_ttl() -> float:
@@ -65,13 +79,17 @@ def _manga_mem_ttl() -> float:
 
 
 def _lru_get[V](store: OrderedDict[str, tuple[float, V]], key: str) -> V | None:
+    global _manga_cache_hits, _manga_cache_misses
     entry = store.get(key)
     if entry is None:
+        _manga_cache_misses += 1
         return None
     if time.monotonic() < entry[0]:
         store.move_to_end(key)
+        _manga_cache_hits += 1
         return entry[1]
     store.pop(key, None)
+    _manga_cache_misses += 1
     return None
 
 

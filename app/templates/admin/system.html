@@ -79,6 +79,10 @@
     {% endcall %}
   </div>
 
+  {% call kit.card("Кеши в памяти", "LRU/TTL кеши процесса с запуска · сбрасываются при деплое") %}
+  {% call(row, column) kit.table("sys-caches", cache_columns, caches, caption="Кеши в памяти") %}{{ kit.cell(row[column.key]) }}{% endcall %}
+  {% endcall %}
+
   {% call kit.card("Ошибки загрузок", "До " ~ errors_shown ~ " последних из истории загрузок") %}
   {% if database_down %}
   {{ kit.error_state("База данных недоступна", "История загрузок появится, как только соединение восстановится.") }}

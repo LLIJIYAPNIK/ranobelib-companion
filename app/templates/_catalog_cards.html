@@ -54,7 +54,7 @@
   <a class="catalog-card__link" href="{{ href }}" title="{{ name }}" draggable="false">
     <span class="catalog-card__media">
       <span class="catalog-card__cover">
-        {% if cover %}<img class="catalog-card__img" src="{{ cover }}" alt="" loading="lazy" draggable="false">{% endif %}
+        {% if cover %}<img class="catalog-card__img" src="{{ cover }}" alt=""{% if (page is not defined or page == 1) and loop.index <= 6 %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async" draggable="false">{% endif %}
         {% if show_kind_badge %}<span class="lb-kind lb-kind--{{ kind }}">{{ kind_label }}</span>{% endif %}
       </span>
     </span>

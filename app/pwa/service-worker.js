@@ -255,11 +255,22 @@ function downloadedTitles() {
   });
 }
 
-// A downloaded chapter's image from the device even online (no second trip to the
-// source); otherwise the proxy, as usual. Nothing new is stored.
+// A downloaded chapter's image from wn-offline even online (no second trip to the
+// source, and wn-offline is never written by the worker); otherwise serve public
+// /images/view posters from wn-images (cache-first, bounded) for instant repeat visits.
 async function offlineImage(request) {
-  const cache = await caches.open(OFFLINE_CACHE);
-  return (await cache.match(request)) || fetch(request);
+  const offline = await caches.open(OFFLINE_CACHE);
+  const saved = await offline.match(request);
+  if (saved) return saved;
+  const images = await caches.open(IMAGE_CACHE);
+  const cached = await images.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (storable(response)) {
+    await images.put(request, response.clone());
+    await trim(images, IMAGE_CACHE_LIMIT);
+  }
+  return response;
 }
 
 self.addEventListener("fetch", (event) => {
