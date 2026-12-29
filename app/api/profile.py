@@ -162,7 +162,9 @@ async def _render_profile(
     items = await merge_unified_library_items(ranobe_items, profile_user, conn)
     # Most recently read/watched across Ranobe, Manga, and Anime (only when there is an
     # actual read/watch position, never a never-opened bookmark).
-    currently_reading = await currently_active_for_user(ranobe_items, profile_user, conn)
+    currently_reading = await currently_active_for_user(
+        ranobe_items, profile_user, conn, preloaded_items=items
+    )
 
     # PR 201/202: the friends preview shown further down, gated the same way as the
     # sections right below (computed unconditionally so the owner's own visit is

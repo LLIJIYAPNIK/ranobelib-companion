@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,9 +34,19 @@ from mangalib import (
 from mangalib.catalog import DEFAULT_SORT
 from mangalib.exporters import EXPORTERS
 
+from app.config import get_settings
 from app.services.manga_client import open_manga_catalog, open_manga_client
 
 logger = logging.getLogger(__name__)
+
+_MANGA_REF_MEM_TTL_S = 300.0
+_manga_refs_cache: tuple[float, MangaCatalogReferences] | None = None
+
+
+def clear_manga_catalog_cache() -> None:
+    """Clear in-memory Manga catalog references cache (primarily for tests)."""
+    global _manga_refs_cache
+    _manga_refs_cache = None
 
 # Bounded server-side timeouts so a stalled upstream connection or multi-server SDK retry
 # loop never pins a reader request until nginx's 120s gateway timeout.
@@ -85,11 +96,22 @@ def is_webtoon_type(title: Title) -> bool:
 
 async def get_manga_catalog_references() -> MangaCatalogReferences:
     """Fetch filter references (genres, title types/countries, statuses) from ``Catalog``."""
+    global _manga_refs_cache
+    ttl_cfg = get_settings().manga_cache_ttl
+    ttl = min(ttl_cfg, _MANGA_REF_MEM_TTL_S) if ttl_cfg > 0 else 0.0
+    now = time.monotonic()
+    if ttl > 0 and _manga_refs_cache is not None and now < _manga_refs_cache[0]:
+        return _manga_refs_cache[1]
     async with open_manga_catalog() as catalog:
-        genres = await catalog.list_genres()
-        types = await catalog.list_countries()
-        statuses = await catalog.list_statuses()
-    return MangaCatalogReferences(genres=genres, types=types, statuses=statuses)
+        genres, types, statuses = await asyncio.gather(
+            catalog.list_genres(),
+            catalog.list_countries(),
+            catalog.list_statuses(),
+        )
+    refs = MangaCatalogReferences(genres=genres, types=types, statuses=statuses)
+    if ttl > 0 and (genres or types or statuses):
+        _manga_refs_cache = (time.monotonic() + ttl, refs)
+    return refs
 
 
 async def list_manga_catalog(

@@ -7,6 +7,7 @@ Combines the three existing Postgres stores (``library_entries``, ``manga_librar
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -98,9 +99,11 @@ def enrich_ranobe_item(item: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _build_manga_item(
-    conn: AsyncConnection,
+    conn: AsyncConnection | None,
     user_id: int,
     entry: MangaLibraryEntry,
+    *,
+    read_count: int | None = None,
 ) -> dict[str, Any]:
     slug_q = quote(entry.slug_url, safe="")
     href = f"/manga/{slug_q}"
@@ -111,7 +114,6 @@ async def _build_manga_item(
     total_chapters = 0
     first_open_href: str | None = None
     first_open_sub: str | None = None
-    read_count = 0
 
     try:
         title, volumes = await get_manga_info_and_toc(entry.slug_url)
@@ -133,11 +135,15 @@ async def _build_manga_item(
     except (MangaLibError, httpx.TransportError, RuntimeError):
         logger.debug("manga metadata lookup degraded for %s", entry.slug_url)
 
-    try:
-        read_set = await list_read_chapters(conn, user_id, entry.slug_url)
-        read_count = len(read_set)
-    except (PsycopgError, AttributeError):
-        read_count = 0
+    if read_count is None:
+        if conn is not None:
+            try:
+                read_set = await list_read_chapters(conn, user_id, entry.slug_url)
+                read_count = len(read_set)
+            except (PsycopgError, AttributeError):
+                read_count = 0
+        else:
+            read_count = 0
 
     continue_href: str | None = None
     continue_sub: str | None = None
@@ -343,13 +349,12 @@ async def _build_anime_item(
     }
 
 
-async def manga_library_items_for_user(
+async def _load_manga_rows(
     user: User,
     conn: AsyncConnection,
     *,
     include_reading_only: bool = False,
-) -> list[dict[str, Any]]:
-    """Build unified item dicts for a user's manga entries (graceful on mocked conns)."""
+) -> list[tuple[MangaLibraryEntry, int]]:
     if not hasattr(conn, "execute"):
         return []
     try:
@@ -360,7 +365,85 @@ async def manga_library_items_for_user(
         )
     except (PsycopgError, AttributeError):
         return []
-    return [await _build_manga_item(conn, user.id, entry) for entry in entries]
+    rows: list[tuple[MangaLibraryEntry, int]] = []
+    for entry in entries:
+        try:
+            read_set = await list_read_chapters(conn, user.id, entry.slug_url)
+            read_count = len(read_set)
+        except (PsycopgError, AttributeError):
+            read_count = 0
+        rows.append((entry, read_count))
+    return rows
+
+
+async def _enrich_manga_rows(
+    user_id: int,
+    rows: list[tuple[MangaLibraryEntry, int]],
+) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    sem = asyncio.Semaphore(6)
+
+    async def _one(entry: MangaLibraryEntry, read_count: int) -> dict[str, Any]:
+        async with sem:
+            return await _build_manga_item(None, user_id, entry, read_count=read_count)
+
+    return list(await asyncio.gather(*(_one(entry, count) for entry, count in rows)))
+
+
+async def manga_library_items_for_user(
+    user: User,
+    conn: AsyncConnection,
+    *,
+    include_reading_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Build unified item dicts for a user's manga entries (graceful on mocked conns)."""
+    rows = await _load_manga_rows(user, conn, include_reading_only=include_reading_only)
+    return await _enrich_manga_rows(user.id, rows)
+
+
+async def _load_anime_specs(
+    user: User,
+    conn: AsyncConnection,
+    *,
+    include_watching_only: bool = False,
+) -> list[tuple[str, str, AnimeReleaseProgressSummary | None]]:
+    if not hasattr(conn, "execute"):
+        return []
+    try:
+        saved = await list_anime_library(conn, user.id)
+        summaries = await list_user_anime_progress_summaries(conn, user.id)
+    except (PsycopgError, AttributeError):
+        return []
+
+    if include_watching_only:
+        saved_map = {e.release_alias: e.added_at for e in saved}
+        return [
+            (alias, saved_map.get(alias, prog.last_updated_at), prog)
+            for alias, prog in summaries.items()
+        ]
+    return [
+        (entry.release_alias, entry.added_at, summaries.get(entry.release_alias))
+        for entry in saved
+    ]
+
+
+async def _enrich_anime_specs(
+    specs: list[tuple[str, str, AnimeReleaseProgressSummary | None]],
+) -> list[dict[str, Any]]:
+    if not specs:
+        return []
+    sem = asyncio.Semaphore(6)
+
+    async def _one(
+        alias: str, added_at: str, prog: AnimeReleaseProgressSummary | None
+    ) -> dict[str, Any]:
+        async with sem:
+            return await _build_anime_item(alias, added_at=added_at, prog=prog)
+
+    items = list(await asyncio.gather(*(_one(a, added, p) for a, added, p in specs)))
+    items.sort(key=_activity_key, reverse=True)
+    return items
 
 
 async def anime_library_items_for_user(
@@ -370,36 +453,8 @@ async def anime_library_items_for_user(
     include_watching_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Build unified item dicts for a user's anime library / watch progress."""
-    if not hasattr(conn, "execute"):
-        return []
-    try:
-        saved = await list_anime_library(conn, user.id)
-        summaries = await list_user_anime_progress_summaries(conn, user.id)
-    except (PsycopgError, AttributeError):
-        return []
-
-    items: list[dict[str, Any]] = []
-    if include_watching_only:
-        saved_map = {e.release_alias: e.added_at for e in saved}
-        for alias, prog in summaries.items():
-            items.append(
-                await _build_anime_item(
-                    alias,
-                    added_at=saved_map.get(alias, prog.last_updated_at),
-                    prog=prog,
-                )
-            )
-    else:
-        for entry in saved:
-            items.append(
-                await _build_anime_item(
-                    entry.release_alias,
-                    added_at=entry.added_at,
-                    prog=summaries.get(entry.release_alias),
-                )
-            )
-    items.sort(key=_activity_key, reverse=True)
-    return items
+    specs = await _load_anime_specs(user, conn, include_watching_only=include_watching_only)
+    return await _enrich_anime_specs(specs)
 
 
 async def merge_unified_library_items(
@@ -409,8 +464,13 @@ async def merge_unified_library_items(
 ) -> list[dict[str, Any]]:
     """Combine Ranobe + Manga + Anime library entries in most-recent-activity order."""
     enriched_ranobe = [enrich_ranobe_item(item) for item in ranobe_items]
-    manga_items = await manga_library_items_for_user(user, conn, include_reading_only=False)
-    anime_items = await anime_library_items_for_user(user, conn, include_watching_only=False)
+    # Read DB rows sequentially on the single connection first, then enrich SDK data in parallel.
+    manga_rows = await _load_manga_rows(user, conn, include_reading_only=False)
+    anime_specs = await _load_anime_specs(user, conn, include_watching_only=False)
+    manga_items, anime_items = await asyncio.gather(
+        _enrich_manga_rows(user.id, manga_rows),
+        _enrich_anime_specs(anime_specs),
+    )
     if not manga_items and not anime_items:
         return enriched_ranobe
     combined = [*enriched_ranobe, *manga_items, *anime_items]
@@ -427,16 +487,14 @@ async def merge_unified_home_reading(
 ) -> list[dict[str, Any]]:
     """Combine active in-progress Ranobe + Manga + Anime for Home «Витрина»."""
     enriched_ranobe = [enrich_ranobe_item(item) for item in ranobe_reading]
-    manga_reading = [
-        item
-        for item in await manga_library_items_for_user(user, conn, include_reading_only=True)
-        if item["shelf"] != "done"
-    ]
-    anime_watching = [
-        item
-        for item in await anime_library_items_for_user(user, conn, include_watching_only=True)
-        if item["shelf"] != "done"
-    ]
+    manga_rows = await _load_manga_rows(user, conn, include_reading_only=True)
+    anime_specs = await _load_anime_specs(user, conn, include_watching_only=True)
+    raw_manga, raw_anime = await asyncio.gather(
+        _enrich_manga_rows(user.id, manga_rows),
+        _enrich_anime_specs(anime_specs),
+    )
+    manga_reading = [item for item in raw_manga if item["shelf"] != "done"]
+    anime_watching = [item for item in raw_anime if item["shelf"] != "done"]
     if not manga_reading and not anime_watching:
         return enriched_ranobe[:limit]
     combined = [*enriched_ranobe, *manga_reading, *anime_watching]
@@ -503,35 +561,83 @@ async def currently_active_for_user(
     ranobe_items: list[dict[str, Any]],
     user: User,
     conn: AsyncConnection,
+    *,
+    preloaded_items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Return the single most recently read/watched item across Ranobe, Manga, and Anime.
 
-    Used by the profile hero («Читает сейчас» / «Смотрит сейчас»). Manga and Anime entries
-    with recorded progress are included even when not bookmarked in the library, matching
-    Home «Витрина» and ``/continue``.
+    Compares DB timestamps first and only enriches the single winning item (or reuses it
+    directly from ``preloaded_items``), avoiding redundant SDK lookups across the user's
+    entire manga/anime history.
     """
-    candidates: list[dict[str, Any]] = []
+    preloaded_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    if preloaded_items:
+        for item in preloaded_items:
+            kind = str(item.get("kind", "ranobe"))
+            raw_id = str(item.get("raw_id") or getattr(item.get("entry"), "slug_url", ""))
+            if raw_id:
+                preloaded_by_key[(kind, raw_id)] = item
+
+    best_ts = ""
+    best_kind: str | None = None
+    best_payload: Any = None
+
     top_ranobe = next(
         (item for item in ranobe_items if item["entry"].last_read_at),
         None,
     )
     if top_ranobe is not None:
-        candidates.append(
-            top_ranobe if "kind" in top_ranobe else enrich_ranobe_item(top_ranobe)
-        )
+        ts = str(top_ranobe["entry"].last_read_at or "")
+        if ts:
+            best_ts = ts
+            best_kind = "ranobe"
+            best_payload = top_ranobe
 
-    manga_reading = await manga_library_items_for_user(user, conn, include_reading_only=True)
-    if manga_reading:
-        candidates.append(manga_reading[0])
+    if hasattr(conn, "execute"):
+        try:
+            manga_reading = await list_manga_reading_entries(conn, user.id)
+            if manga_reading:
+                top_manga = manga_reading[0]
+                m_ts = str(top_manga.last_read_at or "")
+                if m_ts > best_ts:
+                    best_ts = m_ts
+                    best_kind = "manga"
+                    best_payload = top_manga
+        except (PsycopgError, AttributeError):
+            pass
 
-    anime_watching = await anime_library_items_for_user(user, conn, include_watching_only=True)
-    if anime_watching:
-        candidates.append(anime_watching[0])
+        try:
+            anime_summaries = await list_user_anime_progress_summaries(conn, user.id)
+            if anime_summaries:
+                top_anime_alias, top_anime_prog = max(
+                    anime_summaries.items(), key=lambda pair: pair[1].last_updated_at
+                )
+                if top_anime_prog.last_updated_at > best_ts:
+                    best_ts = top_anime_prog.last_updated_at
+                    best_kind = "anime"
+                    best_payload = (top_anime_alias, top_anime_prog)
+        except (PsycopgError, AttributeError):
+            pass
 
-    if not candidates:
+    if best_kind is None:
         return None
-    candidates.sort(key=_read_only_key, reverse=True)
-    return candidates[0]
+    if best_kind == "ranobe":
+        return (
+            best_payload
+            if "kind" in best_payload
+            else enrich_ranobe_item(best_payload)
+        )
+    if best_kind == "manga":
+        reused = preloaded_by_key.get(("manga", best_payload.slug_url))
+        if reused is not None:
+            return reused
+        return await _build_manga_item(conn, user.id, best_payload)
+
+    alias, prog = best_payload
+    reused = preloaded_by_key.get(("anime", alias))
+    if reused is not None:
+        return reused
+    return await _build_anime_item(alias, added_at=prog.last_updated_at, prog=prog)
 
 
 async def currently_active_for_users(
@@ -587,52 +693,61 @@ async def currently_active_for_users(
         except (PsycopgError, AttributeError):
             pass
 
-    result: dict[int, dict[str, Any]] = {}
-    for uid, (_ts, kind, data) in best.items():
-        if kind == "ranobe":
-            slug = data.slug_url
-            name: str | None = None
-            cover: str | None = None
-            try:
-                async with open_client(slug) as lib:
-                    title = await lib.get_info()
-                name = title.rus_name or title.name
-                cover = title.cover.default or title.cover.md or title.cover.thumbnail
-            except (RanobeLibError, httpx.TransportError, RuntimeError):
-                pass
-            vol, num = data.last_read_volume, data.last_read_number
-            result[uid] = {
-                "kind": "ranobe",
-                "kind_label": MEDIA_KIND_LABELS["ranobe"],
-                "slug_url": slug,
-                "name": name or slug,
-                "cover_url": cover,
-                "href": f"/titles/{slug}",
-                "chapter_label": f"Том {vol} · глава {num}" if vol and num else None,
-                "verb": "Читает",
-            }
-        elif kind == "manga":
-            slug = data["slug_url"]
-            name = None
-            cover = None
-            try:
-                m_title = await get_manga_info(slug)
-                name = m_title.rus_name or m_title.name
-                cover = manga_cover_url(m_title)
-            except (MangaLibError, httpx.TransportError, RuntimeError):
-                pass
-            vol, num = data["last_read_volume"], data["last_read_number"]
-            result[uid] = {
-                "kind": "manga",
-                "kind_label": MEDIA_KIND_LABELS["manga"],
-                "slug_url": slug,
-                "name": name or slug,
-                "cover_url": cover,
-                "href": f"/manga/{quote(slug, safe='')}",
-                "chapter_label": f"Том {vol} · глава {num}" if vol and num else None,
-                "verb": "Читает",
-            }
-        else:
+    sem = asyncio.Semaphore(6)
+
+    async def _resolve_user(
+        uid: int, kind: str, data: Any
+    ) -> tuple[int, dict[str, Any]]:
+        async with sem:
+            if kind == "ranobe":
+                slug = data.slug_url
+                name: str | None = None
+                cover: str | None = None
+                try:
+                    async with open_client(slug) as lib:
+                        title = await lib.get_info()
+                    name = title.rus_name or title.name
+                    cover = title.cover.default or title.cover.md or title.cover.thumbnail
+                except (RanobeLibError, httpx.TransportError, RuntimeError):
+                    pass
+                vol, num = data.last_read_volume, data.last_read_number
+                return (
+                    uid,
+                    {
+                        "kind": "ranobe",
+                        "kind_label": MEDIA_KIND_LABELS["ranobe"],
+                        "slug_url": slug,
+                        "name": name or slug,
+                        "cover_url": cover,
+                        "href": f"/titles/{slug}",
+                        "chapter_label": f"Том {vol} · глава {num}" if vol and num else None,
+                        "verb": "Читает",
+                    },
+                )
+            if kind == "manga":
+                slug = data["slug_url"]
+                name = None
+                cover = None
+                try:
+                    m_title = await get_manga_info(slug)
+                    name = m_title.rus_name or m_title.name
+                    cover = manga_cover_url(m_title)
+                except (MangaLibError, httpx.TransportError, RuntimeError):
+                    pass
+                vol, num = data["last_read_volume"], data["last_read_number"]
+                return (
+                    uid,
+                    {
+                        "kind": "manga",
+                        "kind_label": MEDIA_KIND_LABELS["manga"],
+                        "slug_url": slug,
+                        "name": name or slug,
+                        "cover_url": cover,
+                        "href": f"/manga/{quote(slug, safe='')}",
+                        "chapter_label": f"Том {vol} · глава {num}" if vol and num else None,
+                        "verb": "Читает",
+                    },
+                )
             alias = data["release_alias"]
             name = None
             cover = None
@@ -643,14 +758,21 @@ async def currently_active_for_users(
             except (AniLibertyError, httpx.TransportError, RuntimeError):
                 pass
             ep_ord = data["episode_ordinal"]
-            result[uid] = {
-                "kind": "anime",
-                "kind_label": MEDIA_KIND_LABELS["anime"],
-                "slug_url": alias,
-                "name": name or alias,
-                "cover_url": cover,
-                "href": f"/anime/{quote(alias, safe='')}",
-                "chapter_label": f"Серия {ep_ord}" if ep_ord else None,
-                "verb": "Смотрит",
-            }
-    return result
+            return (
+                uid,
+                {
+                    "kind": "anime",
+                    "kind_label": MEDIA_KIND_LABELS["anime"],
+                    "slug_url": alias,
+                    "name": name or alias,
+                    "cover_url": cover,
+                    "href": f"/anime/{quote(alias, safe='')}",
+                    "chapter_label": f"Серия {ep_ord}" if ep_ord else None,
+                    "verb": "Смотрит",
+                },
+            )
+
+    resolved = await asyncio.gather(
+        *(_resolve_user(uid, kind, data) for uid, (_ts, kind, data) in best.items())
+    )
+    return dict(resolved)
