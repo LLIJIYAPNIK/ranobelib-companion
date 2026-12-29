@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 from aniliberty import AniLiberty
 
 from app.config import get_settings
+from app.request_metrics import add_sdk_timing
 
 DEFAULT_ANILIBERTY_SITE_ORIGIN = "https://aniliberty.top"
 
@@ -28,8 +30,12 @@ def get_anime_client() -> AniLiberty:
 @asynccontextmanager
 async def open_anime_client() -> AsyncIterator[AniLiberty]:
     """Open an ``AniLiberty`` client as an async context manager."""
-    async with get_anime_client() as client:
-        yield client
+    started = time.perf_counter()
+    try:
+        async with get_anime_client() as client:
+            yield client
+    finally:
+        add_sdk_timing((time.perf_counter() - started) * 1000)
 
 
 def anime_site_origin() -> str:

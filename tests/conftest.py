@@ -67,6 +67,7 @@ def _reset_admin_stats() -> Iterator[None]:
     from app.services.catalog import clear_catalog_cache
     from app.services.manga import clear_manga_catalog_cache
     from app.services.sdk_outcomes import clear
+    from app.services.titles import clear_title_caches
 
     clear_cache()
     clear()
@@ -74,6 +75,7 @@ def _reset_admin_stats() -> Iterator[None]:
     clear_references_cache()
     clear_catalog_cache()
     clear_manga_catalog_cache()
+    clear_title_caches()
     yield
     clear_cache()
     clear()
@@ -81,6 +83,7 @@ def _reset_admin_stats() -> Iterator[None]:
     clear_references_cache()
     clear_catalog_cache()
     clear_manga_catalog_cache()
+    clear_title_caches()
 
 
 @pytest.fixture(autouse=True)

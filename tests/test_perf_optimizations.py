@@ -196,3 +196,154 @@ def test_gzip_middleware_compresses_large_static_css() -> None:
     resp = client.get("/static/css/app.css", headers={"Accept-Encoding": "gzip"})
     assert resp.status_code == 200
     assert resp.headers.get("content-encoding") == "gzip"
+
+
+def test_migration_0042_defines_expected_performance_indexes() -> None:
+    from pathlib import Path
+
+    sql = (
+        Path(__file__).resolve().parent.parent
+        / "app"
+        / "db"
+        / "migrations"
+        / "0042_performance_indexes.sql"
+    ).read_text(encoding="utf-8")
+    for idx in (
+        "idx_activity_events_user_created",
+        "idx_comments_user",
+        "idx_download_history_user_finished",
+        "idx_library_entries_user_activity",
+    ):
+        assert idx in sql
+
+
+async def test_ranobe_and_manga_title_metadata_caches_avoid_repeat_sdk_calls() -> None:
+    from mangalib import Title as MangaTitle
+    from mangalib.models import Cover as MangaCover
+    from ranobelib.models import Cover, Title
+    from ranobelib.models import Label as RanobeLabel
+
+    from app.services.titles import cached_title_info, cached_title_info_and_toc
+
+    ranobe_title = Title(
+        id=1,
+        name="Test Novel",
+        slug="test-novel",
+        slug_url="1--test-novel",
+        cover=Cover(),
+        age_restriction=RanobeLabel(id=0, label="16+"),
+        status=RanobeLabel(id=1, label="Онгоинг"),
+    )
+    fake_ranobe_lib = SimpleNamespace(
+        get_info=AsyncMock(return_value=ranobe_title),
+        get_table_of_contents=AsyncMock(return_value=[]),
+    )
+
+    @asynccontextmanager
+    async def _fake_open_ranobe(_slug: str):
+        yield fake_ranobe_lib
+
+    with patch("app.services.titles.open_client", _fake_open_ranobe):
+        t1, v1 = await cached_title_info_and_toc("1--test-novel")
+        t2, v2 = await cached_title_info_and_toc("1--test-novel")
+        t3 = await cached_title_info("1--test-novel")
+
+    assert t1 is t2 is t3
+    assert v1 is v2
+    fake_ranobe_lib.get_info.assert_awaited_once()
+    fake_ranobe_lib.get_table_of_contents.assert_awaited_once()
+
+    manga_title = MangaTitle(
+        id=2,
+        name="Test Manga",
+        slug="test-manga",
+        slug_url="2--test-manga",
+        cover=MangaCover(),
+        age_restriction=Label(id=0, label="16+"),
+        status=Label(id=1, label="Онгоинг"),
+    )
+    fake_manga_lib = SimpleNamespace(
+        get_info=AsyncMock(return_value=manga_title),
+        get_table_of_contents=AsyncMock(return_value=[]),
+    )
+
+    @asynccontextmanager
+    async def _fake_open_manga(_slug: str):
+        yield fake_manga_lib
+
+    with patch("app.services.manga.open_manga_client", _fake_open_manga):
+        m1, mv1 = await manga.get_manga_info_and_toc("2--test-manga")
+        m2, mv2 = await manga.get_manga_info_and_toc("2--test-manga")
+        m3 = await manga.get_manga_info("2--test-manga")
+
+    assert m1 is m2 is m3
+    assert mv1 is mv2
+    fake_manga_lib.get_info.assert_awaited_once()
+    fake_manga_lib.get_table_of_contents.assert_awaited_once()
+
+
+async def test_profile_library_preview_only_enriches_top_n_instead_of_whole_library() -> None:
+    from app.db.library import LibraryEntry
+    from app.services.unified_library import build_profile_library_preview
+
+    user = SimpleNamespace(id=42)
+    ranobe_entries = [
+        LibraryEntry(
+            id=i,
+            user_id=42,
+            slug_url=f"{i}--novel-{i}",
+            added_at=f"2026-12-{i:02d}T10:00:00+00:00",
+            last_read_volume="1",
+            last_read_number="1",
+            last_read_at=f"2026-12-{i:02d}T12:00:00+00:00",
+            default_translation_index=None,
+            last_read_paragraph=None,
+            last_read_paragraph_total=None,
+        )
+        for i in range(1, 16)
+    ]
+    enriched_slugs: list[str] = []
+
+    async def _fake_ranobe_enricher(_user, _conn, *, entries=None):
+        items = entries or []
+        enriched_slugs.extend(e.slug_url for e in items)
+        return [
+            {"entry": e, "name": f"Novel {e.id}", "cover_url": None, "progress_percent": 50}
+            for e in items
+        ]
+
+    fake_conn = SimpleNamespace(execute=AsyncMock())
+    with (
+        patch("app.services.unified_library.list_entries", AsyncMock(return_value=ranobe_entries)),
+        patch("app.services.unified_library.list_manga_library", AsyncMock(return_value=[])),
+        patch(
+            "app.services.unified_library.list_manga_reading_entries",
+            AsyncMock(return_value=[]),
+        ),
+        patch("app.services.unified_library.list_anime_library", AsyncMock(return_value=[])),
+        patch(
+            "app.services.unified_library.list_user_anime_progress_summaries",
+            AsyncMock(return_value={}),
+        ),
+    ):
+        preview, counts, active = await build_profile_library_preview(
+            user,  # type: ignore[arg-type]
+            fake_conn,  # type: ignore[arg-type]
+            active_kind="all",
+            limit=5,
+            ranobe_enricher=_fake_ranobe_enricher,
+        )
+
+    assert counts == {"all": 15, "ranobe": 15, "manga": 0, "anime": 0}
+    assert len(preview) == 5
+    # Only the 5 preview items (+1 hero if outside top 5) are ever enriched, not all 15!
+    assert len(enriched_slugs) <= 6
+    assert active is not None
+
+
+def test_server_timing_header_is_emitted_on_app_routes() -> None:
+    client = TestClient(app)
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    timing = resp.headers.get("server-timing", "")
+    assert "total;dur=" in timing

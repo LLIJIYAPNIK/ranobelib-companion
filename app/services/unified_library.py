@@ -30,10 +30,13 @@ from app.db.manga_progress import (
     list_read_chapters,
 )
 from app.db.users import User
+from app.request_metrics import track_db_timing
 from app.services.anime import get_release, poster_url
 from app.services.client import open_client
+from app.services.client import open_client as _default_open_client
 from app.services.manga import cover_url as manga_cover_url
 from app.services.manga import get_manga_info, get_manga_info_and_toc
+from app.services.titles import cached_title_info
 
 logger = logging.getLogger(__name__)
 
@@ -557,6 +560,137 @@ async def latest_continue_href(
     return candidates[0][1]
 
 
+async def build_profile_library_preview(
+    user: User,
+    conn: AsyncConnection,
+    *,
+    active_kind: str = "all",
+    limit: int = 10,
+    ranobe_enricher: Any,
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None]:
+    """Build only the top ``limit`` library preview items + exact per-kind counts +
+    single ``currently_active`` hero item for ``/profile``.
+
+    Avoids calling the SDK for the user's entire library when ``/profile`` only displays
+    up to ``limit`` (10) preview covers: sorts all DB rows first, slices to ``limit``,
+    and enriches only those preview entries (plus at most 1 hero item if not in the top 10).
+    """
+    async with track_db_timing():
+        ranobe_entries = await list_entries(conn, user.id)
+        manga_entries: list[MangaLibraryEntry] = []
+        manga_reading_entries: list[MangaLibraryEntry] = []
+        anime_saved: list[Any] = []
+        anime_summaries: dict[str, AnimeReleaseProgressSummary] = {}
+
+        if hasattr(conn, "execute"):
+            try:
+                manga_entries = await list_manga_library(conn, user.id)
+                manga_reading_entries = await list_manga_reading_entries(conn, user.id)
+            except (PsycopgError, AttributeError):
+                manga_entries = []
+                manga_reading_entries = []
+            try:
+                anime_saved = await list_anime_library(conn, user.id)
+                anime_summaries = await list_user_anime_progress_summaries(conn, user.id)
+            except (PsycopgError, AttributeError):
+                anime_saved = []
+                anime_summaries = {}
+
+    kind_counts = {
+        "all": len(ranobe_entries) + len(manga_entries) + len(anime_saved),
+        "ranobe": len(ranobe_entries),
+        "manga": len(manga_entries),
+        "anime": len(anime_saved),
+    }
+
+    # Build lightweight DB candidate list: (activity_ts, kind, raw_id, payload)
+    candidates: list[tuple[str, str, str, Any]] = []
+    if active_kind in ("all", "ranobe"):
+        for e in ranobe_entries:
+            candidates.append((e.last_read_at or e.added_at or "", "ranobe", e.slug_url, e))
+    if active_kind in ("all", "manga"):
+        for m in manga_entries:
+            candidates.append((m.last_read_at or m.added_at or "", "manga", m.slug_url, m))
+    if active_kind in ("all", "anime"):
+        for a in anime_saved:
+            prog = anime_summaries.get(a.release_alias)
+            ts = (prog.last_updated_at if prog is not None else None) or a.added_at or ""
+            candidates.append((ts, "anime", a.release_alias, (a.release_alias, a.added_at, prog)))
+
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    selected = candidates[:limit]
+
+    # Pick the single most recently read/watched item across all 3 formats by DB timestamps.
+    best_ts = ""
+    best_hero: tuple[str, str, Any] | None = None
+    top_ranobe_entry = next((e for e in ranobe_entries if e.last_read_at), None)
+    if top_ranobe_entry is not None and top_ranobe_entry.last_read_at:
+        best_ts = top_ranobe_entry.last_read_at
+        best_hero = ("ranobe", top_ranobe_entry.slug_url, top_ranobe_entry)
+    if manga_reading_entries:
+        top_m = manga_reading_entries[0]
+        m_ts = str(top_m.last_read_at or "")
+        if m_ts > best_ts:
+            best_ts = m_ts
+            best_hero = ("manga", top_m.slug_url, top_m)
+    if anime_summaries:
+        top_alias, top_prog = max(
+            anime_summaries.items(), key=lambda pair: pair[1].last_updated_at
+        )
+        if top_prog.last_updated_at > best_ts:
+            best_ts = top_prog.last_updated_at
+            best_hero = ("anime", top_alias, (top_alias, top_prog.last_updated_at, top_prog))
+
+    # Collect the minimal DB-backed sets to enrich (preview + optional hero if outside preview).
+    ranobe_to_enrich: list[Any] = [c[3] for c in selected if c[1] == "ranobe"]
+    manga_to_enrich: list[MangaLibraryEntry] = [c[3] for c in selected if c[1] == "manga"]
+    anime_to_enrich: list[tuple[str, str, AnimeReleaseProgressSummary | None]] = [
+        c[3] for c in selected if c[1] == "anime"
+    ]
+
+    selected_keys = {(c[1], c[2]) for c in selected}
+    if best_hero is not None and (best_hero[0], best_hero[1]) not in selected_keys:
+        if best_hero[0] == "ranobe":
+            ranobe_to_enrich.append(best_hero[2])
+        elif best_hero[0] == "manga":
+            manga_to_enrich.append(best_hero[2])
+        else:
+            anime_to_enrich.append(best_hero[2])
+
+    # Read manga read-chapter counts on conn BEFORE parallel SDK enrichment.
+    manga_rows: list[tuple[MangaLibraryEntry, int]] = []
+    for entry in manga_to_enrich:
+        try:
+            read_set = await list_read_chapters(conn, user.id, entry.slug_url)
+            read_count = len(read_set)
+        except (PsycopgError, AttributeError):
+            read_count = 0
+        manga_rows.append((entry, read_count))
+
+    ranobe_enriched_raw, manga_enriched, anime_enriched = await asyncio.gather(
+        ranobe_enricher(user, conn, entries=ranobe_to_enrich)
+        if ranobe_to_enrich
+        else asyncio.sleep(0, result=[]),
+        _enrich_manga_rows(user.id, manga_rows),
+        _enrich_anime_specs(anime_to_enrich),
+    )
+
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw in ranobe_enriched_raw:
+        item = raw if "kind" in raw else enrich_ranobe_item(raw)
+        by_key[("ranobe", item["entry"].slug_url)] = item
+    for item in manga_enriched:
+        by_key[("manga", str(item["raw_id"]))] = item
+    for item in anime_enriched:
+        by_key[("anime", str(item["raw_id"]))] = item
+
+    preview = [by_key[(c[1], c[2])] for c in selected if (c[1], c[2]) in by_key]
+    currently_active = (
+        by_key.get((best_hero[0], best_hero[1])) if best_hero is not None else None
+    )
+    return preview, kind_counts, currently_active
+
+
 async def currently_active_for_user(
     ranobe_items: list[dict[str, Any]],
     user: User,
@@ -704,8 +838,11 @@ async def currently_active_for_users(
                 name: str | None = None
                 cover: str | None = None
                 try:
-                    async with open_client(slug) as lib:
-                        title = await lib.get_info()
+                    if open_client is _default_open_client:
+                        title = await cached_title_info(slug)
+                    else:
+                        async with open_client(slug) as lib:
+                            title = await lib.get_info()
                     name = title.rus_name or title.name
                     cover = title.cover.default or title.cover.md or title.cover.thumbnail
                 except (RanobeLibError, httpx.TransportError, RuntimeError):

@@ -11,7 +11,8 @@ import asyncio
 import logging
 import random
 import time
-from collections.abc import Callable, Sequence
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from weakref import WeakKeyDictionary
@@ -40,13 +41,69 @@ from app.services.manga_client import open_manga_catalog, open_manga_client
 logger = logging.getLogger(__name__)
 
 _MANGA_REF_MEM_TTL_S = 300.0
+_MANGA_INFO_MAX_ITEMS = 512
+_MANGA_TOC_MAX_ITEMS = 256
 _manga_refs_cache: tuple[float, MangaCatalogReferences] | None = None
+_manga_info_cache: OrderedDict[str, tuple[float, Title]] = OrderedDict()
+_manga_info_toc_cache: OrderedDict[str, tuple[float, tuple[Title, list[Volume]]]] = OrderedDict()
+_manga_in_flight: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Task[object]]
+] = WeakKeyDictionary()
 
 
 def clear_manga_catalog_cache() -> None:
-    """Clear in-memory Manga catalog references cache (primarily for tests)."""
+    """Clear in-memory Manga catalog and title/TOC caches (primarily for tests)."""
     global _manga_refs_cache
     _manga_refs_cache = None
+    _manga_info_cache.clear()
+    _manga_info_toc_cache.clear()
+
+
+def _manga_mem_ttl() -> float:
+    ttl_cfg = get_settings().manga_cache_ttl
+    return min(ttl_cfg, _MANGA_REF_MEM_TTL_S) if ttl_cfg > 0 else 0.0
+
+
+def _lru_get[V](store: OrderedDict[str, tuple[float, V]], key: str) -> V | None:
+    entry = store.get(key)
+    if entry is None:
+        return None
+    if time.monotonic() < entry[0]:
+        store.move_to_end(key)
+        return entry[1]
+    store.pop(key, None)
+    return None
+
+
+def _lru_put[V](
+    store: OrderedDict[str, tuple[float, V]], key: str, value: V, *, max_items: int, ttl: float
+) -> None:
+    if ttl <= 0:
+        return
+    store[key] = (time.monotonic() + ttl, value)
+    store.move_to_end(key)
+    while len(store) > max_items:
+        store.popitem(last=False)
+
+
+async def _coalesce_manga[V](
+    kind: str, slug_url: str, loader: Callable[[], Awaitable[V]]
+) -> V:
+    loop = asyncio.get_running_loop()
+    bucket = _manga_in_flight.get(loop)
+    if bucket is None:
+        bucket = {}
+        _manga_in_flight[loop] = bucket
+    key = (kind, slug_url)
+    task = bucket.get(key)
+    if task is None:
+        task = asyncio.create_task(loader())  # type: ignore[arg-type]
+        bucket[key] = task
+    try:
+        return await asyncio.shield(task)  # type: ignore[return-value]
+    finally:
+        if bucket.get(key) is task and task.done():
+            bucket.pop(key, None)
 
 # Bounded server-side timeouts so a stalled upstream connection or multi-server SDK retry
 # loop never pins a reader request until nginx's 120s gateway timeout.
@@ -179,11 +236,32 @@ async def pick_random_manga(
 
 
 async def get_manga_info(slug_url: str, *, refresh: bool = False) -> Title:
-    async with open_manga_client(slug_url) as lib:
-        return await lib.get_info(refresh=refresh)
+    ttl = _manga_mem_ttl()
+    if not refresh and ttl > 0:
+        cached = _lru_get(_manga_info_cache, slug_url)
+        if cached is not None:
+            return cached
+        cached_pair = _lru_get(_manga_info_toc_cache, slug_url)
+        if cached_pair is not None:
+            return cached_pair[0]
+
+    async def _load() -> Title:
+        async with open_manga_client(slug_url) as lib:
+            title = await lib.get_info(refresh=refresh)
+        _lru_put(_manga_info_cache, slug_url, title, max_items=_MANGA_INFO_MAX_ITEMS, ttl=ttl)
+        return title
+
+    if refresh or ttl <= 0:
+        return await _load()
+    return await _coalesce_manga("info", slug_url, _load)
 
 
 async def get_manga_toc(slug_url: str, *, refresh: bool = False) -> list[Volume]:
+    ttl = _manga_mem_ttl()
+    if not refresh and ttl > 0:
+        cached_pair = _lru_get(_manga_info_toc_cache, slug_url)
+        if cached_pair is not None:
+            return cached_pair[1]
     async with open_manga_client(slug_url) as lib:
         return await lib.get_table_of_contents(refresh=refresh)
 
@@ -192,10 +270,29 @@ async def get_manga_info_and_toc(
     slug_url: str, *, refresh: bool = False
 ) -> tuple[Title, list[Volume]]:
     """Fetch both title info and table of contents within one SDK session."""
-    async with open_manga_client(slug_url) as lib:
-        info = await lib.get_info(refresh=refresh)
-        toc = await lib.get_table_of_contents(refresh=refresh)
-    return info, toc
+    ttl = _manga_mem_ttl()
+    if not refresh and ttl > 0:
+        cached = _lru_get(_manga_info_toc_cache, slug_url)
+        if cached is not None:
+            return cached
+
+    async def _load() -> tuple[Title, list[Volume]]:
+        async with open_manga_client(slug_url) as lib:
+            info = await lib.get_info(refresh=refresh)
+            toc = await lib.get_table_of_contents(refresh=refresh)
+        _lru_put(_manga_info_cache, slug_url, info, max_items=_MANGA_INFO_MAX_ITEMS, ttl=ttl)
+        _lru_put(
+            _manga_info_toc_cache,
+            slug_url,
+            (info, toc),
+            max_items=_MANGA_TOC_MAX_ITEMS,
+            ttl=ttl,
+        )
+        return info, toc
+
+    if refresh or ttl <= 0:
+        return await _load()
+    return await _coalesce_manga("info_toc", slug_url, _load)
 
 
 async def get_manga_translations(slug_url: str, volume: int, number: str) -> list[ChapterBranch]:

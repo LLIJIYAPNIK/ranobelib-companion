@@ -53,8 +53,10 @@ from app.queued_events import EVENT_ID_PATTERN, MAX_EVENT_AGE_MS, occurred_at
 from app.services.anime import get_release, poster_url
 from app.services.catalog import popular_titles
 from app.services.client import open_client
+from app.services.client import open_client as _default_open_client
 from app.services.manga import cover_url as manga_cover_url
 from app.services.manga import get_manga_info
+from app.services.titles import cached_title_info
 from app.services.unified_library import MEDIA_KIND_LABELS, currently_active_for_users
 from app.templating import templates
 from app.timezones import day_start_utc, local_today, user_timezone
@@ -370,6 +372,12 @@ async def build_reading_month(
 
     month_titles = await daily_title_activity(
         conn, user.id, month, month_end, tz, media_kind=norm_kind
+    )
+    # Preload every unique title in the month concurrently instead of serial day-by-day lookups.
+    await titles.preload(
+        (entry.media_kind, entry.slug_url)
+        for entries in month_titles.values()
+        for entry in entries
     )
     filtered_recent = (
         [e for e in (recent_reads or []) if norm_kind is None or e.media_kind == norm_kind]
@@ -1015,8 +1023,11 @@ async def _read_today_items(user: User, conn: AsyncConnection, tz: str) -> list[
                     pass
             else:
                 try:
-                    async with open_client(count.slug_url) as lib:
-                        title = await lib.get_info()
+                    if open_client is _default_open_client:
+                        title = await cached_title_info(count.slug_url)
+                    else:
+                        async with open_client(count.slug_url) as lib:
+                            title = await lib.get_info()
                     name = title.rus_name or title.name
                     cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
                 except (RanobeLibError, httpx.TransportError, RuntimeError):
@@ -1097,6 +1108,25 @@ class _TitleLookup:
     async def get(self, slug_url: str) -> tuple[str, str | None]:
         return await self.get_media("ranobe", slug_url)
 
+    async def preload(self, items: Any) -> None:
+        """Resolve all uncached ``(media_kind, slug_url)`` pairs concurrently."""
+        missing: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for media_kind, slug_url in items:
+            key = (media_kind, slug_url)
+            if key not in self._titles and key not in seen:
+                seen.add(key)
+                missing.append(key)
+        if not missing:
+            return
+        sem = asyncio.Semaphore(6)
+
+        async def _one(media_kind: str, slug_url: str) -> None:
+            async with sem:
+                await self.get_media(media_kind, slug_url)
+
+        await asyncio.gather(*(_one(kind, slug) for kind, slug in missing))
+
     async def get_media(self, media_kind: str, slug_url: str) -> tuple[str, str | None]:
         key = (media_kind, slug_url)
         if key not in self._titles:
@@ -1118,8 +1148,11 @@ class _TitleLookup:
                     pass
             else:
                 try:
-                    async with open_client(slug_url) as lib:
-                        title = await lib.get_info()
+                    if open_client is _default_open_client:
+                        title = await cached_title_info(slug_url)
+                    else:
+                        async with open_client(slug_url) as lib:
+                            title = await lib.get_info()
                     name = title.rus_name or title.name
                     cover_url = title.cover.default or title.cover.md or title.cover.thumbnail
                 except (RanobeLibError, httpx.TransportError, RuntimeError):
