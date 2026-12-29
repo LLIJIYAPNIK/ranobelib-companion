@@ -106,8 +106,8 @@ def test_unified_library_renders_ranobe_manga_and_anime_together() -> None:
                 AsyncMock(return_value=[manga_entry]),
             ),
             patch(
-                "app.services.unified_library.list_read_chapters",
-                AsyncMock(return_value={("1", "1"), ("1", "2")}),
+                "app.services.unified_library.count_read_chapters_by_slug",
+                AsyncMock(return_value={"3595--kimetsu-no-yaiba": 2}),
             ),
             patch(
                 "app.services.unified_library.get_manga_info_and_toc",

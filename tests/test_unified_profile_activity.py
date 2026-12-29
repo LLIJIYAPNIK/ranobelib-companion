@@ -400,7 +400,10 @@ def test_profile_renders_unified_stats_anime_hero_calendar_library_and_friends()
                 "app.services.unified_library.list_manga_reading_entries",
                 AsyncMock(return_value=[manga_entry]),
             ),
-            patch("app.services.unified_library.list_read_chapters", AsyncMock(return_value=set())),
+            patch(
+                "app.services.unified_library.count_read_chapters_by_slug",
+                AsyncMock(return_value={}),
+            ),
             patch(
                 "app.services.unified_library.list_anime_library",
                 AsyncMock(return_value=[anime_entry]),

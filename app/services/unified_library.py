@@ -25,9 +25,9 @@ from app.db.anime_progress import AnimeReleaseProgressSummary, list_user_anime_p
 from app.db.library import get_currently_reading_entries, list_entries
 from app.db.manga_progress import (
     MangaLibraryEntry,
+    count_read_chapters_by_slug,
     list_manga_library,
     list_manga_reading_entries,
-    list_read_chapters,
 )
 from app.db.users import User
 from app.request_metrics import track_db_timing
@@ -141,8 +141,8 @@ async def _build_manga_item(
     if read_count is None:
         if conn is not None:
             try:
-                read_set = await list_read_chapters(conn, user_id, entry.slug_url)
-                read_count = len(read_set)
+                counts = await count_read_chapters_by_slug(conn, user_id, [entry.slug_url])
+                read_count = counts.get(entry.slug_url, 0)
             except (PsycopgError, AttributeError):
                 read_count = 0
         else:
@@ -368,15 +368,15 @@ async def _load_manga_rows(
         )
     except (PsycopgError, AttributeError):
         return []
-    rows: list[tuple[MangaLibraryEntry, int]] = []
-    for entry in entries:
-        try:
-            read_set = await list_read_chapters(conn, user.id, entry.slug_url)
-            read_count = len(read_set)
-        except (PsycopgError, AttributeError):
-            read_count = 0
-        rows.append((entry, read_count))
-    return rows
+    if not entries:
+        return []
+    try:
+        counts = await count_read_chapters_by_slug(
+            conn, user.id, [entry.slug_url for entry in entries]
+        )
+    except (PsycopgError, AttributeError):
+        counts = {}
+    return [(entry, counts.get(entry.slug_url, 0)) for entry in entries]
 
 
 async def _enrich_manga_rows(
@@ -657,15 +657,17 @@ async def build_profile_library_preview(
         else:
             anime_to_enrich.append(best_hero[2])
 
-    # Read manga read-chapter counts on conn BEFORE parallel SDK enrichment.
-    manga_rows: list[tuple[MangaLibraryEntry, int]] = []
-    for entry in manga_to_enrich:
+    # Read manga read-chapter counts in one batched query BEFORE parallel SDK enrichment.
+    if manga_to_enrich:
         try:
-            read_set = await list_read_chapters(conn, user.id, entry.slug_url)
-            read_count = len(read_set)
+            manga_counts = await count_read_chapters_by_slug(
+                conn, user.id, [entry.slug_url for entry in manga_to_enrich]
+            )
         except (PsycopgError, AttributeError):
-            read_count = 0
-        manga_rows.append((entry, read_count))
+            manga_counts = {}
+        manga_rows = [(entry, manga_counts.get(entry.slug_url, 0)) for entry in manga_to_enrich]
+    else:
+        manga_rows = []
 
     ranobe_enriched_raw, manga_enriched, anime_enriched = await asyncio.gather(
         ranobe_enricher(user, conn, entries=ranobe_to_enrich)
