@@ -31,12 +31,16 @@ def _get_pool() -> AsyncConnectionPool:
     """
     global _pool
     if _pool is None:
+        settings = get_settings()
+        # Keep a small warm pool in production so concurrent page + AJAX requests don't
+        # pay fresh Postgres connection setup on every burst; keep min_size=1 in dev/CI.
+        min_size = 4 if settings.is_production else 1
         # max_size bounds how many concurrent connections this process can ever hand out
         # - generous enough to cover a real burst of concurrent requests without the pool
         # silently blocking one forever waiting for another to be returned.
         _pool = AsyncConnectionPool(
-            get_settings().database_url,
-            min_size=1,
+            settings.database_url,
+            min_size=min_size,
             max_size=50,
             open=False,
             kwargs={"autocommit": True, "row_factory": dict_row},
