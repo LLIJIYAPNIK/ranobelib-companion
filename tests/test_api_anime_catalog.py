@@ -100,7 +100,9 @@ def test_anime_catalog_renders_cards_sidebar_active_and_filters() -> None:
     html = response.text
     assert 'href="/library" aria-current="page"' in html
     assert "Провожающая в последний путь Фрирен" in html
-    assert "https://aniliberty.top/storage/posters/frieren.webp" in html
+    assert (
+        "/images/view?url=https%3A%2F%2Faniliberty.top%2Fstorage%2Fposters%2Ffrieren.webp" in html
+    )
     assert 'href="/anime/sousou-no-frieren"' in html
     assert "48 релизов" in html
     assert 'data-next-page="2"' in html

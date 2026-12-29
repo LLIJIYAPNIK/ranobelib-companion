@@ -270,6 +270,7 @@ async def test_get_release_franchises_returns_data_and_degrades_on_error() -> No
 
 
 def test_poster_url_prefers_optimized_preview_then_fallbacks() -> None:
+    assert anime.raw_poster_url(None) is None
     assert anime.poster_url(None) is None
 
     img_opt = Image(
@@ -277,10 +278,18 @@ def test_poster_url_prefers_optimized_preview_then_fallbacks() -> None:
         preview="/storage/prev.jpg",
         optimized=ImageSet(src="/storage/orig.webp", preview="/storage/prev.webp"),
     )
-    assert anime.poster_url(img_opt) == "https://aniliberty.top/storage/prev.webp"
+    assert anime.raw_poster_url(img_opt) == "https://aniliberty.top/storage/prev.webp"
+    assert (
+        anime.poster_url(img_opt)
+        == "/images/view?url=https%3A%2F%2Faniliberty.top%2Fstorage%2Fprev.webp"
+    )
 
     img_plain = Image(src="/storage/orig.jpg", thumbnail="/storage/thumb.jpg")
-    assert anime.poster_url(img_plain) == "https://aniliberty.top/storage/orig.jpg"
+    assert anime.raw_poster_url(img_plain) == "https://aniliberty.top/storage/orig.jpg"
+    assert (
+        anime.poster_url(img_plain)
+        == "/images/view?url=https%3A%2F%2Faniliberty.top%2Fstorage%2Forig.jpg"
+    )
 
 
 def test_episode_hls_sources_orders_highest_first_and_skips_missing() -> None:

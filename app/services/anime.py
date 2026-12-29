@@ -12,6 +12,7 @@ import logging
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from aniliberty import (
     AgeRating,
@@ -20,6 +21,7 @@ from aniliberty import (
     Franchise,
     Genre,
     Image,
+    ImageSet,
     Page,
     Release,
     ScheduledRelease,
@@ -215,14 +217,14 @@ async def get_schedule_week() -> list[ScheduledRelease]:
         return await client.schedule.week()
 
 
-def poster_url(image: Image | None) -> str | None:
-    """Pick the best absolute display URL for a release poster or episode preview.
+def raw_poster_url(image: Image | ImageSet | None) -> str | None:
+    """Pick the best upstream display URL for a release poster or episode preview.
 
     Prefers the WebP ``optimized`` variant when present, falling back to the original image.
     """
     if image is None:
         return None
-    optimized = image.optimized
+    optimized = getattr(image, "optimized", None)
     candidates = (
         optimized.preview_url if optimized else None,
         image.preview_url,
@@ -232,6 +234,24 @@ def poster_url(image: Image | None) -> str | None:
         image.thumbnail_url,
     )
     return next((url for url in candidates if url), None)
+
+
+def proxy_anime_image_url(url: str | None) -> str | None:
+    """Route external AniLiberty image URLs through our same-origin ``/images/view`` proxy.
+
+    Direct browser fetches to ``aniliberty.top`` / ``anilibria.top`` frequently stall or
+    fail under ISP blocking/throttling; proxying keeps posters reliable and server-cached.
+    """
+    if not url:
+        return None
+    if url.startswith(("http://", "https://")):
+        return f"/images/view?url={quote(url, safe='')}"
+    return url
+
+
+def poster_url(image: Image | ImageSet | None) -> str | None:
+    """Return a browser-ready (same-origin proxied) URL for an anime poster or preview."""
+    return proxy_anime_image_url(raw_poster_url(image))
 
 
 def episode_hls_sources(episode: Episode) -> list[tuple[str, str]]:

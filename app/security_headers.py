@@ -61,7 +61,12 @@ from starlette.responses import Response
 from app.config import get_settings
 from app.services.anime_client import anime_site_origin
 
-_DEFAULT_ANIME_IMG_HOSTS = ("https://aniliberty.top", "https://anilibria.top")
+_DEFAULT_ANIME_IMG_HOSTS = (
+    "https://aniliberty.top",
+    "https://*.aniliberty.top",
+    "https://anilibria.top",
+    "https://*.anilibria.top",
+)
 _ANIME_HLS_HOSTS = ("https://*.libria.fun",)
 
 

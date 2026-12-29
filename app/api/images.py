@@ -1,55 +1,155 @@
-"""Proxying image downloads from ranobelib.me/cdnlibs.org/imglib.info/mangalib.me (PR 143).
+"""Proxying image downloads and inline views from trusted media CDNs (PR 143 / PR 329).
 
-.image-lightbox__download (app/static/js/image-lightbox.js) used to be a plain
-`<a download href="...">` pointing straight at the image's original URL - but browsers
-only honor the `download` attribute for same-origin (or CORS-permitting) targets, and
-these images are hotlinked straight from ranobelib.me/its cdnlibs.org CDN, not proxied or
-re-uploaded by this app (the SDK/API is read-only, see CLAUDE.md "Что явно не делать").
-Cross-origin, `download` is silently ignored and the browser just navigates to the image
-instead of saving it. Routing the link through this same-origin endpoint instead - which
-fetches the bytes itself and re-serves them with `Content-Disposition: attachment` - makes
-`download` work the same way for every browser regardless of the CDN's own CORS headers,
-which are outside this app's control and could change.
+- ``/images/download`` fetches bytes server-side and returns ``Content-Disposition:
+  attachment`` so ``<a download>`` works cross-origin regardless of CDN CORS headers.
+- ``/images/view`` serves raster images inline with same-origin caching — used both for
+  offline saved chapters and for anime posters/previews whose upstream origin
+  (aniliberty.top / anilibria.top) may be blocked or throttled directly in a visitor's
+  browser while remaining reachable from the server.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
+from weakref import WeakKeyDictionary
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+
+from app.services.anime_client import anime_site_origin
 
 router = APIRouter()
 
-# The domains chapter.content/cover images (PR 6/16) are actually hosted on - chapter
-# images are hotlinked straight to ranobelib.me itself (e.g. ranobelib.me/uploads/ranobe/
-# ...), covers to a cdnlibs.org subdomain (e.g. cover.cdnlibs.org) - both are the site's
-# own official domains (see SITE_BASE_URL/API_BASE_URL in the SDK's models.py/client.py),
-# never anything this app doesn't already trust elsewhere. Not just "ranobelib.me" alone,
-# or every cover download would 400. In October 2026 the API started returning covers on
-# cover.imglib.info instead (issue 388) and in November 2026 moved them again to
-# cover.mangalib.me (issue 435) - the same CDN under a new name, so each is trusted the
-# same way; older domains stay for anything still served from there.
-_ALLOWED_HOSTS = ("ranobelib.me", "cdnlibs.org", "imglib.info", "mangalib.me")
+# Hosts that serve ranobelib/mangalib covers and chapter images and require the
+# ranobelib.me Referer header to pass anti-hotlink checks.
+_RANOBELIB_HOSTS = ("ranobelib.me", "cdnlibs.org", "imglib.info", "mangalib.me")
+# Hosts that serve AniLiberty anime posters, backgrounds, and episode previews.
+_ANIME_HOSTS = ("aniliberty.top", "anilibria.top")
+_ALLOWED_HOSTS = (*_RANOBELIB_HOSTS, *_ANIME_HOSTS)
 
-# cover.cdnlibs.org, cover.imglib.info and cover.mangalib.me 403 a plain, header-less
-# request - they check Referer as anti-hotlink protection (verified directly against the
-# live CDN), same as most image CDNs do; all three accept this same ranobelib.me Referer.
-# ranobelib.me's own upload host doesn't seem to require it, but sending it
-# unconditionally for every allowed host is simpler than branching on which one this
-# particular URL happens to be, and a same-site Referer is exactly what a real visitor's
-# browser would have sent anyway if the app didn't proxy this at all.
 _REFERER = "https://ranobelib.me/"
+
+# Raster formats only: an SVG served from our own origin is a document that can carry
+# script, and nothing in chapter content or posters needs one.
+_VIEWABLE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"})
+_VIEW_CACHE_CONTROL = "public, max-age=604800"
+
+# Bounded in-memory LRU + TTL cache for /images/view so repeat hits to the same anime
+# posters or offline images are served in <1 ms without re-hitting upstream CDNs.
+_VIEW_CACHE_TTL_S = 6 * 60 * 60
+_VIEW_CACHE_MAX_ITEMS = 600
+_VIEW_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_VIEW_CACHE_MAX_ITEM_BYTES = 4 * 1024 * 1024
+_MAX_REDIRECTS = 2
+
+
+@dataclass(frozen=True)
+class _CachedImage:
+    content: bytes
+    media_type: str
+    etag: str
+    expires_at: float
+
+
+_view_cache: OrderedDict[str, _CachedImage] = OrderedDict()
+_view_cache_bytes = 0
+_in_flight_views: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[str, asyncio.Task[tuple[bytes, str, str]]]
+] = WeakKeyDictionary()
+
+
+def build_image_proxy_http_client() -> httpx.AsyncClient:
+    """Pooled HTTP client stored on ``app.state`` to reuse TLS sessions to image CDNs."""
+    return httpx.AsyncClient(
+        limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+        timeout=httpx.Timeout(connect=10.0, read=15.0, write=10.0, pool=10.0),
+    )
+
+
+def clear_view_cache() -> None:
+    """Reset the in-memory /images/view cache (used between tests)."""
+    global _view_cache_bytes
+    _view_cache.clear()
+    _view_cache_bytes = 0
+
+
+def _loop_in_flight() -> dict[str, asyncio.Task[tuple[bytes, str, str]]]:
+    loop = asyncio.get_running_loop()
+    bucket = _in_flight_views.get(loop)
+    if bucket is None:
+        bucket = {}
+        _in_flight_views[loop] = bucket
+    return bucket
+
+
+def _cache_get(url: str) -> _CachedImage | None:
+    global _view_cache_bytes
+    entry = _view_cache.get(url)
+    if entry is None:
+        return None
+    if time.monotonic() >= entry.expires_at:
+        _view_cache.pop(url, None)
+        _view_cache_bytes = max(0, _view_cache_bytes - len(entry.content))
+        return None
+    _view_cache.move_to_end(url)
+    return entry
+
+
+def _cache_put(url: str, content: bytes, media_type: str, etag: str) -> None:
+    global _view_cache_bytes
+    size = len(content)
+    if size > _VIEW_CACHE_MAX_ITEM_BYTES:
+        return
+    prev = _view_cache.pop(url, None)
+    if prev is not None:
+        _view_cache_bytes = max(0, _view_cache_bytes - len(prev.content))
+    entry = _CachedImage(
+        content=content,
+        media_type=media_type,
+        etag=etag,
+        expires_at=time.monotonic() + _VIEW_CACHE_TTL_S,
+    )
+    _view_cache[url] = entry
+    _view_cache_bytes += size
+    while len(_view_cache) > _VIEW_CACHE_MAX_ITEMS or _view_cache_bytes > _VIEW_CACHE_MAX_BYTES:
+        _, oldest = _view_cache.popitem(last=False)
+        _view_cache_bytes = max(0, _view_cache_bytes - len(oldest.content))
+
+
+def _make_etag(content: bytes) -> str:
+    return f'W/"{hashlib.sha256(content).hexdigest()[:16]}"'
+
+
+def _allowed_hosts() -> tuple[str, ...]:
+    origin_host = (urlsplit(anime_site_origin()).hostname or "").lower()
+    if origin_host and origin_host not in _ALLOWED_HOSTS:
+        return (*_ALLOWED_HOSTS, origin_host)
+    return _ALLOWED_HOSTS
+
+
+def _host_matches(host: str, allowed: tuple[str, ...]) -> bool:
+    return any(host == base or host.endswith(f".{base}") for base in allowed)
+
+
+def _headers_for_url(url: str) -> dict[str, str]:
+    host = (urlsplit(url).hostname or "").lower()
+    if _host_matches(host, _RANOBELIB_HOSTS):
+        return {"Referer": _REFERER}
+    return {}
 
 
 @router.get("/images/download")
-async def download_image(url: Annotated[str, Query()]) -> Response:
+async def download_image(request: Request, url: Annotated[str, Query()]) -> Response:
     """Fetches `url` itself and re-serves it as a same-origin attachment - not an open
-    proxy: `_is_allowed_image_url` rejects anything outside the site's own domains, so
-    this can't be used to fetch/relay arbitrary third-party URLs through this server."""
-    response = await _fetch(url, failure="Не удалось скачать изображение")
+    proxy: `_is_allowed_image_url` rejects anything outside trusted media domains."""
+    response = await _fetch(request, url, failure="Не удалось скачать изображение")
     filename = urlsplit(url).path.rsplit("/", 1)[-1] or "image"
     return Response(
         content=response.content,
@@ -58,50 +158,104 @@ async def download_image(url: Annotated[str, Query()]) -> Response:
     )
 
 
-# Raster formats only: an SVG served from our own origin is a document that can carry
-# script, and nothing in chapter content needs one.
-_VIEWABLE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"})
-_VIEW_CACHE_CONTROL = "public, max-age=604800"
-
-
 @router.get("/images/view")
-async def view_image(url: Annotated[str, Query()]) -> Response:
-    """PR 329: the same proxy, but inline - what a chapter saved for offline reading
-    points its <img> at (app/api/offline.py). A hotlinked cross-origin image can only be
-    stored opaque (unreadable, and padded against the storage quota); a same-origin copy
-    is an ordinary response the browser can keep beside the chapter's text. Same host
-    allowlist as /images/download; only a raster image type is passed through."""
-    response = await _fetch(url, failure="Не удалось загрузить изображение")
-    media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-    if media_type not in _VIEWABLE_TYPES:
-        raise HTTPException(status_code=502, detail="Не удалось загрузить изображение")
-    return Response(
-        content=response.content,
-        media_type=media_type,
-        headers={"Cache-Control": _VIEW_CACHE_CONTROL},
-    )
+async def view_image(request: Request, url: Annotated[str, Query()]) -> Response:
+    """Inline same-origin image proxy with bounded server-side caching and ETag support.
 
-
-async def _fetch(url: str, *, failure: str) -> httpx.Response:
+    Serves both offline chapter images (PR 329) and AniLiberty anime posters/previews so
+    visitors load them from our own origin without ISP blocking or repeated TLS handshakes.
+    Only raster image content types are passed through.
+    """
     if not _is_allowed_image_url(url):
         raise HTTPException(status_code=400, detail="Недопустимый адрес изображения")
 
-    async with httpx.AsyncClient() as client:
-        try:
-            # No follow_redirects: a redirect could point anywhere, and re-validating
-            # every hop is more complexity than this proxy needs for what's ultimately a
-            # fixed, small set of known-good source URLs already embedded in our own
-            # server-rendered pages.
-            response = await client.get(url, timeout=15, headers={"Referer": _REFERER})
-            response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=failure) from exc
-    return response
+    cached = _cache_get(url)
+    if cached is not None:
+        if request.headers.get("if-none-match") == cached.etag:
+            return Response(
+                status_code=304,
+                headers={"Cache-Control": _VIEW_CACHE_CONTROL, "ETag": cached.etag},
+            )
+        return Response(
+            content=cached.content,
+            media_type=cached.media_type,
+            headers={"Cache-Control": _VIEW_CACHE_CONTROL, "ETag": cached.etag},
+        )
+
+    in_flight = _loop_in_flight()
+    task = in_flight.get(url)
+    if task is None:
+
+        async def _load() -> tuple[bytes, str, str]:
+            response = await _fetch(request, url, failure="Не удалось загрузить изображение")
+            media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+            if media_type not in _VIEWABLE_TYPES:
+                raise HTTPException(status_code=502, detail="Не удалось загрузить изображение")
+            etag = _make_etag(response.content)
+            _cache_put(url, response.content, media_type, etag)
+            return response.content, media_type, etag
+
+        task = asyncio.create_task(_load())
+        in_flight[url] = task
+
+    try:
+        content, media_type, etag = await asyncio.shield(task)
+    finally:
+        if in_flight.get(url) is task and task.done():
+            in_flight.pop(url, None)
+
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"Cache-Control": _VIEW_CACHE_CONTROL, "ETag": etag},
+        )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Cache-Control": _VIEW_CACHE_CONTROL, "ETag": etag},
+    )
+
+
+async def _get_following_safe_redirects(client: httpx.AsyncClient, url: str) -> httpx.Response:
+    current = url
+    for _ in range(_MAX_REDIRECTS + 1):
+        if not _is_allowed_image_url(current):
+            raise HTTPException(status_code=502, detail="Недопустимый адрес изображения")
+        response = await client.get(current, timeout=15, headers=_headers_for_url(current))
+        if response.status_code in {301, 302, 303, 307, 308}:
+            location = response.headers.get("location")
+            if not location:
+                response.raise_for_status()
+            current = urljoin(current, location)
+            continue
+        response.raise_for_status()
+        return response
+    raise HTTPException(status_code=502, detail="Слишком много перенаправлений изображения")
+
+
+async def _fetch(request: Request, url: str, *, failure: str) -> httpx.Response:
+    if not _is_allowed_image_url(url):
+        raise HTTPException(status_code=400, detail="Недопустимый адрес изображения")
+
+    pooled: httpx.AsyncClient | None = getattr(request.app.state, "image_http_client", None)
+    use_pooled = pooled is not None and not pooled.is_closed and httpx.AsyncClient is type(pooled)
+    try:
+        if use_pooled:
+            assert pooled is not None
+            return await _get_following_safe_redirects(pooled, url)
+        async with httpx.AsyncClient() as client:
+            return await _get_following_safe_redirects(client, url)
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=failure) from exc
 
 
 def _is_allowed_image_url(url: str) -> bool:
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https"):
         return False
-    host = parsed.hostname or ""
-    return any(host == allowed or host.endswith(f".{allowed}") for allowed in _ALLOWED_HOSTS)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    return _host_matches(host, _allowed_hosts())
