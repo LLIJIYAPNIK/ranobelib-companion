@@ -142,3 +142,93 @@ async def test_get_manga_relations_degrades_gracefully_on_sdk_error() -> None:
 
     with patch("app.services.manga.open_manga_client", _boom):
         assert await manga.get_manga_relations("7965--chainsaw-man") == []
+
+
+async def test_download_manga_page_coalesces_concurrent_requests() -> None:
+    import asyncio
+
+    page = Page(id=1, slug=1, image="01.jpg", url="//manga/x/01.jpg", width=800, height=1200)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    class _FakeLib:
+        async def download_page(self, _page: Page, *, server: str | None = None) -> bytes:
+            nonlocal calls
+            calls += 1
+            started.set()
+            await release.wait()
+            return b"\xff\xd8\xff\xe0img"
+
+    @asynccontextmanager
+    async def _fake_open(_slug: str):
+        yield _FakeLib()
+
+    with patch("app.services.manga.open_manga_client", _fake_open):
+        first = asyncio.create_task(manga.download_manga_page("7965--chainsaw-man", page))
+        await started.wait()
+        second = asyncio.create_task(manga.download_manga_page("7965--chainsaw-man", page))
+        release.set()
+        res1, res2 = await asyncio.gather(first, second)
+
+    assert calls == 1
+    assert res1 == b"\xff\xd8\xff\xe0img"
+    assert res2 == b"\xff\xd8\xff\xe0img"
+
+
+async def test_download_manga_page_fresh_bypasses_in_flight() -> None:
+    import asyncio
+
+    page = Page(id=2, slug=2, image="02.jpg", url="//manga/x/02.jpg", width=800, height=1200)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    class _FakeLib:
+        async def download_page(self, _page: Page, *, server: str | None = None) -> bytes:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                started.set()
+                await release.wait()
+                return b"slow"
+            return b"fast"
+
+    @asynccontextmanager
+    async def _fake_open(_slug: str):
+        yield _FakeLib()
+
+    with patch("app.services.manga.open_manga_client", _fake_open):
+        slow = asyncio.create_task(manga.download_manga_page("7965--chainsaw-man", page))
+        await started.wait()
+        fast = await manga.download_manga_page("7965--chainsaw-man", page, fresh=True)
+        release.set()
+        slow_res = await slow
+
+    assert calls == 2
+    assert fast == b"fast"
+    assert slow_res == b"slow"
+
+
+async def test_download_manga_page_times_out_with_read_timeout(monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    page = Page(id=3, slug=3, image="03.jpg", url="//manga/x/03.jpg", width=800, height=1200)
+
+    class _HangingLib:
+        async def download_page(self, _page: Page, *, server: str | None = None) -> bytes:
+            await asyncio.sleep(5)
+            return b"never"
+
+    @asynccontextmanager
+    async def _fake_open(_slug: str):
+        yield _HangingLib()
+
+    monkeypatch.setattr(manga, "PAGE_DOWNLOAD_TIMEOUT_S", 0.05)
+    with (
+        patch("app.services.manga.open_manga_client", _fake_open),
+        pytest.raises(httpx.ReadTimeout),
+    ):
+        await manga.download_manga_page("7965--chainsaw-man", page)

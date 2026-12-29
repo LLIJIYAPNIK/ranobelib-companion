@@ -218,3 +218,26 @@ def test_multiple_translations_error_on_manga_links_back_to_manga_page() -> None
     assert 'href="/manga/7965--chainsaw-man"' in res.text
     assert 'href="/manga/7965--chainsaw-man/chapters/1/1?branch_id=10"' in res.text
     assert "Закрыта" in res.text
+
+
+def test_manga_title_page_does_not_hang_when_relations_time_out(monkeypatch) -> None:
+    import asyncio
+
+    import app.api.manga as manga_api
+
+    async def _slow_relations(_slug: str):
+        await asyncio.sleep(5)
+        return TitleRelations()
+
+    monkeypatch.setattr(manga_api, "_RELATIONS_TIMEOUT_S", 0.05)
+    with (
+        patch(
+            "app.api.manga.get_manga_info_and_toc",
+            AsyncMock(return_value=(_sample_manga_title(), _sample_volumes())),
+        ),
+        patch("app.api.manga.manga_relations", _slow_relations),
+    ):
+        response = client.get("/manga/7965--chainsaw-man")
+
+    assert response.status_code == 200
+    assert "Человек-бензопила" in response.text

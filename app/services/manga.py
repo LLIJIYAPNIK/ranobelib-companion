@@ -7,11 +7,13 @@ or swallow SDK exceptions directly.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 import httpx
 from mangalib import (
@@ -34,6 +36,25 @@ from mangalib.exporters import EXPORTERS
 from app.services.manga_client import open_manga_catalog, open_manga_client
 
 logger = logging.getLogger(__name__)
+
+# Bounded server-side timeouts so a stalled upstream connection or multi-server SDK retry
+# loop never pins a reader request until nginx's 120s gateway timeout.
+PAGE_DOWNLOAD_TIMEOUT_S = 18.0
+CHAPTER_DATA_TIMEOUT_S = 20.0
+
+_PageKey = tuple[str, str, str | None]
+_in_flight_pages: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[_PageKey, asyncio.Task[bytes]]
+] = WeakKeyDictionary()
+
+
+def _loop_in_flight() -> dict[_PageKey, asyncio.Task[bytes]]:
+    loop = asyncio.get_running_loop()
+    bucket = _in_flight_pages.get(loop)
+    if bucket is None:
+        bucket = {}
+        _in_flight_pages[loop] = bucket
+    return bucket
 
 
 @dataclass(frozen=True)
@@ -201,15 +222,61 @@ async def list_manga_image_servers(slug_url: str) -> list[ImageServer]:
         return await lib.list_image_servers()
 
 
+async def _download_manga_page_once(
+    slug_url: str,
+    page: Page,
+    *,
+    server: str | None = None,
+    timeout: float | None = None,
+) -> bytes:
+    effective_timeout = PAGE_DOWNLOAD_TIMEOUT_S if timeout is None else timeout
+    try:
+        async with open_manga_client(slug_url) as lib:
+            return await asyncio.wait_for(
+                lib.download_page(page, server=server),
+                timeout=effective_timeout,
+            )
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(
+            f"Timed out downloading manga page {page.number} for {slug_url}"
+        ) from exc
+
+
 async def download_manga_page(
     slug_url: str,
     page: Page,
     *,
     server: str | None = None,
+    fresh: bool = False,
 ) -> bytes:
-    """Download one manga page image via the SDK's paced, fallback-enabled fetcher."""
-    async with open_manga_client(slug_url) as lib:
-        return await lib.download_page(page, server=server)
+    """Download one manga page image via the SDK's paced, fallback-enabled fetcher.
+
+    Coalesces concurrent identical requests (e.g. preload + active ``<img>`` slot) into a
+    single upstream download and bounds total wait time by ``PAGE_DOWNLOAD_TIMEOUT_S`` so a
+    stalled image server fails fast (504) instead of hanging the reader indefinitely. Pass
+    ``fresh=True`` for explicit client retries to bypass a potentially slow in-flight task.
+    """
+    if fresh:
+        return await _download_manga_page_once(slug_url, page, server=server)
+
+    inflight = _loop_in_flight()
+    key: _PageKey = (slug_url, page.url, server)
+    task = inflight.get(key)
+    if task is None or task.done():
+        task = asyncio.create_task(_download_manga_page_once(slug_url, page, server=server))
+        inflight[key] = task
+
+        def _cleanup(done_task: asyncio.Task[bytes]) -> None:
+            if inflight.get(key) is done_task:
+                inflight.pop(key, None)
+            if not done_task.cancelled():
+                # Retrieve any exception so disconnected callers never trigger
+                # "Task exception was never retrieved" warnings.
+                done_task.exception()
+
+        task.add_done_callback(_cleanup)
+
+    return await asyncio.shield(task)
 
 
 async def manga_chapter_size(
