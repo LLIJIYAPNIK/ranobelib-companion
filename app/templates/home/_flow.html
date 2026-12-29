@@ -23,7 +23,7 @@
     {% set item_href = item.href | default("/titles/" ~ item.entry.slug_url) %}
     <a class="hl-flow__book{% if loop.first %} is-active{% endif %}" href="{{ item_href }}" data-flow-book="{{ loop.index0 }}" data-cover="{{ item.cover_url or '' }}" aria-label="{{ item.name or item.entry.slug_url }}"{% if loop.first %} aria-current="true"{% endif %} style="--z: {{ 30 - loop.index0 }}">
       <span class="hm-cover hl-flow__cover">
-        {% if item.cover_url %}<img src="{{ item.cover_url }}" alt=""{% if not loop.first %} loading="lazy"{% endif %}>{% endif %}
+        {% if item.cover_url %}<img src="{{ item.cover_url }}" alt=""{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async">{% endif %}
         <span class="lb-kind lb-kind--{{ kind }}">{{ kind_label }}</span>
       </span>
     </a>

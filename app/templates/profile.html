@@ -106,7 +106,7 @@
       </div>
       <div class="pf-now__book">
         <a class="hm-cover pf-now__cover" href="{{ current_href }}" tabindex="-1" aria-hidden="true">
-          {% if currently_reading.cover_url %}<img src="{{ currently_reading.cover_url }}" alt="" loading="lazy">{% endif %}
+          {% if currently_reading.cover_url %}<img src="{{ currently_reading.cover_url }}" alt="" fetchpriority="high" decoding="async">{% endif %}
           {{ cover_progress(currently_reading.progress_percent, chip=false) }}
         </a>
         <div class="pf-now__copy">

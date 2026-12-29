@@ -24,7 +24,7 @@
     <span class="catalog-card__media">
       <span class="catalog-card__cover">
         {% if item.cover_url %}
-        <img class="catalog-card__img" src="{{ item.cover_url }}" alt="" loading="lazy" draggable="false">
+        <img class="catalog-card__img" src="{{ item.cover_url }}" alt=""{% if (page is not defined or page == 1) and loop.index <= 6 %} fetchpriority="high"{% else %} loading="lazy"{% endif %} decoding="async" draggable="false">
         {% endif %}
       </span>
     </span>
