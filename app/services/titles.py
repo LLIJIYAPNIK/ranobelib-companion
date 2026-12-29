@@ -133,9 +133,8 @@ async def cached_title_info_and_toc(slug_url: str) -> tuple[Title, list[Volume]]
 
     async def _load() -> tuple[Title, list[Volume]]:
         async with open_client(slug_url) as lib:
-            title, volumes = await asyncio.gather(
-                lib.get_info(), lib.get_table_of_contents()
-            )
+            title = await lib.get_info()
+            volumes = await lib.get_table_of_contents()
         _info_cache.put(slug_url, title)
         return title, volumes
 
