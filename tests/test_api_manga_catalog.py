@@ -50,12 +50,13 @@ def test_manga_catalog_renders_sidebar_cards_and_filters() -> None:
 
     assert response.status_code == 200
     html = response.text
-    assert 'href="/manga"' in html
+    assert 'href="/catalog?kind=manga"' in html
     assert "Человек-бензопила" in html
     assert 'href="/manga/7965--chainsaw-man"' in html
     assert "180 гл." in html
     assert "Манхва" in html
-    assert 'data-role="manga-load-more"' in html
+    assert 'data-role="catalog-sentinel"' in html
+    assert 'data-role="catalog-back-to-top"' in html
     assert "static/js/manga-catalog.js" in html
 
 
@@ -123,6 +124,7 @@ def test_manga_catalog_js_uses_mobile_bottom_sheet() -> None:
     js = (ROOT / "app/static/js/manga-catalog.js").read_text(encoding="utf-8")
     assert "window.bottomSheet.open(" in js
     assert "/manga/cards?" in js
+    assert "IntersectionObserver" in js
     assert "/lamp" in js
     assert "wn-catalog--sheet" in js
 
