@@ -15,12 +15,14 @@ from app.api.library import library_items_for_user
 from app.auth.dependencies import get_current_user
 from app.book_focus import book_focus
 from app.db.connection import connection
-from app.db.library import get_entry, list_entries
+from app.db.library import get_entries_by_slugs, list_entries
 from app.db.users import User
 from app.reading_progress import reading_progress_percent
 from app.recent_titles import forget, read_recent
 from app.services.catalog import popular_titles
 from app.services.client import open_client
+from app.services.client import open_client as _default_open_client
+from app.services.titles import cached_title_info_and_toc
 from app.services.unified_library import latest_continue_href, merge_unified_home_reading
 from app.templating import templates
 
@@ -153,21 +155,32 @@ async def _recent_with_progress(
     own docstring for the same reasoning).
     """
     recent = read_recent(request)
-    if user is None:
+    if user is None or not recent:
         return [dict(item, progress_percent=None) for item in recent]
-    result: list[dict[str, str | int | None]] = []
     async with connection() as conn:
-        for item in recent:
-            progress_percent = None
-            entry = await get_entry(conn, user.id, item["slug_url"])
-            if entry is not None and entry.last_read_volume is not None:
+        entries_by_slug = await get_entries_by_slugs(
+            conn, user.id, [item["slug_url"] for item in recent]
+        )
+
+    sem = asyncio.Semaphore(6)
+
+    async def _progress_for(item: dict[str, str | None]) -> dict[str, str | int | None]:
+        progress_percent = None
+        slug = item["slug_url"]
+        entry = entries_by_slug.get(slug) if slug else None
+        if entry is not None and entry.last_read_volume is not None and slug:
+            async with sem:
                 try:
-                    async with open_client(item["slug_url"]) as lib:
-                        volumes = await lib.get_table_of_contents()
+                    if open_client is _default_open_client:
+                        _, volumes = await cached_title_info_and_toc(slug)
+                    else:
+                        async with open_client(slug) as lib:
+                            volumes = await lib.get_table_of_contents()
                     progress_percent = reading_progress_percent(
                         volumes, entry.last_read_volume, entry.last_read_number
                     )
                 except RanobeLibError:
                     pass
-            result.append(dict(item, progress_percent=progress_percent))
-    return result
+        return dict(item, progress_percent=progress_percent)
+
+    return list(await asyncio.gather(*(_progress_for(item) for item in recent)))

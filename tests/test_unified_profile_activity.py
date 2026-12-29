@@ -400,7 +400,10 @@ def test_profile_renders_unified_stats_anime_hero_calendar_library_and_friends()
                 "app.services.unified_library.list_manga_reading_entries",
                 AsyncMock(return_value=[manga_entry]),
             ),
-            patch("app.services.unified_library.list_read_chapters", AsyncMock(return_value=set())),
+            patch(
+                "app.services.unified_library.count_read_chapters_by_slug",
+                AsyncMock(return_value={}),
+            ),
             patch(
                 "app.services.unified_library.list_anime_library",
                 AsyncMock(return_value=[anime_entry]),
@@ -508,12 +511,8 @@ def test_activity_page_renders_unified_episodes_chapters_and_kind_tabs() -> None
             patch("app.api.activity.list_active_jobs_for_user", return_value=[]),
             patch("app.api.activity.list_download_history_today", AsyncMock(return_value=[])),
             patch(
-                "app.api.activity.daily_reading_activity",
-                AsyncMock(return_value={today_iso: 3}),
-            ),
-            patch(
-                "app.api.activity.daily_active_seconds",
-                AsyncMock(return_value={today_iso: 3600}),
+                "app.api.activity.daily_reading_and_active_seconds",
+                AsyncMock(return_value=({today_iso: 3}, {today_iso: 3600})),
             ),
             patch(
                 "app.api.activity.list_recent_chapter_reads",

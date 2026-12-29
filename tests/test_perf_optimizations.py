@@ -465,3 +465,167 @@ def test_background_polling_scripts_pause_when_document_hidden() -> None:
         source = (root / rel).read_text(encoding="utf-8")
         assert "document.hidden" in source, rel
         assert "visibilitychange" in source, rel
+
+
+async def test_load_manga_rows_batches_read_counts_in_one_query() -> None:
+    from app.db.manga_progress import MangaLibraryEntry
+    from app.services.unified_library import _load_manga_rows
+
+    user = SimpleNamespace(id=10)
+    entries = [
+        MangaLibraryEntry(
+            10, f"{i}--manga-{i}", "2026-12-01T00:00:00+00:00", True, None, None, 0, 0, None
+        )
+        for i in range(1, 4)
+    ]
+    fake_conn = SimpleNamespace(execute=AsyncMock())
+    batch_mock = AsyncMock(return_value={"1--manga-1": 5, "3--manga-3": 2})
+
+    with (
+        patch("app.services.unified_library.list_manga_library", AsyncMock(return_value=entries)),
+        patch("app.services.unified_library.count_read_chapters_by_slug", batch_mock),
+    ):
+        rows = await _load_manga_rows(user, fake_conn)  # type: ignore[arg-type]
+
+    batch_mock.assert_awaited_once_with(fake_conn, 10, ["1--manga-1", "2--manga-2", "3--manga-3"])
+    assert [(e.slug_url, count) for e, count in rows] == [
+        ("1--manga-1", 5),
+        ("2--manga-2", 0),
+        ("3--manga-3", 2),
+    ]
+
+
+async def test_friends_activity_batches_users_comments_and_streaks() -> None:
+    from datetime import date
+
+    from app.api import activity as activity_api
+    from app.db.comments import RecentComment
+    from app.db.friendships import FriendEntry, FriendUser
+    from app.db.users import User
+
+    today = date(2026, 12, 29)
+    now_iso = "2026-12-29T12:00:00+00:00"
+    viewer = User(1, "viewer@example.com", "h", now_iso, show_friends_activity_home=True)
+    friends = [
+        FriendEntry(
+            friendship_id=uid,
+            user=FriendUser(uid, f"f{uid}@example.com", f"friend{uid}", None),
+            since=now_iso,
+        )
+        for uid in (2, 3, 4)
+    ]
+    full_friends = {
+        uid: User(uid, f"f{uid}@example.com", "h", now_iso, nickname=f"friend{uid}", timezone="UTC")
+        for uid in (2, 3, 4)
+    }
+    newer_anime = RecentComment(
+        id=99,
+        body_excerpt="Great episode!",
+        created_at="2026-12-29T11:30:00+00:00",
+        slug_url="frieren",
+        volume="",
+        number="",
+        branch_id="",
+        media_kind="anime",
+        custom_url="/anime/frieren#anime-comments",
+    )
+    older_ranobe = RecentComment(
+        id=10,
+        body_excerpt="Nice chapter",
+        created_at="2026-12-29T09:00:00+00:00",
+        slug_url="1--novel",
+        volume="1",
+        number="2",
+        branch_id="",
+    )
+    users_mock = AsyncMock(return_value=full_friends)
+    ranobe_mock = AsyncMock(return_value={2: older_ranobe})
+    manga_mock = AsyncMock(return_value={})
+    anime_mock = AsyncMock(return_value={2: newer_anime})
+    days_mock = AsyncMock(return_value={2: {"2026-12-29": 2}, 3: {}, 4: {}})
+
+    with (
+        patch.object(activity_api, "list_friends", AsyncMock(return_value=friends)),
+        patch.object(
+            activity_api,
+            "last_chapter_read_at",
+            AsyncMock(return_value={2: now_iso, 3: now_iso, 4: now_iso}),
+        ),
+        patch.object(activity_api, "currently_active_for_users", AsyncMock(return_value={})),
+        patch.object(activity_api, "get_users_by_ids", users_mock),
+        patch.object(activity_api, "latest_comment_by_users", ranobe_mock),
+        patch.object(activity_api, "latest_manga_comment_by_users", manga_mock),
+        patch.object(activity_api, "latest_anime_comment_by_users", anime_mock),
+        patch.object(activity_api, "daily_reading_activity_for_users", days_mock),
+    ):
+        cards, more, idle, total = await activity_api._friends_activity(
+            viewer,
+            object(),  # type: ignore[arg-type]
+            today,
+            "UTC",
+        )
+
+    assert total == 3
+    assert more == []
+    assert idle == []
+    assert cards is not None and len(cards) == 3
+    assert cards[0].comment is newer_anime
+    users_mock.assert_awaited_once()
+    ranobe_mock.assert_awaited_once()
+    manga_mock.assert_awaited_once()
+    anime_mock.assert_awaited_once()
+    days_mock.assert_awaited_once()
+
+
+def test_title_endpoints_reuse_in_memory_cache_and_expose_peek_for_chapters() -> None:
+    from ranobelib.models import Cover, Label, Title
+
+    from app.services import titles as titles_svc
+
+    titles_svc.clear_title_caches()
+    sample_title = Title(
+        id=101,
+        name="Cached Novel",
+        slug="cached-novel",
+        slug_url="101--cached-novel",
+        cover=Cover(),
+        age_restriction=Label(id=0, label="16+"),
+        status=Label(id=1, label="Онгоинг"),
+    )
+    fake_lib = SimpleNamespace(
+        get_info=AsyncMock(return_value=sample_title),
+        get_table_of_contents=AsyncMock(return_value=[]),
+    )
+
+    @asynccontextmanager
+    async def _fake_open(_slug: str):
+        yield fake_lib
+
+    client = TestClient(app)
+    with patch("app.services.titles.open_client", _fake_open):
+        r_data = client.get("/titles/101--cached-novel/data")
+        r_qv = client.get("/titles/101--cached-novel/quickview")
+        r_lamp = client.get("/titles/101--cached-novel/lamp")
+
+    assert r_data.status_code == 200
+    assert r_qv.status_code == 200
+    assert r_lamp.status_code == 200
+    fake_lib.get_info.assert_awaited_once()
+    fake_lib.get_table_of_contents.assert_awaited_once()
+    peeked = titles_svc.peek_cached_title_and_toc("101--cached-novel")
+    assert peeked is not None and peeked[0] is sample_title
+
+
+def test_migration_0043_defines_wave2_performance_indexes() -> None:
+    from pathlib import Path
+
+    sql = (
+        Path(__file__).resolve().parent.parent
+        / "app"
+        / "db"
+        / "migrations"
+        / "0043_extra_perf_indexes.sql"
+    ).read_text(encoding="utf-8")
+    assert "idx_notifications_user_read_created_id" in sql
+    assert "idx_manga_library_user_last_read" in sql
+    assert "idx_comments_user_recent" in sql

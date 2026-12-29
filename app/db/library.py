@@ -68,6 +68,19 @@ async def get_entry(conn: AsyncConnection, user_id: int, slug_url: str) -> Libra
     return _row_to_entry(row) if row is not None else None
 
 
+async def get_entries_by_slugs(
+    conn: AsyncConnection, user_id: int, slug_urls: list[str]
+) -> dict[str, LibraryEntry]:
+    """Batch load library entries by slug_url for one user."""
+    if not slug_urls:
+        return {}
+    cursor = await conn.execute(
+        "SELECT * FROM library_entries WHERE user_id = %s AND slug_url = ANY(%s)",
+        (user_id, slug_urls),
+    )
+    return {row["slug_url"]: _row_to_entry(row) for row in await cursor.fetchall()}
+
+
 async def list_entries(conn: AsyncConnection, user_id: int) -> list[LibraryEntry]:
     """Most recently read first, falling back to most recently added for titles that
     haven't been opened yet."""
@@ -193,6 +206,45 @@ async def record_progress(
             slug_url,
         ),
     )
+
+
+async def record_chapter_open(
+    conn: AsyncConnection,
+    user_id: int,
+    slug_url: str,
+    volume: str,
+    number: str,
+) -> tuple[int | None, int | None]:
+    """Atomically ensure library membership, update last-read chapter, and return any
+    preserved paragraph position for this exact chapter.
+
+    Single-statement replacement for ``add_entry() + record_progress() + get_entry()``
+    (4 SQL queries -> 1) on chapter open.
+    """
+    now = datetime.now(UTC).isoformat()
+    cursor = await conn.execute(
+        "INSERT INTO library_entries "
+        "(user_id, slug_url, added_at, last_read_volume, last_read_number, last_read_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (user_id, slug_url) DO UPDATE SET "
+        "last_read_volume = EXCLUDED.last_read_volume, "
+        "last_read_number = EXCLUDED.last_read_number, "
+        "last_read_at = EXCLUDED.last_read_at, "
+        "last_read_paragraph = CASE "
+        "  WHEN library_entries.last_read_volume = EXCLUDED.last_read_volume "
+        "   AND library_entries.last_read_number = EXCLUDED.last_read_number "
+        "  THEN library_entries.last_read_paragraph END, "
+        "last_read_paragraph_total = CASE "
+        "  WHEN library_entries.last_read_volume = EXCLUDED.last_read_volume "
+        "   AND library_entries.last_read_number = EXCLUDED.last_read_number "
+        "  THEN library_entries.last_read_paragraph_total END "
+        "RETURNING last_read_paragraph, last_read_paragraph_total",
+        (user_id, slug_url, now, volume, number, now),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return None, None
+    return row["last_read_paragraph"], row["last_read_paragraph_total"]
 
 
 async def record_position_tick(

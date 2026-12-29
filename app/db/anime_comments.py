@@ -225,6 +225,43 @@ async def list_recent_anime_comments_by_user(
     return out
 
 
+async def latest_anime_comment_by_users(
+    conn: AsyncConnection, user_ids: list[int]
+) -> dict[int, RecentComment]:
+    """Batch version of ``list_recent_anime_comments_by_user(..., limit=1)``."""
+    if not user_ids:
+        return {}
+    cursor = await conn.execute(
+        "SELECT DISTINCT ON (user_id) user_id, id, body, created_at, release_alias, episode_id "
+        "FROM anime_comments "
+        "WHERE user_id = ANY(%s) AND is_deleted = FALSE AND hidden_at IS NULL AND body <> '' "
+        "ORDER BY user_id, created_at DESC, id DESC",
+        (user_ids,),
+    )
+    rows = await cursor.fetchall()
+    out: dict[int, RecentComment] = {}
+    for row in rows:
+        alias_q = quote(row["release_alias"], safe="")
+        ep_id = (row["episode_id"] or "").strip()
+        href = (
+            f"/anime/{alias_q}?episode={quote(ep_id, safe='')}#anime-comments"
+            if ep_id
+            else f"/anime/{alias_q}#anime-comments"
+        )
+        out[int(row["user_id"])] = RecentComment(
+            id=row["id"],
+            body_excerpt=_feed_excerpt(row["body"]),
+            created_at=row["created_at"],
+            slug_url=row["release_alias"],
+            volume="",
+            number="",
+            branch_id="",
+            media_kind="anime",
+            custom_url=href,
+        )
+    return out
+
+
 async def edit_anime_comment(
     conn: AsyncConnection,
     *,

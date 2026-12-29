@@ -24,8 +24,8 @@ from app.db.activity import (
     VALID_MEDIA_KINDS,
     ChapterReadEvent,
     TitleDay,
-    daily_active_seconds,
-    daily_reading_activity,
+    daily_reading_activity_for_users,
+    daily_reading_and_active_seconds,
     daily_title_activity,
     hourly_reading_seconds,
     last_chapter_read_at,
@@ -36,8 +36,8 @@ from app.db.activity import (
     site_top_titles,
     total_active_seconds_today,
 )
-from app.db.anime_comments import list_recent_anime_comments_by_user
-from app.db.comments import RecentComment, list_recent_comments_by_user
+from app.db.anime_comments import latest_anime_comment_by_users
+from app.db.comments import RecentComment, latest_comment_by_users
 from app.db.connection import connection, get_connection
 from app.db.downloads import (
     DownloadHistoryEntry,
@@ -45,8 +45,8 @@ from app.db.downloads import (
     list_download_history_today,
 )
 from app.db.friendships import FriendEntry, FriendUser, list_friends
-from app.db.manga_comments import list_recent_manga_comments_by_user
-from app.db.users import User, get_user_by_id
+from app.db.manga_comments import latest_manga_comment_by_users
+from app.db.users import User, get_users_by_ids
 from app.jobs.models import DownloadJob
 from app.jobs.store import list_active_jobs_for_user
 from app.queued_events import EVENT_ID_PATTERN, MAX_EVENT_AGE_MS, occurred_at
@@ -466,8 +466,9 @@ async def build_activity_overview(
         titles.remember(item.slug_url, item.name, item.cover_url, media_kind=item.media_kind)
 
     # An active day has a chapter/episode opened or active time logged across all formats.
-    chapters_by_day = await daily_reading_activity(conn, user.id, tz=tz)
-    seconds_by_day = await daily_active_seconds(conn, user.id, tz=tz)
+    chapters_by_day, seconds_by_day = await daily_reading_and_active_seconds(
+        conn, user.id, tz=tz
+    )
     reading_days = {d for d, n in chapters_by_day.items() if n > 0} | {
         d for d, n in seconds_by_day.items() if n > 0
     }
@@ -860,27 +861,43 @@ async def _friends_activity(
     ]
     idle = [entry for entry in friends if entry not in active]
     shown = active[:_FRIENDS_LIMIT]
-    reading_by_user = await currently_active_for_users([entry.user.id for entry in shown], conn)
+    shown_ids = [entry.user.id for entry in shown]
+    reading_by_user = await currently_active_for_users(shown_ids, conn)
     comment_since = day_start_utc(today - timedelta(days=_FRIEND_COMMENT_DAYS - 1), tz)
+
+    # Batch user profiles, latest comments across all 3 formats, and daily reading activity
+    # (5 SQL queries total instead of 5 × len(shown) = 25 sequential queries).
+    friends_by_id = await get_users_by_ids(conn, shown_ids)
+    ranobe_comments = await latest_comment_by_users(conn, shown_ids)
+    try:
+        manga_comments = await latest_manga_comment_by_users(conn, shown_ids)
+        anime_comments = await latest_anime_comment_by_users(conn, shown_ids)
+    except (PsycopgError, AttributeError):
+        manga_comments = {}
+        anime_comments = {}
+    friend_tzs = {
+        uid: user_timezone(friends_by_id[uid].timezone if uid in friends_by_id else None)
+        for uid in shown_ids
+    }
+    friend_days = await daily_reading_activity_for_users(conn, friend_tzs)
+
     cards = []
     for entry in shown:
-        friend = await get_user_by_id(conn, entry.user.id)
-        friend_tz = user_timezone(friend.timezone if friend else None)
-        reading = reading_by_user.get(entry.user.id)
+        uid = entry.user.id
+        friend = friends_by_id.get(uid)
+        friend_tz = friend_tzs[uid]
+        reading = reading_by_user.get(uid)
         if friend is not None and not friend.show_currently_reading:
             reading = None
-        comments = list(await list_recent_comments_by_user(conn, entry.user.id, limit=1))
-        try:
-            comments.extend(await list_recent_manga_comments_by_user(conn, entry.user.id, limit=1))
-            comments.extend(await list_recent_anime_comments_by_user(conn, entry.user.id, limit=1))
-        except (PsycopgError, AttributeError):
-            pass
+        comments: list[RecentComment] = []
+        for by_user in (ranobe_comments, manga_comments, anime_comments):
+            comment = by_user.get(uid)
+            if comment is not None:
+                comments.append(comment)
         recent = [c for c in comments if _parse_utc(c.created_at).isoformat() >= comment_since]
         recent.sort(key=lambda c: _parse_utc(c.created_at).isoformat(), reverse=True)
-        streak = reading_streak_days(
-            await daily_reading_activity(conn, entry.user.id, tz=friend_tz), friend_tz
-        )
-        at = last_read.get(entry.user.id)
+        streak = reading_streak_days(friend_days.get(uid, {}), friend_tz)
+        at = last_read.get(uid)
         cards.append(
             FriendActivity(
                 user=entry.user,
@@ -928,6 +945,7 @@ async def _popular(
     since = day_start_utc(today - timedelta(days=_POPULAR_DAYS - 1), tz)
     rows = await site_top_titles(conn, since, _POPULAR_LIMIT)
     if len(rows) >= _POPULAR_MIN_SITE:
+        await titles.preload((row.media_kind, row.slug_url) for row in rows)
         top = rows[0].readers or 1
         items = []
         for rank, row in enumerate(rows, start=1):

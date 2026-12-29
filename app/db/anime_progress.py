@@ -166,36 +166,37 @@ class AnimeReleaseProgressSummary:
 async def list_user_anime_progress_summaries(
     conn: AsyncConnection, user_id: int
 ) -> dict[str, AnimeReleaseProgressSummary]:
-    """Aggregate watch progress per release for a user (latest touched episode + watched count)."""
+    """Aggregate watch progress per release in PostgreSQL (latest episode + watched count)."""
     cursor = await conn.execute(
         "SELECT release_alias, episode_id, episode_ordinal, position_seconds, "
-        "duration_seconds, is_watched, updated_at "
-        "FROM anime_watch_progress "
-        "WHERE user_id = %s "
-        "ORDER BY updated_at DESC",
+        "duration_seconds, is_watched, updated_at, watched_episodes "
+        "FROM ("
+        "  SELECT release_alias, episode_id, episode_ordinal, position_seconds, "
+        "         duration_seconds, is_watched, updated_at, "
+        "         COUNT(*) FILTER (WHERE is_watched) "
+        "           OVER (PARTITION BY release_alias) AS watched_episodes, "
+        "         ROW_NUMBER() "
+        "           OVER (PARTITION BY release_alias ORDER BY updated_at DESC, episode_id DESC) "
+        "           AS rn "
+        "  FROM anime_watch_progress "
+        "  WHERE user_id = %s"
+        ") sub "
+        "WHERE rn = 1",
         (user_id,),
     )
     rows = await cursor.fetchall()
-    latest: dict[str, dict[str, Any]] = {}
-    watched_counts: dict[str, int] = {}
-    for row in rows:
-        alias = row["release_alias"]
-        if alias not in latest:
-            latest[alias] = row
-        if row["is_watched"]:
-            watched_counts[alias] = watched_counts.get(alias, 0) + 1
     return {
-        alias: AnimeReleaseProgressSummary(
-            release_alias=alias,
+        row["release_alias"]: AnimeReleaseProgressSummary(
+            release_alias=row["release_alias"],
             last_episode_id=row["episode_id"],
             last_episode_ordinal=row["episode_ordinal"],
             last_position_seconds=row["position_seconds"],
             last_duration_seconds=row["duration_seconds"],
             last_is_watched=bool(row["is_watched"]),
             last_updated_at=row["updated_at"],
-            watched_episodes=watched_counts.get(alias, 0),
+            watched_episodes=int(row["watched_episodes"]),
         )
-        for alias, row in latest.items()
+        for row in rows
     }
 
 

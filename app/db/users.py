@@ -363,6 +363,18 @@ async def get_user_by_id(conn: AsyncConnection, user_id: int) -> User | None:
     return _row_to_user(row) if row is not None else None
 
 
+async def get_users_by_ids(conn: AsyncConnection, user_ids: list[int]) -> dict[int, User]:
+    """Batch load users by id (eliminates N+1 lookups in friend feeds)."""
+    if not user_ids:
+        return {}
+    cursor = await conn.execute(
+        f"SELECT {_USER_COLUMNS} FROM users WHERE id = ANY(%s)",
+        (user_ids,),
+    )
+    rows = await cursor.fetchall()
+    return {int(row["id"]): _row_to_user(row) for row in rows}
+
+
 _USER_WITH_BAN_COLUMNS = (
     "u.id, u.email, u.password_hash, u.created_at, u.nickname, u.bio, u.avatar_path, "
     "u.show_currently_reading, u.show_library, "

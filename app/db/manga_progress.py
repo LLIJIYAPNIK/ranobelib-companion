@@ -161,6 +161,22 @@ async def list_read_chapters(
     return {(row["volume"], row["number"]) for row in await cursor.fetchall()}
 
 
+async def count_read_chapters_by_slug(
+    conn: AsyncConnection, user_id: int, slug_urls: list[str]
+) -> dict[str, int]:
+    """Batch count of read chapters per manga slug (eliminates N+1 in library/profile)."""
+    if not slug_urls:
+        return {}
+    cursor = await conn.execute(
+        "SELECT slug_url, COUNT(*) AS read_count "
+        "FROM manga_read_chapters "
+        "WHERE user_id = %s AND slug_url = ANY(%s) "
+        "GROUP BY slug_url",
+        (user_id, slug_urls),
+    )
+    return {row["slug_url"]: int(row["read_count"]) for row in await cursor.fetchall()}
+
+
 def _row_to_entry(row: dict[str, Any]) -> MangaLibraryEntry:
     return MangaLibraryEntry(
         user_id=row["user_id"],

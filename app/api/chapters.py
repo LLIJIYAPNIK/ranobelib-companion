@@ -1,5 +1,6 @@
 """Online chapter reading."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -31,7 +32,7 @@ from app.db.comments import (
     list_comments_for_paragraph,
 )
 from app.db.connection import connection, get_connection
-from app.db.library import add_entry, get_entry, record_progress
+from app.db.library import record_chapter_open
 from app.db.notifications import notify_comment_reaction
 from app.db.reactions import (
     ALLOWED_EMOJI,
@@ -44,7 +45,9 @@ from app.db.users import User
 from app.markdown_render import render_comment_body
 from app.reading_progress import reading_progress_percent
 from app.services.client import open_client
+from app.services.client import open_client as _default_open_client
 from app.services.exports import available_export_formats
+from app.services.titles import peek_cached_title_and_toc
 from app.templating import templates
 
 router = APIRouter(prefix="/titles/{slug_url}/chapters")
@@ -59,30 +62,30 @@ async def read_chapter(
     current_user: Annotated[User | None, Depends(get_current_user)],
     branch_id: int | None = Query(default=None),
 ) -> HTMLResponse:
+    cached_pair = (
+        peek_cached_title_and_toc(slug_url) if open_client is _default_open_client else None
+    )
     async with open_client(slug_url) as lib:
-        chapter, volumes, title = await load_reader_chapter(lib, volume, number, branch_id)
+        if cached_pair is not None:
+            cached_title, volumes = cached_pair
+            chapter = await lib.get_chapter(volume, number, branch_id=branch_id)
+            position = _chapter_position(volumes, str(volume), number)
+            is_last = position is not None and position[0] == position[1] - 1
+            title = cached_title if is_last else None
+        else:
+            chapter, volumes, title = await load_reader_chapter(lib, volume, number, branch_id)
     saved_paragraph: int | None = None
     saved_paragraph_total: int | None = None
     if current_user is not None:
-        # PR 35: opening any chapter adds the title to the library if it isn't there
-        # yet, same as clicking "Добавить в библиотеку" - add_entry() is idempotent
-        # (INSERT OR IGNORE), so repeat opens don't duplicate the entry or touch its
-        # added_at (see app/db/library.py). conn is checked out here, not taken as a
-        # Depends(get_connection) parameter, so an anonymous request - this whole branch
-        # - never checks a connection out of the pool at all (see get_current_user()'s
-        # own docstring for the same reasoning).
+        # PR 35 + Wave 2: single UPSERT atomically ensures library membership, updates
+        # last_read_*, and returns any preserved paragraph position for this chapter.
+        # conn is checked out here (not via Depends(get_connection)) so anonymous opens
+        # never touch the pool.
         async with connection() as conn:
-            await add_entry(conn, current_user.id, slug_url)
-            await record_progress(conn, current_user.id, slug_url, str(volume), number)
-            # Wave 35: the paragraph saved for this chapter, possibly from another
-            # device - record_progress() just kept it only if it belongs to this very
-            # chapter, so whatever is left here is this chapter's. The reader scripts
-            # compare it with their own localStorage entry and keep the further one.
-            entry = await get_entry(conn, current_user.id, slug_url)
-            if entry is not None:
-                saved_paragraph = entry.last_read_paragraph
-                saved_paragraph_total = entry.last_read_paragraph_total
-            # Unlike record_progress, this always writes - it's an activity feed entry,
+            saved_paragraph, saved_paragraph_total = await record_chapter_open(
+                conn, current_user.id, slug_url, str(volume), number
+            )
+            # Unlike record_chapter_open, this always writes - it's an activity feed entry,
             # not a library-membership check (see app/db/activity.py).
             await record_chapter_read(conn, current_user.id, slug_url, str(volume), number)
     return templates.TemplateResponse(
@@ -102,8 +105,10 @@ async def load_reader_chapter(
 ) -> tuple[Chapter, list[Volume], Title | None]:
     """What chapter.html needs from the SDK - shared with the offline copy (PR 331,
     app/api/offline.py), so both render the same page."""
-    chapter = await lib.get_chapter(volume, number, branch_id=branch_id)
-    volumes = await lib.get_table_of_contents()
+    chapter, volumes = await asyncio.gather(
+        lib.get_chapter(volume, number, branch_id=branch_id),
+        lib.get_table_of_contents(),
+    )
     # PR 253/254: the end-of-chapter card names what comes next - the next chapter, or,
     # after the title's last chapter, the title itself («Тайтл прочитан»). Only that last
     # case needs get_info(), so every other chapter keeps its two calls.

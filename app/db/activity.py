@@ -217,6 +217,67 @@ async def daily_active_seconds(
     return {row["day"]: row["total"] for row in rows}
 
 
+async def daily_reading_and_active_seconds(
+    conn: AsyncConnection,
+    user_id: int,
+    weeks: int = 52,
+    tz: str = DEFAULT_TIMEZONE,
+    *,
+    media_kind: str | None = None,
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Single-scan equivalent of ``daily_reading_activity`` + ``daily_active_seconds``."""
+    extra_sql, extra_params = _media_filter(media_kind)
+    cursor = await conn.execute(
+        f"SELECT {LOCAL_DAY_SQL} AS day, "
+        f"COUNT(*) FILTER (WHERE kind IN {_UNIT_KINDS_SQL}) AS chapters, "
+        "COALESCE(SUM(seconds) FILTER (WHERE kind = 'heartbeat'), 0) AS seconds "
+        "FROM activity_events "
+        "WHERE user_id = %s "
+        "AND kind IN ('chapter_read', 'episode_watch', 'heartbeat') "
+        f"AND created_at >= %s{extra_sql} "
+        "GROUP BY day",
+        (tz, user_id, _window_start(weeks, tz), *extra_params),
+    )
+    chapters_by_day: dict[str, int] = {}
+    seconds_by_day: dict[str, int] = {}
+    for row in await cursor.fetchall():
+        day = row["day"]
+        if row["chapters"]:
+            chapters_by_day[day] = int(row["chapters"])
+        if row["seconds"]:
+            seconds_by_day[day] = int(row["seconds"])
+    return chapters_by_day, seconds_by_day
+
+
+async def daily_reading_activity_for_users(
+    conn: AsyncConnection,
+    user_tzs: dict[int, str],
+    weeks: int = 52,
+) -> dict[int, dict[str, int]]:
+    """Batch version of ``daily_reading_activity()`` across multiple users (each in their tz)."""
+    if not user_tzs:
+        return {}
+    uids = list(user_tzs.keys())
+    tzs = [user_tzs[uid] for uid in uids]
+    starts = [_window_start(weeks, tz) for tz in tzs]
+    cursor = await conn.execute(
+        "SELECT u.user_id, "
+        "to_char((e.created_at::timestamptz AT TIME ZONE u.tz), 'YYYY-MM-DD') AS day, "
+        "COUNT(*) AS n "
+        "FROM UNNEST(%s::int[], %s::text[], %s::text[]) AS u(user_id, tz, since) "
+        "JOIN activity_events e "
+        "  ON e.user_id = u.user_id "
+        f" AND e.kind IN {_UNIT_KINDS_SQL} "
+        " AND e.created_at >= u.since "
+        "GROUP BY u.user_id, day",
+        (uids, tzs, starts),
+    )
+    out: dict[int, dict[str, int]] = {uid: {} for uid in uids}
+    for row in await cursor.fetchall():
+        out[int(row["user_id"])][row["day"]] = int(row["n"])
+    return out
+
+
 async def active_seconds_by_media_kind(
     conn: AsyncConnection,
     user_id: int,
