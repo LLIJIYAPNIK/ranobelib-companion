@@ -1,5 +1,6 @@
 """GET /settings/* — settings pages, split into left-nav tabs (PR 89)."""
 
+import asyncio
 from typing import Annotated
 
 import psycopg
@@ -251,14 +252,14 @@ async def update_password(
     new_password_confirm: str = Form(...),
 ) -> HTMLResponse:
     error: str | None = None
-    if not verify_password(current_password, user.password_hash):
+    if not await asyncio.to_thread(verify_password, current_password, user.password_hash):
         error = "Неверный текущий пароль"
     elif new_password != new_password_confirm:
         error = "Пароли не совпадают"
     else:
         try:
             validate_password_strength(new_password, user.email)
-            new_password_hash = hash_password(new_password)
+            new_password_hash = await asyncio.to_thread(hash_password, new_password)
         except PasswordTooWeakError:
             error = "Пароль слишком простой или короткий (минимум 8 символов)"
         except PasswordTooLongError:

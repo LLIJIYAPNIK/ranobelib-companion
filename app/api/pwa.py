@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from app.config import get_settings
 from app.static_assets import NO_CACHE, STATIC_DIR, asset_hash
 from app.templating import templates
 
@@ -27,6 +29,15 @@ THEME_COLOR = "#0c0c12"  # --wn-canvas in app.css
 SERVICE_WORKER_SOURCE = Path(__file__).parents[1] / "pwa" / "service-worker.js"
 OFFLINE_URL = "/offline"
 OFFLINE_TEMPLATE = Path(__file__).parents[1] / "templates" / "offline.html"
+
+_sw_cache_key: tuple[object, ...] | None = None
+_sw_cache_value: tuple[str, str] | None = None
+
+
+def clear_service_worker_cache() -> None:
+    global _sw_cache_key, _sw_cache_value
+    _sw_cache_key = None
+    _sw_cache_value = None
 
 
 def _static(path: str) -> str:
@@ -112,14 +123,63 @@ def precache_urls() -> list[str]:
     return [OFFLINE_URL, *(_static(path) for path in paths)]
 
 
+def _rendered_service_worker() -> tuple[str, str]:
+    """Build and cache ``(version, body)`` for ``/service-worker.js``.
+
+    In production the rendered script is cached for the lifetime of the worker process
+    (zero disk reads/globbing on subsequent browser update checks). In development/tests
+    it is keyed on file mtimes and the current ``precache_urls()`` list so edits and
+    monkeypatches take effect immediately without rebuilding unchanged responses.
+    """
+    global _sw_cache_key, _sw_cache_value
+    if get_settings().is_production and _sw_cache_value is not None:
+        return _sw_cache_value
+
+    precache = precache_urls()
+    cache_key: tuple[object, ...] = (
+        str(SERVICE_WORKER_SOURCE),
+        os.stat(SERVICE_WORKER_SOURCE).st_mtime_ns,
+        str(OFFLINE_TEMPLATE),
+        os.stat(OFFLINE_TEMPLATE).st_mtime_ns,
+        tuple(precache),
+    )
+    if _sw_cache_key == cache_key and _sw_cache_value is not None:
+        return _sw_cache_value
+
+    sw_bytes = SERVICE_WORKER_SOURCE.read_bytes()
+    digest = hashlib.sha256(sw_bytes)
+    digest.update(OFFLINE_TEMPLATE.read_bytes())
+    digest.update("\n".join(precache).encode())
+    version = digest.hexdigest()[:10]
+    config = json.dumps(
+        {
+            "version": version,
+            "precache": precache,
+            "offline": OFFLINE_URL,
+            "syncQueue": _static("js/sync-queue.js"),
+        },
+        ensure_ascii=False,
+    )
+    body = f"self.SW_CONFIG = {config};\n" + sw_bytes.decode("utf-8")
+    _sw_cache_key = cache_key
+    _sw_cache_value = (version, body)
+    return _sw_cache_value
+
+
 @router.get("/service-worker.js", include_in_schema=False)
-async def service_worker() -> Response:
+async def service_worker(request: Request) -> Response:
     """From the site root rather than /static, so its scope can be "/" (a worker only
     controls pages under its own path). ``no-cache``: the browser checks it for updates
     on every navigation anyway, but an HTTP-cached copy must never delay a new version."""
-    config = json.dumps(service_worker_config(), ensure_ascii=False)
-    body = f"self.SW_CONFIG = {config};\n" + SERVICE_WORKER_SOURCE.read_text(encoding="utf-8")
-    return Response(body, media_type="text/javascript", headers={"Cache-Control": NO_CACHE})
+    version, body = _rendered_service_worker()
+    etag = f'"{version}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"Cache-Control": NO_CACHE, "ETag": etag})
+    return Response(
+        body,
+        media_type="text/javascript",
+        headers={"Cache-Control": NO_CACHE, "ETag": etag},
+    )
 
 
 @router.get(OFFLINE_URL, include_in_schema=False, response_class=HTMLResponse)

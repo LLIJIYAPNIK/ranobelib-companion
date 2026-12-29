@@ -4,6 +4,7 @@ nickname field - before that, email was the only identity string available)."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 from fastapi import UploadFile
@@ -91,6 +92,10 @@ async def save_avatar(upload: UploadFile, user_id: int) -> str:
     if not _looks_like(contents, extension):
         raise AvatarUploadError("Файл повреждён или не является изображением этого типа")
 
+    return await asyncio.to_thread(_write_avatar_file, user_id, extension, contents)
+
+
+def _write_avatar_file(user_id: int, extension: str, contents: bytes) -> str:
     avatar_dir = get_settings().avatar_dir
     avatar_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{user_id}{extension}"

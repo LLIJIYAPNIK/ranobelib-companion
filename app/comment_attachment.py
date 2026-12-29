@@ -20,6 +20,7 @@ to back into here without an explicit ask.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 
@@ -72,15 +73,15 @@ async def save_comment_attachment(upload: UploadFile) -> tuple[str, str]:
         return dest_filename, "gif"
 
     if looks_like_jpeg(contents):
-        return _save_raw(contents, ".jpg", "image")
+        return await asyncio.to_thread(_save_raw, contents, ".jpg", "image")
     if looks_like_png(contents):
-        return _save_raw(contents, ".png", "image")
+        return await asyncio.to_thread(_save_raw, contents, ".png", "image")
     if looks_like_webp(contents):
-        return _save_raw(contents, ".webp", "image")
+        return await asyncio.to_thread(_save_raw, contents, ".webp", "image")
     if _looks_like_mp4(contents):
-        return _save_raw(contents, ".mp4", "video")
+        return await asyncio.to_thread(_save_raw, contents, ".mp4", "video")
     if _looks_like_webm(contents):
-        return _save_raw(contents, ".webm", "video")
+        return await asyncio.to_thread(_save_raw, contents, ".webm", "video")
 
     raise CommentAttachmentError(
         "Поддерживаются только изображения (JPG, PNG, WEBP, GIF) и видео (MP4, WEBM)"
