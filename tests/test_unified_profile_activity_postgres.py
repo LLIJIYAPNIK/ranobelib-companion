@@ -361,7 +361,12 @@ async def test_profile_unifies_stats_hero_calendar_library_and_friends(
 
         async with connection() as conn:
             await update_privacy_settings(
-                conn, alice_id, show_currently_reading=False, show_library=False
+                conn,
+                alice_id,
+                show_currently_reading=False,
+                show_library=False,
+                show_friends=True,
+                show_friends_activity_home=True,
             )
         hidden = client.get(f"/profile/{alice_id}")
         assert "Смотрит сейчас" not in hidden.text

@@ -97,10 +97,7 @@
             {% if month.episodes %}<span>{{ episodes_word(month.episodes) }}</span>{% endif %}
             {% if month.time_label %}<span>{{ month.time_label }}</span>{% endif %}
           </p>
-          <p class="ac-dayread__span hm-num">
-            {{ month.reading_days }} {{ plural(month.reading_days, "день", "дня", "дней") }}
-            {% if month.episodes and not month.chapters %}с просмотром{% elif month.episodes %}с активностью{% else %}с чтением{% endif %}
-          </p>
+          <p class="ac-dayread__span hm-num">{{ month.reading_days }} {{ plural(month.reading_days, "день", "дня", "дней") }} {% if month.episodes and not month.chapters %}с просмотром{% elif month.episodes %}с активностью{% else %}с чтением{% endif %}</p>
           <p class="ac-dayread__hint">Выберите день в календаре — покажем, что читали и смотрели в этот день</p>
           {% else %}
           <p class="ac-dayread__none">
