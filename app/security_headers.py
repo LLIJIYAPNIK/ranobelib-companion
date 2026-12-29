@@ -52,11 +52,11 @@ expires.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from functools import lru_cache
 
 from fastapi import FastAPI
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import get_settings
 from app.services.anime_client import anime_site_origin
@@ -70,7 +70,8 @@ _DEFAULT_ANIME_IMG_HOSTS = (
 _ANIME_HLS_HOSTS = ("https://*.libria.fun",)
 
 
-def _build_content_security_policy(*, allow_anime_hls: bool = False) -> str:
+@lru_cache(maxsize=16)
+def _cached_csp(configured_origin: str, allow_anime_hls: bool) -> str:
     img_hosts = [
         "'self'",
         "blob:",
@@ -81,7 +82,6 @@ def _build_content_security_policy(*, allow_anime_hls: bool = False) -> str:
         "https://mangalib.me",
         *_DEFAULT_ANIME_IMG_HOSTS,
     ]
-    configured_origin = anime_site_origin()
     if configured_origin not in img_hosts:
         img_hosts.append(configured_origin)
     directives = [
@@ -111,31 +111,47 @@ def _build_content_security_policy(*, allow_anime_hls: bool = False) -> str:
     return "; ".join(directives)
 
 
+def _build_content_security_policy(*, allow_anime_hls: bool = False) -> str:
+    return _cached_csp(anime_site_origin(), allow_anime_hls)
+
+
 _SERVICE_WORKER_PATH = "/service-worker.js"
 _SERVICE_WORKER_EXTRA = "; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com"
 
 _HSTS_VALUE = "max-age=63072000; includeSubDomains"
 
 
-def install_security_headers(app: FastAPI) -> None:
-    """Registers the middleware that stamps every response with the headers above."""
+class _SecurityHeadersMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-    @app.middleware("http")
-    async def security_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["X-Frame-Options"] = "DENY"
-        path = request.url.path
-        if path == _SERVICE_WORKER_PATH:
-            csp = _build_content_security_policy() + _SERVICE_WORKER_EXTRA
-        elif path == "/anime" or path.startswith("/anime/"):
-            csp = _build_content_security_policy(allow_anime_hls=True)
-        else:
-            csp = _build_content_security_policy()
-        response.headers["Content-Security-Policy"] = csp
-        if get_settings().is_production:
-            response.headers["Strict-Transport-Security"] = _HSTS_VALUE
-        return response
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                headers["X-Frame-Options"] = "DENY"
+                if path == _SERVICE_WORKER_PATH:
+                    csp = _build_content_security_policy() + _SERVICE_WORKER_EXTRA
+                elif path == "/anime" or path.startswith("/anime/"):
+                    csp = _build_content_security_policy(allow_anime_hls=True)
+                else:
+                    csp = _build_content_security_policy()
+                headers["Content-Security-Policy"] = csp
+                if get_settings().is_production:
+                    headers["Strict-Transport-Security"] = _HSTS_VALUE
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+def install_security_headers(app: FastAPI) -> None:
+    """Registers the pure ASGI middleware that stamps every response with security headers."""
+    app.add_middleware(_SecurityHeadersMiddleware)

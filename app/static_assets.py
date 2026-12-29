@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from fastapi import FastAPI
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
-from starlette.types import Scope
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import get_settings
 
@@ -69,6 +69,28 @@ class VersionedStaticFiles(StaticFiles):
         return response
 
 
+class _CachePolicyMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path", "").startswith("/static/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_cache_policy(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if "cache-control" not in headers:
+                    if scope.get("session"):
+                        headers["Cache-Control"] = PRIVATE_NO_CACHE
+                    elif headers.get("content-type", "").startswith("text/html"):
+                        headers["Cache-Control"] = NO_CACHE
+            await send(message)
+
+        await self.app(scope, receive, send_with_cache_policy)
+
+
 def install_cache_policy(app: FastAPI) -> None:
     """The default ``Cache-Control`` for responses that don't set their own (PR 317), and
     since PR 333 the privacy half of it:
@@ -84,16 +106,4 @@ def install_cache_policy(app: FastAPI) -> None:
     same for everyone (the offline copies and manifest rendered as nobody's, the worker,
     the image proxy). /static keeps its own rules above.
     The service worker never stores pages or JSON at all (app/pwa/service-worker.js)."""
-
-    @app.middleware("http")
-    async def _cache_policy(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        if request.url.path.startswith("/static/") or "cache-control" in response.headers:
-            return response
-        if request.scope.get("session"):
-            response.headers["Cache-Control"] = PRIVATE_NO_CACHE
-        elif response.headers.get("content-type", "").startswith("text/html"):
-            response.headers["Cache-Control"] = NO_CACHE
-        return response
+    app.add_middleware(_CachePolicyMiddleware)

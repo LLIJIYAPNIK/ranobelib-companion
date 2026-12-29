@@ -14,12 +14,14 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_SAMPLES = 10_000
 SKIPPED_PREFIXES = ("/static/", "/avatars/", "/comment-attachments/")
@@ -95,31 +97,46 @@ def _format_server_timing(total_ms: float, timings: _RequestTimings) -> str:
     return ", ".join(parts)
 
 
+class _RequestMetricsMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path", "").startswith(SKIPPED_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+
+        timings = _RequestTimings()
+        token = _timings_var.set(timings)
+        started = time.perf_counter()
+        recorded = False
+
+        async def send_with_metrics(message: Message) -> None:
+            nonlocal recorded
+            if message["type"] == "http.response.start" and not recorded:
+                total_ms = (time.perf_counter() - started) * 1000
+                record(total_ms, int(message["status"]))
+                recorded = True
+                headers = MutableHeaders(scope=message)
+                headers["Server-Timing"] = _format_server_timing(total_ms, timings)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_metrics)
+        except Exception:
+            if not recorded:
+                record((time.perf_counter() - started) * 1000, 500)
+                recorded = True
+            raise
+        finally:
+            _timings_var.reset(token)
+
+
 def install_request_metrics(app: FastAPI) -> None:
     """Registered last in app.main, so it's the outermost of the app's middlewares and
     times the whole request. An exception escaping the app counts as a 500 - that's what
     the client gets from Starlette's error handler."""
-
-    @app.middleware("http")
-    async def _request_metrics(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        if request.url.path.startswith(SKIPPED_PREFIXES):
-            return await call_next(request)
-        timings = _RequestTimings()
-        token = _timings_var.set(timings)
-        started = time.perf_counter()
-        try:
-            response = await call_next(request)
-        except Exception:
-            record((time.perf_counter() - started) * 1000, 500)
-            raise
-        finally:
-            _timings_var.reset(token)
-        total_ms = (time.perf_counter() - started) * 1000
-        record(total_ms, response.status_code)
-        response.headers["Server-Timing"] = _format_server_timing(total_ms, timings)
-        return response
+    app.add_middleware(_RequestMetricsMiddleware)
 
 
 def percentile(sorted_ms: list[float], share: float) -> float | None:
