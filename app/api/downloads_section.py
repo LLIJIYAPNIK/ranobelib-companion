@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from mangalib import MangaLibError
 from psycopg import AsyncConnection
 
 from app.auth.dependencies import get_current_user, require_current_user
@@ -24,6 +28,14 @@ from app.db.downloads import (
 from app.db.library import list_entries
 from app.db.users import User
 from app.jobs.eta import estimate_remaining_seconds
+from app.jobs.manga_export import (
+    MangaExportJob,
+    estimate_manga_eta_seconds,
+    get_manga_queue_position,
+    list_active_manga_jobs_for_user,
+    list_ready_manga_jobs_for_user,
+    ready_manga_file_url,
+)
 from app.jobs.models import DownloadJob
 from app.jobs.store import (
     list_active_jobs_for_user,
@@ -32,6 +44,8 @@ from app.jobs.store import (
     sweep_expired_result_files,
 )
 from app.services.exports import available_export_formats
+from app.services.manga import cover_url as manga_cover_url
+from app.services.manga import get_manga_info
 from app.services.titles import TitleSummary, title_summaries
 from app.templating import templates
 from app.timezones import local_today, user_timezone
@@ -79,6 +93,23 @@ class TranslationVariant:
     chapters: int
 
 
+async def manga_title_summaries(slugs: set[str]) -> dict[str, TitleSummary]:
+    """Resolve display names and covers for manga slugs on /downloads, degrading cleanly."""
+    if not slugs:
+        return {}
+
+    async def _one(slug: str) -> tuple[str, TitleSummary] | None:
+        try:
+            title = await get_manga_info(slug)
+        except (MangaLibError, httpx.HTTPError):
+            return None
+        name = title.rus_name or title.name or slug
+        return slug, TitleSummary(name=name, cover_url=manga_cover_url(title))
+
+    results = await asyncio.gather(*(_one(slug) for slug in slugs))
+    return {slug: summary for item in results if item is not None for slug, summary in (item,)}
+
+
 @router.get("")
 async def show_downloads(
     request: Request,
@@ -93,14 +124,30 @@ async def show_downloads(
     route-level Depends(get_connection) parameter, so an anonymous visitor never checks
     one out of the pool at all (see get_current_user()'s own docstring for the same
     reasoning)."""
-    active_jobs = []
+    active_jobs: list[DownloadJob | MangaExportJob] = []
+    active_job_kinds: dict[str, str] = {}
+    active_job_links: dict[str, str] = {}
+    active_job_cancel_urls: dict[str, str] = {}
     history: list[DownloadHistoryEntry] = []
     ready_files: dict[int, str] = {}
     titles: dict[str, TitleSummary] = {}
+    manga_titles: dict[str, TitleSummary] = {}
     picks: list[str] = []
     tz = user_timezone(user.timezone if user is not None else None)
     if user is not None:
-        active_jobs = list_active_jobs_for_user(user.id)
+        ranobe_active = list_active_jobs_for_user(user.id)
+        manga_active = list_active_manga_jobs_for_user(user.id)
+        for job in ranobe_active:
+            active_jobs.append(job)
+            active_job_kinds[job.id] = "ranobe"
+            active_job_links[job.id] = f"/titles/{job.slug_url}/download/{job.id}"
+            active_job_cancel_urls[job.id] = f"/titles/{job.slug_url}/download/{job.id}/cancel"
+        for mjob in manga_active:
+            slug_q = quote(mjob.slug_url, safe="")
+            active_jobs.append(mjob)
+            active_job_kinds[mjob.id] = "manga"
+            active_job_links[mjob.id] = f"/manga/{slug_q}"
+            active_job_cancel_urls[mjob.id] = f"/manga/{slug_q}/download/{mjob.id}/cancel"
         async with connection() as conn:
             history = await list_download_history(conn, user.id)
             # «Скачать тайтл» offers the library's latest reads for a one-click pick.
@@ -108,30 +155,51 @@ async def show_downloads(
         ready_files = {
             entry.id: url
             for entry in history
-            if (url := ready_file_url(entry.job_id, user.id)) is not None
+            if (
+                url := (
+                    ready_manga_file_url(entry.job_id, user.id)
+                    if entry.media_kind == "manga"
+                    else ready_file_url(entry.job_id, user.id)
+                )
+            )
+            is not None
         }
         # PR 281: the title's name and cover on each history card, the running jobs and
         # the picks; a title the SDK can't resolve stays out, and its card leads with the
         # file name instead.
-        slugs = {entry.slug_url for entry in history} | {job.slug_url for job in active_jobs}
-        titles = await title_summaries(slugs | set(picks))
+        ranobe_slugs = (
+            {entry.slug_url for entry in history if entry.media_kind != "manga"}
+            | {job.slug_url for job in ranobe_active}
+            | set(picks)
+        )
+        manga_slugs = {entry.slug_url for entry in history if entry.media_kind == "manga"} | {
+            mjob.slug_url for mjob in manga_active
+        }
+        titles, manga_titles = await asyncio.gather(
+            title_summaries(ranobe_slugs),
+            manga_title_summaries(manga_slugs),
+        )
     return templates.TemplateResponse(
         request,
         "downloads.html",
         {
             "active_nav": "downloads",
             "active_jobs": active_jobs,
+            "active_job_kinds": active_job_kinds,
+            "active_job_links": active_job_links,
+            "active_job_cancel_urls": active_job_cancel_urls,
             "history": history,
             "history_groups": _group_history(history, tz),
             "history_summary": _summarize_history(history),
             "history_times": {entry.id: _local_time(entry.finished_at, tz) for entry in history},
             "ready_files": ready_files,
             "history_titles": titles,
+            "manga_titles": manga_titles,
             # A job waiting for a translation is answered right in its card.
             "translation_variants": {
                 job.id: _translation_variants(job)
                 for job in active_jobs
-                if job.status == "needs_translation"
+                if isinstance(job, DownloadJob) and job.status == "needs_translation"
             },
             "quick_picks": [slug for slug in picks if slug in titles],
             "export_formats": available_export_formats(),
@@ -143,8 +211,9 @@ async def show_downloads(
 async def list_downloads_status(
     user: Annotated[User, Depends(require_current_user)],
 ) -> JSONResponse:
-    jobs = list_active_jobs_for_user(user.id)
-    return JSONResponse([_job_summary(job) for job in jobs])
+    jobs = [_job_summary(job) for job in list_active_jobs_for_user(user.id)]
+    jobs.extend(_manga_job_summary(job) for job in list_active_manga_jobs_for_user(user.id))
+    return JSONResponse(jobs)
 
 
 @router.get("/ready")
@@ -155,8 +224,9 @@ async def list_downloads_ready(
     job's own status page - so a title downloaded and then left to run in the background
     still gets delivered to the visitor once it's done, wherever they've navigated to."""
     sweep_expired_result_files(get_settings().download_file_ttl)
-    jobs = list_ready_jobs_for_user(user.id)
-    return JSONResponse([_ready_job_summary(job) for job in jobs])
+    jobs = [_ready_job_summary(job) for job in list_ready_jobs_for_user(user.id)]
+    jobs.extend(_ready_manga_job_summary(job) for job in list_ready_manga_jobs_for_user(user.id))
+    return JSONResponse(jobs)
 
 
 @router.delete("/history/{entry_id}")
@@ -276,4 +346,28 @@ def _ready_job_summary(job: DownloadJob) -> dict[str, Any]:
         "slug_url": job.slug_url,
         "fmt": job.fmt,
         "file_url": f"/titles/{job.slug_url}/download/{job.id}/file",
+    }
+
+
+def _manga_job_summary(job: MangaExportJob) -> dict[str, Any]:
+    return {
+        "job_id": job.id,
+        "slug_url": job.slug_url,
+        "fmt": job.fmt,
+        "media_kind": "manga",
+        "status": job.status,
+        "completed": job.completed,
+        "total": job.total,
+        "queue_position": get_manga_queue_position(job.id),
+        "eta_seconds": estimate_manga_eta_seconds(job),
+    }
+
+
+def _ready_manga_job_summary(job: MangaExportJob) -> dict[str, Any]:
+    return {
+        "job_id": job.id,
+        "slug_url": job.slug_url,
+        "fmt": job.fmt,
+        "media_kind": "manga",
+        "file_url": f"/manga/{quote(job.slug_url, safe='')}/download/{job.id}/file",
     }

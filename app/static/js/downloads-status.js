@@ -35,11 +35,14 @@
       if (!button) return;
       const row = button.closest("[data-job-id]");
       const link = row && row.querySelector(".downloads-list__link");
-      if (!row || !link) return;
+      const cancelUrl =
+        (row && row.dataset.cancelUrl) ||
+        (link ? `${link.getAttribute("href")}/cancel` : "");
+      if (!row || !cancelUrl) return;
 
       button.disabled = true;
       try {
-        const response = await fetch(`${link.getAttribute("href")}/cancel`, {
+        const response = await fetch(cancelUrl, {
           method: "POST",
         });
         if (response.ok) {
@@ -54,12 +57,20 @@
   }
 
   const STATUS_LABELS = {
-    queued: () => "В очереди…",
+    queued: (job) =>
+      job.queue_position > 0 ? `В очереди (позиция ${job.queue_position})…` : "В очереди…",
     running: (job) =>
       job.total
         ? `Скачивание · ${job.completed} из ${job.total} глав`
         : "Начинаем скачивание…",
-    exporting: () => "Сборка файла…",
+    downloading: (job) =>
+      job.total
+        ? `Загрузка глав · ${job.completed} из ${job.total}`
+        : "Загрузка списка глав…",
+    exporting: (job) =>
+      job.total
+        ? `Сборка ${(job.fmt || "").toUpperCase()} · глава ${job.completed} из ${job.total}`
+        : "Сборка файла…",
     needs_translation: () => "Нужен выбор перевода",
   };
 
@@ -139,10 +150,12 @@
 
         const etaText = row.querySelector('[data-role="eta-text"]');
         if (etaText) {
+          const showEta =
+            job.status === "running" ||
+            job.status === "downloading" ||
+            job.status === "exporting";
           etaText.textContent =
-            job.status === "running" && job.eta_seconds != null
-              ? `≈ ${formatEta(job.eta_seconds)}`
-              : "";
+            showEta && job.eta_seconds != null ? `≈ ${formatEta(job.eta_seconds)}` : "";
         }
       }
     }
