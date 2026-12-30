@@ -615,3 +615,40 @@ async def test_downloads_status_ready_and_page_include_manga_exports(
         assert strict_client.get("/downloads/status").json() == []
     finally:
         app.dependency_overrides.clear()
+
+
+def test_export_cache_protects_undelivered_archives_from_eviction(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from app.config import get_settings
+    from app.jobs.manga_export_cache import store_cached_export
+
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_TTL_SECONDS", "3600")
+    monkeypatch.setenv("MANGA_EXPORT_CACHE_MAX_BYTES", "100")
+    get_settings.cache_clear()
+
+    try:
+        src1 = tmp_path / "first.cbz"
+        src1.write_bytes(b"a" * 70)
+        stored1 = store_cached_export("1--first", "cbz", None, src1, now=1000.0)
+        assert stored1 is not None and stored1.exists()
+
+        # Storing a second 70-byte archive exceeds 100 bytes, but protecting stored1 keeps it.
+        src2 = tmp_path / "second.cbz"
+        src2.write_bytes(b"b" * 70)
+        stored2 = store_cached_export(
+            "2--second", "cbz", None, src2, now=1010.0, protected_paths={stored1}
+        )
+        assert stored2 is not None and stored2.exists()
+        assert stored1.exists()
+
+        # Once stored1 is no longer protected, storing a third archive evicts it normally.
+        src3 = tmp_path / "third.cbz"
+        src3.write_bytes(b"c" * 70)
+        stored3 = store_cached_export("3--third", "cbz", None, src3, now=1020.0)
+        assert stored3 is not None and stored3.exists()
+        assert not stored1.exists()
+    finally:
+        get_settings.cache_clear()

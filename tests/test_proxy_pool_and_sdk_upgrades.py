@@ -393,10 +393,10 @@ def test_admin_system_displays_proxy_pool_and_sdk_versions(
         (1, 1),
         (2, 2),
         (3, 2),
-        (4, 3),
-        (5, 3),
-        (6, 4),
-        (10, 4),
+        (4, 2),
+        (5, 2),
+        (6, 3),
+        (10, 3),
     ],
 )
 async def test_manga_export_concurrency_scales_automatically_with_proxy_pool(

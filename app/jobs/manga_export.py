@@ -62,7 +62,8 @@ _waiting_ids: list[str] = []
 _active_count: int = 0
 _TERMINAL_JOB_TTL_SECONDS = 6 * 3600.0
 _MAX_TERMINAL_JOBS = 500
-_AUTO_MAX_CONCURRENT_CAP = 4
+_AUTO_MAX_CONCURRENT_CAP = 3
+_METADATA_CONCURRENCY_CAP = 3
 _semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
     WeakKeyDictionary()
 )
@@ -72,9 +73,9 @@ def effective_manga_export_max_concurrent() -> int:
     """Return the effective concurrent manga export cap.
 
     When ``MANGA_EXPORT_MAX_CONCURRENT`` is explicitly configured, honor it verbatim.
-    In ``auto`` mode (default ``None``), use ``1`` on a single IP and automatically scale
-    with the bulk ``ProxyPool`` size (``2–3`` slots -> ``2``, ``4–5`` -> ``3``, ``6+`` -> ``4``)
-    so short exports don't queue behind huge titles while RAM/disk stay bounded.
+    In ``auto`` mode (default ``None``), use ``1`` on a single IP, ``2`` with ``2–5``
+    bulk ``ProxyPool`` slots, and ``3`` with ``6+`` slots so short titles don't stall
+    behind huge exports while API burst rate, RAM, and disk I/O stay well bounded.
     """
     configured = get_settings().manga_export_max_concurrent
     if configured is not None:
@@ -82,7 +83,9 @@ def effective_manga_export_max_concurrent() -> int:
     pool = get_proxy_pool(priority="bulk")
     if pool is None or len(pool) <= 1:
         return 1
-    return min(_AUTO_MAX_CONCURRENT_CAP, len(pool) // 2 + 1)
+    if len(pool) <= 5:
+        return 2
+    return _AUTO_MAX_CONCURRENT_CAP
 
 
 def _export_semaphore() -> asyncio.Semaphore:
@@ -397,6 +400,40 @@ def _leave_waiting(job_id: str) -> None:
         pass
 
 
+def _undelivered_job_paths() -> set[Path]:
+    """Paths of finished manga jobs still waiting to be downloaded by at least one user."""
+    settings = get_settings()
+    now = time.monotonic()
+    protected: set[Path] = set()
+    for other in _jobs.values():
+        if other.status != "done" or other.result_path is None:
+            continue
+        if (
+            other.finished_at is not None
+            and (now - other.finished_at) >= settings.download_file_ttl
+        ):
+            continue
+        if not other.user_ids or (other.user_ids - other.delivered_user_ids):
+            protected.add(other.result_path)
+    return protected
+
+
+def _temp_export_dir() -> Path | None:
+    """Place temp manga archives on the same filesystem as the export cache when enabled."""
+    settings = get_settings()
+    if settings.manga_export_cache_ttl > 0 and settings.manga_export_cache_max_bytes > 0:
+        return settings.manga_export_cache_dir
+    return None
+
+
+def _metadata_download_kwargs() -> dict[str, object]:
+    """Cap per-job chapter-JSON concurrency so concurrent exports don't 429 the metadata API."""
+    pool = get_proxy_pool(priority="bulk")
+    if pool is None or len(pool) <= 1:
+        return {}
+    return {"concurrency": min(len(pool), _METADATA_CONCURRENCY_CAP)}
+
+
 async def _run_manga_export(job: MangaExportJob, *, translation_index: int | None = None) -> None:
     global _active_count
 
@@ -435,11 +472,17 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                 job.started_at = now
                 job.phase_started_at = now
                 job.recent_ticks.clear()
-                with temp_export_path(job.fmt) as out_path, sdk_priority("bulk"):
+                temp_dir = _temp_export_dir()
+                temp_suffix = f".{job.fmt}.tmp" if temp_dir is not None else None
+                with (
+                    temp_export_path(job.fmt, directory=temp_dir, suffix=temp_suffix) as out_path,
+                    sdk_priority("bulk"),
+                ):
                     async with open_manga_client(job.slug_url) as lib:
                         volumes = await lib.download_title(
                             translation_index=translation_index,
                             on_chapter=_on_download,
+                            **_metadata_download_kwargs(),
                         )
                         chapters = [ch for vol in volumes for ch in vol.chapters]
                         if not chapters:
@@ -457,7 +500,15 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                             chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
                         )
                     produced = Path(out_path)
-                    stored = store_cached_export(job.slug_url, job.fmt, translation_index, produced)
+                    protected = _undelivered_job_paths()
+                    stored = await asyncio.to_thread(
+                        store_cached_export,
+                        job.slug_url,
+                        job.fmt,
+                        translation_index,
+                        produced,
+                        protected_paths=protected,
+                    )
                     if stored is not None:
                         job.result_path = stored
                         job.delete_after_serve = False
