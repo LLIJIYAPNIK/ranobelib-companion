@@ -209,7 +209,7 @@ def test_every_search_form_is_wired_to_the_suggestions() -> None:
     assert "{{ static_url('js/search-suggest.js') }}\" defer" in base
 
 
-def test_suggest_endpoint_supports_kind_filter_for_manga_and_anime() -> None:
+def test_suggest_endpoint_supports_kind_filter_for_manga_and_anime(client: TestClient) -> None:
     manga_hit = [
         {
             "slug_url": "1--naruto",
