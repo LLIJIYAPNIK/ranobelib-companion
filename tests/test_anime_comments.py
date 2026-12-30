@@ -297,8 +297,8 @@ def test_release_page_renders_comments_section_and_script_contracts() -> None:
 
     assert res.status_code == 200
     assert 'data-role="anime-comments"' in res.text
-    assert 'data-scope="episode"' in res.text
-    assert 'data-scope="release"' in res.text
+    assert 'data-role="an-feed-reviews"' in res.text
+    assert 'data-role="ac-scope-tab"' not in res.text
     assert "static/js/anime-comments.js" in res.text
 
     js = (ROOT / "app/static/js/anime-comments.js").read_text(encoding="utf-8")

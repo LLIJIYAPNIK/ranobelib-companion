@@ -134,7 +134,7 @@ async def test_no_more_for_a_guest(client: TestClient) -> None:
 
 def test_comment_button_only_on_someone_elses_live_comment() -> None:
     block = COMMENTS_JS[COMMENTS_JS.index("// PR 357") :]
-    block = block[: block.index("actions.append(reportToggle);")]
+    block = block[: block.index("kebabItems.push(reportToggle);")]
 
     assert "isAuthenticated && currentUserId !== comment.user_id && !inert" in block
     assert '"Пожаловаться"' in block
