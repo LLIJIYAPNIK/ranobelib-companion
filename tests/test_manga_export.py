@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 from mangalib import Chapter, Volume
 
@@ -423,3 +424,194 @@ def test_manga_export_js_handles_queue_eta_and_cache() -> None:
 
     sw = (root / "app/pwa/service-worker.js").read_text(encoding="utf-8")
     assert 'pathname.endsWith("/file") || pathname.endsWith("/export")' in sw
+
+    dl_js = (root / "app/static/js/downloads-status.js").read_text(encoding="utf-8")
+    assert "downloading:" in dl_js
+    assert "cancelUrl" in dl_js
+
+
+def test_manga_export_user_tracking_ready_delivery_and_cancel(tmp_path: Path) -> None:
+    archive = tmp_path / "manga.cbz"
+    archive.write_bytes(b"PK\x03\x04done")
+
+    active = manga_export.MangaExportJob(
+        id="mg-active",
+        slug_url="3471--guran-buru",
+        fmt="cbz",
+        status="exporting",
+        completed=50,
+        total=144,
+        user_ids={1, 2},
+    )
+    ready = manga_export.MangaExportJob(
+        id="mg-ready",
+        slug_url="7965--chainsaw-man",
+        fmt="cbz",
+        status="done",
+        result_path=archive,
+        user_ids={1},
+    )
+    anon = manga_export.MangaExportJob(
+        id="mg-anon",
+        slug_url="999--anon",
+        fmt="cbz",
+        status="downloading",
+    )
+    manga_export._jobs.update({active.id: active, ready.id: ready, anon.id: anon})
+
+    assert [j.id for j in manga_export.list_active_manga_jobs_for_user(1)] == ["mg-active"]
+    assert [j.id for j in manga_export.list_active_manga_jobs_for_user(99)] == []
+    assert [j.id for j in manga_export.list_ready_manga_jobs_for_user(1)] == ["mg-ready"]
+    assert (
+        manga_export.ready_manga_file_url("mg-ready", 1)
+        == "/manga/7965--chainsaw-man/download/mg-ready/file"
+    )
+    assert manga_export.ready_manga_file_url("mg-ready", 2) is None
+
+    # Delivering hides it from /downloads/ready for that user without deleting the file.
+    manga_export.mark_manga_job_delivered(ready, 1)
+    assert manga_export.list_ready_manga_jobs_for_user(1) == []
+    assert manga_export.get_manga_job_file(ready) == archive
+
+    # Cancelling for user 1 detaches user 1 while keeping the shared job alive for user 2.
+    assert manga_export.cancel_manga_export_job("mg-active", 1) is True
+    assert active.status == "exporting"
+    assert active.user_ids == {2}
+    # Cancelling for the last remaining subscriber cancels the job.
+    assert manga_export.cancel_manga_export_job("mg-active", 2) is True
+    assert active.status == "cancelled"
+
+
+async def test_downloads_status_ready_and_page_include_manga_exports(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from app.api import downloads_section
+    from app.auth.dependencies import get_current_user, require_current_user
+    from app.db.downloads import DownloadHistoryEntry
+    from app.services.titles import TitleSummary
+
+    fake_user = SimpleNamespace(
+        id=7,
+        timezone="UTC",
+        nickname="tester",
+        email="t@example.com",
+        avatar_path=None,
+        is_email_verified=True,
+        notifications_muted=False,
+    )
+
+    def _override_user(request: Request):
+        request.state.current_user = fake_user
+        return fake_user
+    archive = tmp_path / "guran.cbz"
+    archive.write_bytes(b"PK\x03\x04cbz")
+
+    active_job = manga_export.MangaExportJob(
+        id="mg-live-7",
+        slug_url="3471--guran-buru",
+        fmt="cbz",
+        status="exporting",
+        completed=87,
+        total=144,
+        phase_started_at=100.0,
+        user_ids={7},
+    )
+    ready_job = manga_export.MangaExportJob(
+        id="mg-done-7",
+        slug_url="7965--chainsaw-man",
+        fmt="cbz",
+        status="done",
+        result_path=archive,
+        user_ids={7},
+    )
+    manga_export._jobs.update({active_job.id: active_job, ready_job.id: ready_job})
+
+    @asynccontextmanager
+    async def _fake_conn():
+        yield MagicMock()
+
+    history_rows = [
+        DownloadHistoryEntry(
+            id=11,
+            user_id=7,
+            slug_url="7965--chainsaw-man",
+            fmt="cbz",
+            status="done",
+            chapter_count=97,
+            error=None,
+            finished_at="2026-12-30T10:00:00+00:00",
+            job_id="mg-done-7",
+            media_kind="manga",
+        )
+    ]
+
+    app.dependency_overrides[get_current_user] = _override_user
+    app.dependency_overrides[require_current_user] = _override_user
+    monkeypatch.setattr(downloads_section, "connection", _fake_conn)
+    monkeypatch.setattr(
+        downloads_section, "list_download_history", AsyncMock(return_value=history_rows)
+    )
+    monkeypatch.setattr(downloads_section, "list_entries", AsyncMock(return_value=[]))
+    monkeypatch.setattr(downloads_section, "title_summaries", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        downloads_section,
+        "manga_title_summaries",
+        AsyncMock(
+            return_value={
+                "3471--guran-buru": TitleSummary(name="Необъятный океан", cover_url=None),
+                "7965--chainsaw-man": TitleSummary(name="Человек-бензопила", cover_url=None),
+            }
+        ),
+    )
+
+    strict_client = TestClient(app, raise_server_exceptions=True)
+    try:
+        st = strict_client.get("/downloads/status")
+        assert st.status_code == 200
+        assert st.json() == [
+            {
+                "job_id": "mg-live-7",
+                "slug_url": "3471--guran-buru",
+                "fmt": "cbz",
+                "media_kind": "manga",
+                "status": "exporting",
+                "completed": 87,
+                "total": 144,
+                "queue_position": 0,
+                "eta_seconds": st.json()[0]["eta_seconds"],
+            }
+        ]
+
+        rd = strict_client.get("/downloads/ready")
+        assert rd.status_code == 200
+        assert rd.json() == [
+            {
+                "job_id": "mg-done-7",
+                "slug_url": "7965--chainsaw-man",
+                "fmt": "cbz",
+                "media_kind": "manga",
+                "file_url": "/manga/7965--chainsaw-man/download/mg-done-7/file",
+            }
+        ]
+
+        page = strict_client.get("/downloads")
+        assert page.status_code == 200
+        assert "Необъятный океан" in page.text
+        assert "Сборка CBZ · глава 87 из 144" in page.text
+        assert 'data-cancel-url="/manga/3471--guran-buru/download/mg-live-7/cancel"' in page.text
+        assert "Человек-бензопила" in page.text
+        assert "/manga/7965--chainsaw-man/download/mg-done-7/file" in page.text
+
+        # Fetching the file marks it delivered so /downloads/ready clears for this user.
+        dl = strict_client.get("/manga/7965--chainsaw-man/download/mg-done-7/file")
+        assert dl.status_code == 200
+        assert strict_client.get("/downloads/ready").json() == []
+
+        # Cancelling via the manga cancel endpoint removes the active job for this user.
+        cancel = strict_client.post("/manga/3471--guran-buru/download/mg-live-7/cancel")
+        assert cancel.status_code == 204
+        assert strict_client.get("/downloads/status").json() == []
+    finally:
+        app.dependency_overrides.clear()
