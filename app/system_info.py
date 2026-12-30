@@ -41,11 +41,31 @@ def app_version() -> str:
 
 
 @cache
-def sdk_version() -> str:
+def _dist_version(package_name: str) -> str:
     try:
-        return importlib.metadata.version("ranobelib-python-sdk")
+        return importlib.metadata.version(package_name)
     except importlib.metadata.PackageNotFoundError:
         return "?"
+
+
+@cache
+def sdk_version() -> str:
+    return _dist_version("ranobelib-python-sdk")
+
+
+@cache
+def manga_sdk_version() -> str:
+    return _dist_version("mangalib-python-sdk")
+
+
+@cache
+def libsocial_core_version() -> str:
+    return _dist_version("libsocial-core")
+
+
+@cache
+def aniliberty_sdk_version() -> str:
+    return _dist_version("py-aniliberty")
 
 
 def python_version() -> str:

@@ -48,7 +48,7 @@
   </div>
 
   <div class="wn-admin-ov__grid">
-    {% call kit.card("Загрузки сейчас", "Задачи этого процесса · без очередей и воркеров") %}
+    {% call kit.card("Загрузки сейчас", "Активные выгрузки ранобэ и манги этого процесса", aside="лимит манги: " ~ manga_export_limit ~ (" (авто)" if manga_export_auto else "")) %}
     {% if jobs %}
     {% call(row, column) kit.table("sys-jobs", job_columns, jobs, caption="Загрузки сейчас") %}{{ kit.cell(row[column.key]) }}{% endcall %}
     {% else %}
@@ -81,6 +81,14 @@
 
   {% call kit.card("Кеши в памяти", "LRU/TTL кеши процесса с запуска · сбрасываются при деплое") %}
   {% call(row, column) kit.table("sys-caches", cache_columns, caches, caption="Кеши в памяти") %}{{ kit.cell(row[column.key]) }}{% endcall %}
+  {% endcall %}
+
+  {% call kit.card("Пул прокси (libsocial)", "Многопоточный egress с per-IP пейсингом, failover и QoS (interactive / bulk)", aside=("режим: " ~ proxy_scope ~ " · слотов: " ~ (proxy_slots | length)) if proxy_slots else none) %}
+  {% if proxy_slots %}
+  {% call(row, column) kit.table("sys-proxy-pool", proxy_columns, proxy_slots, caption="Пул прокси libsocial") %}{{ kit.cell(row[column.key]) }}{% endcall %}
+  {% else %}
+  {{ kit.empty_state("Пул прокси не настроен", "Запросы к ranobelib.me и mangalib.me идут напрямую с IP сервера. Чтобы ускорить скачивание, задайте LIBSOCIAL_PROXIES или LIBSOCIAL_PROXIES_FILE.", icon_name="server") }}
+  {% endif %}
   {% endcall %}
 
   {% call kit.card("Ошибки загрузок", "До " ~ errors_shown ~ " последних из истории загрузок") %}
