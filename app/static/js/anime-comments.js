@@ -32,6 +32,13 @@
   const previewThumb = root.querySelector('[data-role="ac-attach-thumb"]');
   const previewName = root.querySelector('[data-role="ac-attach-name"]');
   const previewClear = root.querySelector('[data-role="ac-attach-clear"]');
+  const teaserBtn = document.querySelector('[data-role="ac-teaser"]');
+  const teaserCountEl = document.querySelector('[data-role="ac-teaser-count"]');
+  const teaserAvatarEl = document.querySelector('[data-role="ac-teaser-avatar"]');
+  const teaserTextEl = document.querySelector('[data-role="ac-teaser-text"]');
+  const sheetCloseBtn = root.querySelector('[data-role="ac-sheet-close"]');
+  const sheetMedia = window.matchMedia("(max-width: 1159px)");
+  let sheetOpen = false;
 
   let currentScope = episodeId ? "episode" : "release";
   let currentSort = "popular";
@@ -687,6 +694,89 @@
     }
   }
 
+  function stripHtmlText(html) {
+    if (!html) return "";
+    const tmp = document.createElement("div");
+    tmp.innerHTML = html;
+    return (tmp.textContent || "").replace(/\s+/g, " ").trim();
+  }
+
+  function updateMobileTeaser(activeCount, comments) {
+    if (teaserCountEl) {
+      teaserCountEl.textContent = String(activeCount);
+    }
+    const lead = Array.isArray(comments)
+      ? comments.find((c) => !c.is_deleted && !c.is_hidden)
+      : null;
+    if (teaserAvatarEl) {
+      teaserAvatarEl.replaceChildren();
+      const src = lead ? lead.avatar_url : viewerAvatar;
+      const initials = lead ? lead.avatar_initials : viewerInitials;
+      if (src) {
+        const img = document.createElement("img");
+        img.src = src;
+        img.alt = "";
+        img.loading = "lazy";
+        teaserAvatarEl.appendChild(img);
+      } else {
+        teaserAvatarEl.textContent = initials || "?";
+      }
+    }
+    if (teaserTextEl) {
+      if (lead) {
+        const excerpt = stripHtmlText(lead.body_html) || (lead.attachment_url ? "Вложение" : "");
+        teaserTextEl.textContent = excerpt ? `${lead.author}: ${excerpt}` : lead.author;
+        teaserTextEl.classList.remove("is-muted");
+      } else {
+        teaserTextEl.textContent = isAuthenticated
+          ? "Оставьте первый комментарий к серии…"
+          : "Открыть обсуждение серии…";
+        teaserTextEl.classList.add("is-muted");
+      }
+    }
+  }
+
+  function syncSheetOffset() {
+    if (!sheetOpen) return;
+    const playerWrap = document.querySelector(".an-watch__player");
+    const bottom = playerWrap ? Math.max(0, Math.round(playerWrap.getBoundingClientRect().bottom)) : 0;
+    root.style.setProperty("--an-sheet-top", `${bottom}px`);
+  }
+
+  function setSheetOpen(open) {
+    const next = Boolean(open && sheetMedia.matches);
+    sheetOpen = next;
+    root.classList.toggle("is-sheet-open", next);
+    document.documentElement.classList.toggle("an-comments-sheet-open", next);
+    if (teaserBtn) teaserBtn.setAttribute("aria-expanded", next ? "true" : "false");
+    if (next) {
+      syncSheetOffset();
+      root.scrollTop = 0;
+    } else {
+      root.style.removeProperty("--an-sheet-top");
+    }
+  }
+
+  if (teaserBtn) {
+    teaserBtn.addEventListener("click", () => setSheetOpen(true));
+  }
+  if (sheetCloseBtn) {
+    sheetCloseBtn.addEventListener("click", () => setSheetOpen(false));
+  }
+  window.addEventListener("resize", () => {
+    if (!sheetMedia.matches && sheetOpen) {
+      setSheetOpen(false);
+    } else if (sheetOpen) {
+      syncSheetOffset();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && sheetOpen) {
+      setSheetOpen(false);
+      teaserBtn?.focus();
+    }
+  });
+
   async function loadComments() {
     if (!listEl) return;
     const params = new URLSearchParams({ scope: currentScope, sort: currentSort });
@@ -704,6 +794,7 @@
       const activeCount =
         currentScope === "episode" ? Number(data.episode_count || 0) : Number(data.release_count || 0);
       updateHeadingCount(activeCount);
+      updateMobileTeaser(activeCount, data.comments || []);
 
       listEl.replaceChildren();
       if (!data.comments || !data.comments.length) {

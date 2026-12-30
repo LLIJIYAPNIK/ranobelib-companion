@@ -331,6 +331,12 @@ def test_redesigned_watch_page_renders_youtube_layout_and_migration_exists() -> 
         'data-role="anime-relations-quick"',
         'data-role="anime-relations-rail"',
         'data-role="anime-desc-box"',
+        'data-role="anime-desc-toggle-inline"',
+        'class="an-meta-grid"',
+        'class="an-channel-row"',
+        'class="an-action-strip"',
+        'data-role="ac-teaser"',
+        'data-role="ac-sheet-close"',
         'data-role="anime-episode-sort"',
         'data-role="ac-sort-btn"',
     ):
