@@ -7,15 +7,78 @@
   const slug = panel.dataset.slug || "";
   const fmtSelect = panel.querySelector('[data-role="manga-export-format"]');
   const dlAllBtn = panel.querySelector('[data-role="manga-download-all"]');
-  const estBtn = panel.querySelector('[data-role="manga-estimate-size"]');
-  const statusEl = panel.querySelector('[data-role="manga-export-status"]');
+  const dlWordEl = dlAllBtn ? dlAllBtn.querySelector(".tp-dl__word") : null;
+  const defaultBtnLabel = dlWordEl ? dlWordEl.textContent : "Скачать";
+  // Estimate button and live status sit in the sibling .mg-tp-export-meta block outside panel.
+  const estBtn =
+    panel.querySelector('[data-role="manga-estimate-size"]') ||
+    document.querySelector('[data-role="manga-estimate-size"]');
+  const statusEl =
+    panel.querySelector('[data-role="manga-export-status"]') ||
+    document.querySelector('[data-role="manga-export-status"]');
   const volLinks = Array.from(document.querySelectorAll('[data-role="manga-volume-export"]'));
 
-  function setStatus(text, isError = false) {
+  const storageKey = slug ? `wn:manga-export:${slug}` : "";
+
+  function saveActiveJob(data) {
+    if (!storageKey) return;
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(data));
+    } catch (_err) {
+      // sessionStorage may be unavailable in strict privacy modes.
+    }
+  }
+
+  function loadActiveJob() {
+    if (!storageKey) return null;
+    try {
+      const raw = window.sessionStorage.getItem(storageKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function clearActiveJob() {
+    if (!storageKey) return;
+    try {
+      window.sessionStorage.removeItem(storageKey);
+    } catch (_err) {
+      // Ignore storage errors.
+    }
+  }
+
+  function setButtonBusy(busy, label) {
+    if (!dlAllBtn) return;
+    dlAllBtn.disabled = busy;
+    dlAllBtn.setAttribute("aria-busy", busy ? "true" : "false");
+    if (dlWordEl) {
+      dlWordEl.textContent = busy ? label || "Сборка…" : defaultBtnLabel;
+    }
+  }
+
+  function setStatus(text, isError = false, downloadLink = null) {
     if (!statusEl) return;
-    statusEl.textContent = text;
+    statusEl.replaceChildren();
     statusEl.classList.toggle("is-error", isError);
-    statusEl.hidden = !text;
+    if (!text && !downloadLink) {
+      statusEl.hidden = true;
+      return;
+    }
+    if (text) {
+      statusEl.appendChild(document.createTextNode(text));
+    }
+    if (downloadLink && downloadLink.href) {
+      if (text) statusEl.appendChild(document.createTextNode(" "));
+      const a = document.createElement("a");
+      a.href = downloadLink.href;
+      a.className = "hm-link";
+      a.setAttribute("download", "");
+      a.rel = "noopener";
+      a.textContent = downloadLink.label || "Скачать файл";
+      statusEl.appendChild(a);
+    }
+    statusEl.hidden = false;
   }
 
   function triggerFileDownload(url) {
@@ -67,6 +130,17 @@
     return "";
   }
 
+  function buttonLabelForStatus(st) {
+    if (st.status === "queued") return "В очереди…";
+    if (st.status === "downloading") {
+      return st.total ? `${st.completed}/${st.total}` : "Загрузка…";
+    }
+    if (st.status === "exporting") {
+      return st.total ? `${st.completed}/${st.total}` : "Сборка…";
+    }
+    return "Сборка…";
+  }
+
   function syncVolumeLinks() {
     if (!fmtSelect) return;
     const fmt = fmtSelect.value || "cbz";
@@ -103,11 +177,52 @@
 
   if (dlAllBtn) {
     let polling = false;
-    dlAllBtn.addEventListener("click", async () => {
+
+    async function pollJob(statusUrl, fileUrl, fmt, { silentNotFound = false } = {}) {
       if (polling) return;
       polling = true;
-      dlAllBtn.disabled = true;
+      setButtonBusy(true, "Сборка…");
+      try {
+        while (true) {
+          const stRes = await fetch(statusUrl, { headers: { Accept: "application/json" } });
+          if (stRes.status === 404 && silentNotFound) {
+            clearActiveJob();
+            setStatus("");
+            return;
+          }
+          if (!stRes.ok) throw new Error(`HTTP ${stRes.status}`);
+          const st = await stRes.json();
+          if (st.status === "queued" || st.status === "downloading" || st.status === "exporting") {
+            setButtonBusy(true, buttonLabelForStatus(st));
+            setStatus(formatStatusMessage(st, fmt));
+          } else if (st.status === "done") {
+            clearActiveJob();
+            const href = st.file_url || fileUrl;
+            setStatus(formatStatusMessage(st, fmt), false, {
+              href,
+              label: `Скачать ${fmt.toUpperCase()}`,
+            });
+            triggerFileDownload(href);
+            return;
+          } else if (st.status === "error") {
+            clearActiveJob();
+            throw new Error(st.error || "Ошибка сборки файла");
+          }
+          await new Promise((r) => window.setTimeout(r, 1500));
+        }
+      } catch (err) {
+        clearActiveJob();
+        setStatus(err.message || "Не удалось скачать тайтл", true);
+      } finally {
+        polling = false;
+        setButtonBusy(false);
+      }
+    }
+
+    dlAllBtn.addEventListener("click", async () => {
+      if (polling) return;
       const fmt = fmtSelect ? fmtSelect.value : "cbz";
+      setButtonBusy(true, "Запуск…");
       setStatus("Запускаем сборку…");
       try {
         const startRes = await fetch(`/manga/${encodeURIComponent(slug)}/download`, {
@@ -123,35 +238,30 @@
         const { status_url: statusUrl, file_url: fileUrl } = startData;
 
         if (startData.status === "done" && startData.ready) {
-          setStatus(formatStatusMessage(startData, fmt));
+          clearActiveJob();
+          setStatus(formatStatusMessage(startData, fmt), false, {
+            href: fileUrl,
+            label: `Скачать ${fmt.toUpperCase()}`,
+          });
           triggerFileDownload(fileUrl);
+          setButtonBusy(false);
           return;
         }
         if (startData.status === "queued") {
           setStatus(formatStatusMessage(startData, fmt));
         }
-
-        while (true) {
-          await new Promise((r) => window.setTimeout(r, 1500));
-          const stRes = await fetch(statusUrl, { headers: { Accept: "application/json" } });
-          if (!stRes.ok) throw new Error(`HTTP ${stRes.status}`);
-          const st = await stRes.json();
-          if (st.status === "queued" || st.status === "downloading" || st.status === "exporting") {
-            setStatus(formatStatusMessage(st, fmt));
-          } else if (st.status === "done") {
-            setStatus(formatStatusMessage(st, fmt));
-            triggerFileDownload(st.file_url || fileUrl);
-            break;
-          } else if (st.status === "error") {
-            throw new Error(st.error || "Ошибка сборки файла");
-          }
-        }
+        saveActiveJob({ statusUrl, fileUrl, fmt });
+        await pollJob(statusUrl, fileUrl, fmt);
       } catch (err) {
         setStatus(err.message || "Не удалось скачать тайтл", true);
-      } finally {
-        polling = false;
-        dlAllBtn.disabled = false;
+        setButtonBusy(false);
       }
     });
+
+    // Resume an in-flight export if the visitor refreshed or returned to the title page.
+    const saved = loadActiveJob();
+    if (saved && saved.statusUrl && saved.fileUrl) {
+      pollJob(saved.statusUrl, saved.fileUrl, saved.fmt || "cbz", { silentNotFound: true });
+    }
   }
 })();
