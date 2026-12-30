@@ -68,13 +68,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.anime_http_client = await open_anime_http_client()
     app.state.libsocial_proxy_pool = await open_proxy_pool()
     # PR 343: the admin action log's retention - a cleanup now, then daily.
-    retention = asyncio.create_task(
-        admin_audit.retention_loop(get_settings().admin_audit_retention_days)
-    )
+    # In split multi-worker deployments (APP_ROLE=web + dedicated APP_ROLE=jobs), only the
+    # single-worker jobs service runs background maintenance so N web workers don't duplicate it.
+    settings = get_settings()
+    retention: asyncio.Task[None] | None = None
+    if settings.app_role != "web":
+        retention = asyncio.create_task(
+            admin_audit.retention_loop(settings.admin_audit_retention_days)
+        )
     yield
-    retention.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await retention
+    if retention is not None:
+        retention.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await retention
     await close_proxy_pool()
     app.state.libsocial_proxy_pool = None
     await close_anime_http_client()

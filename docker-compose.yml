@@ -1,3 +1,32 @@
+x-app-common: &app_common
+  image: ghcr.io/llijiyapnik/ranobelib-companion:latest
+  build: .
+  restart: unless-stopped
+  env_file: .env
+  depends_on:
+    db:
+      condition: service_healthy
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "/app/.venv/bin/python",
+        "-c",
+        "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+      ]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 15s
+  volumes:
+    - cache_data:/app/.ranobelib_cache
+    - manga_cache_data:/app/.mangalib_cache
+    - manga_export_cache_data:/app/.mangalib_export_cache
+    - aniliberty_cache_data:/app/.aniliberty_cache
+    - avatar_data:/app/.ranobelib_avatars
+    - comment_attachment_data:/app/.ranobelib_comment_attachments
+    - user_titles_data:/app/.ranobelib_user_titles
+
 services:
   db:
     image: postgres:16-alpine
@@ -7,6 +36,8 @@ services:
     shm_size: ${PG_SHM_SIZE:-4gb}
     command:
       - postgres
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-150}
       - -c
       - shared_buffers=${PG_SHARED_BUFFERS:-4GB}
       - -c
@@ -34,38 +65,30 @@ services:
       retries: 5
 
   app:
-    image: ghcr.io/llijiyapnik/ranobelib-companion:latest
-    build: .
-    restart: unless-stopped
-    env_file: .env
+    <<: *app_common
+    # Multi-worker web tier (default 4 uvicorn workers via WEB_CONCURRENCY) serving all
+    # pages, catalogs, search suggest, reader, anime player, and HLS/image proxies.
+    environment:
+      APP_ROLE: web
+      WEB_CONCURRENCY: ${UVICORN_WORKERS:-4}
+      DB_POOL_MIN_SIZE: ${DB_POOL_MIN_SIZE:-2}
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-15}
     ports:
-      # PR 195: nginx (127.0.0.1:80/443 on the host) is the only intended public entry
-      # point once deployed - binding this to loopback only, rather than all interfaces,
-      # closes the direct unauthenticated/TLS-less bypass of it.
+      # PR 195: nginx (80/443 on the host) is the only intended public entry point once
+      # deployed - binding this to loopback only closes direct unauthenticated bypass.
       - "127.0.0.1:8000:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "/app/.venv/bin/python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
-        ]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    volumes:
-      - cache_data:/app/.ranobelib_cache
-      - manga_cache_data:/app/.mangalib_cache
-      - manga_export_cache_data:/app/.mangalib_export_cache
-      - aniliberty_cache_data:/app/.aniliberty_cache
-      - avatar_data:/app/.ranobelib_avatars
-      - comment_attachment_data:/app/.ranobelib_comment_attachments
-      - user_titles_data:/app/.ranobelib_user_titles
+
+  jobs:
+    <<: *app_common
+    # Single-worker container isolating stateful whole-title download/export jobs,
+    # unified ProxyPool bulk pacing, /admin, and daily audit retention from web traffic.
+    environment:
+      APP_ROLE: jobs
+      WEB_CONCURRENCY: 1
+      DB_POOL_MIN_SIZE: 2
+      DB_POOL_MAX_SIZE: 15
+    ports:
+      - "127.0.0.1:8001:8000"
 
 volumes:
   db_data:

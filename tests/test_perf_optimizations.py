@@ -730,7 +730,7 @@ def test_wave3_infra_configs_contain_expected_tuning() -> None:
 
     nginx = (root / "deploy" / "webnovells.ru.conf").read_text(encoding="utf-8")
     assert "upstream app_backend" in nginx
-    assert "keepalive 32;" in nginx
+    assert "keepalive 64;" in nginx
     assert "proxy_cache wn_images;" in nginx
 
     cd = (root / ".github" / "workflows" / "cd.yml").read_text(encoding="utf-8")
@@ -802,3 +802,126 @@ def test_wave4_in_memory_cache_stats_and_admin_formatting() -> None:
     assert len(rows) == 4
     assert rows[0]["rate"] == "50%"
     assert "Б)" in rows[0]["items"]
+
+
+def test_gzip_middleware_skips_binary_media_archives_and_range_responses() -> None:
+    from fastapi import FastAPI
+    from fastapi.responses import Response
+
+    from app.gzip_middleware import TemplateSafeGZipMiddleware
+
+    mini = FastAPI()
+    mini.add_middleware(TemplateSafeGZipMiddleware, minimum_size=100, compresslevel=5)
+    payload = b"A" * 4096
+
+    @mini.get("/html")
+    async def _html() -> Response:
+        return Response(content=payload, media_type="text/html; charset=utf-8")
+
+    @mini.get("/m3u8")
+    async def _m3u8() -> Response:
+        return Response(content=payload, media_type="application/vnd.apple.mpegurl")
+
+    @mini.get("/webp")
+    async def _webp() -> Response:
+        return Response(content=payload, media_type="image/webp")
+
+    @mini.get("/ts")
+    async def _ts() -> Response:
+        return Response(content=payload, media_type="video/mp2t")
+
+    @mini.get("/cbz")
+    async def _cbz() -> Response:
+        return Response(content=payload, media_type="application/vnd.comicbook+zip")
+
+    @mini.get("/partial")
+    async def _partial() -> Response:
+        return Response(
+            content=payload,
+            status_code=206,
+            media_type="text/plain",
+            headers={"Content-Range": "bytes 0-4095/8192"},
+        )
+
+    client = TestClient(mini)
+    hdrs = {"Accept-Encoding": "gzip"}
+
+    assert client.get("/html", headers=hdrs).headers.get("content-encoding") == "gzip"
+    assert client.get("/m3u8", headers=hdrs).headers.get("content-encoding") == "gzip"
+
+    for path in ("/webp", "/ts", "/cbz", "/partial"):
+        resp = client.get(path, headers=hdrs)
+        assert resp.headers.get("content-encoding") is None, path
+        assert resp.content == payload
+
+
+def test_db_pool_bounds_scale_down_for_multi_worker_deployments(monkeypatch) -> None:
+    from app.config import get_settings
+    from app.db.connection import _pool_bounds
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret")
+    monkeypatch.delenv("DB_POOL_MIN_SIZE", raising=False)
+    monkeypatch.delenv("DB_POOL_MAX_SIZE", raising=False)
+    monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+    get_settings.cache_clear()
+    try:
+        assert _pool_bounds(get_settings()) == (4, 50)
+
+        monkeypatch.setenv("WEB_CONCURRENCY", "4")
+        assert _pool_bounds(get_settings()) == (2, 15)
+
+        monkeypatch.setenv("DB_POOL_MIN_SIZE", "3")
+        monkeypatch.setenv("DB_POOL_MAX_SIZE", "12")
+        get_settings.cache_clear()
+        assert _pool_bounds(get_settings()) == (3, 12)
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_run_migrations_acquires_and_releases_advisory_lock() -> None:
+    from app.db import migrate
+
+    executed: list[tuple[str, tuple[object, ...] | None]] = []
+
+    class _FakeCursor:
+        async def fetchall(self) -> list[dict[str, str]]:
+            return [{"filename": p.name} for p in sorted(migrate._MIGRATIONS_DIR.glob("*.sql"))]
+
+    class _FakeConn:
+        async def execute(self, sql: str, params: tuple[object, ...] | None = None) -> _FakeCursor:
+            executed.append((sql, params))
+            return _FakeCursor()
+
+    await migrate.run_migrations(_FakeConn())  # type: ignore[arg-type]
+
+    assert executed[0] == ("SELECT pg_advisory_lock(%s)", (migrate._MIGRATION_LOCK_KEY,))
+    assert executed[-1] == ("SELECT pg_advisory_unlock(%s)", (migrate._MIGRATION_LOCK_KEY,))
+
+
+def test_multi_worker_jobs_split_and_nginx_hardening() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "max_connections=${PG_MAX_CONNECTIONS:-150}" in compose
+    assert "WEB_CONCURRENCY: ${UVICORN_WORKERS:-4}" in compose
+    assert "APP_ROLE: web" in compose
+    assert "jobs:" in compose
+    assert "APP_ROLE: jobs" in compose
+    assert '"127.0.0.1:8001:8000"' in compose
+
+    nginx = (root / "deploy" / "webnovells.ru.conf").read_text(encoding="utf-8")
+    assert "upstream jobs_backend" in nginx
+    assert "server 127.0.0.1:8001;" in nginx
+    assert 'proxy_set_header Accept-Encoding "";' in nginx
+    assert "location = /anime/hls/proxy" in nginx
+    assert "proxy_buffering off;" in nginx
+    assert "location = /catalog/suggest" in nginx
+    assert "limit_req zone=wn_suggest" in nginx
+    assert "location ^~ /downloads" in nginx
+    assert "location ~ ^/(titles|manga)/[^/]+/download(/|$)" in nginx
+    assert "location ^~ /admin" in nginx
+
+    cd = (root / ".github" / "workflows" / "cd.yml").read_text(encoding="utf-8")
+    assert "docker compose pull app jobs" in cd

@@ -6,6 +6,7 @@ shared cache of ranobelib.me responses; this is private per-user application dat
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 
@@ -13,9 +14,35 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 
 _pool: AsyncConnectionPool | None = None
+
+
+def _pool_bounds(settings: Settings) -> tuple[int, int]:
+    """Compute safe ``(min_size, max_size)`` for this process's Postgres connection pool.
+
+    Single-process deployments keep ``max_size=50`` (``min_size=4`` in production, ``1``
+    in dev/CI). Multi-worker deployments (``WEB_CONCURRENCY > 1``) automatically scale
+    per-worker bounds down so N workers never exceed PostgreSQL's ``max_connections``,
+    while explicit ``DB_POOL_MIN_SIZE`` / ``DB_POOL_MAX_SIZE`` always win.
+    """
+    try:
+        workers = max(1, int(os.environ.get("WEB_CONCURRENCY", "1").strip() or "1"))
+    except ValueError:
+        workers = 1
+
+    default_max = 50 if workers == 1 else max(10, 60 // workers)
+    max_size = settings.db_pool_max_size if settings.db_pool_max_size is not None else default_max
+
+    if settings.db_pool_min_size is not None:
+        min_size = settings.db_pool_min_size
+    elif settings.is_production:
+        min_size = 4 if workers == 1 else 2
+    else:
+        min_size = 1
+
+    return min(min_size, max_size), max_size
 
 
 def _get_pool() -> AsyncConnectionPool:
@@ -32,16 +59,11 @@ def _get_pool() -> AsyncConnectionPool:
     global _pool
     if _pool is None:
         settings = get_settings()
-        # Keep a small warm pool in production so concurrent page + AJAX requests don't
-        # pay fresh Postgres connection setup on every burst; keep min_size=1 in dev/CI.
-        min_size = 4 if settings.is_production else 1
-        # max_size bounds how many concurrent connections this process can ever hand out
-        # - generous enough to cover a real burst of concurrent requests without the pool
-        # silently blocking one forever waiting for another to be returned.
+        min_size, max_size = _pool_bounds(settings)
         _pool = AsyncConnectionPool(
             settings.database_url,
             min_size=min_size,
-            max_size=50,
+            max_size=max_size,
             open=False,
             kwargs={"autocommit": True, "row_factory": dict_row},
         )
