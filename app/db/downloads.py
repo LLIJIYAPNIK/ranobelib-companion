@@ -28,6 +28,7 @@ class DownloadHistoryEntry:
     error: str | None
     finished_at: str
     job_id: str | None
+    media_kind: str = "ranobe"
 
 
 async def record_download(
@@ -39,6 +40,8 @@ async def record_download(
     chapter_count: int | None,
     error: str | None,
     job_id: str | None = None,
+    *,
+    media_kind: str = "ranobe",
 ) -> None:
     """`job_id` links this row back to the in-memory `DownloadJob` (see app/jobs/store.py)
     that produced it, so a "Скачать" button on the history row (PR 58) can tell whether the
@@ -47,8 +50,8 @@ async def record_download(
     history row itself is permanent - an old row just won't offer the button."""
     await conn.execute(
         "INSERT INTO download_history "
-        "(user_id, slug_url, fmt, status, chapter_count, error, finished_at, job_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        "(user_id, slug_url, fmt, status, chapter_count, error, finished_at, job_id, media_kind) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             user_id,
             slug_url,
@@ -58,6 +61,7 @@ async def record_download(
             error,
             datetime.now(UTC).isoformat(),
             job_id,
+            media_kind,
         ),
     )
 
@@ -135,4 +139,5 @@ def _row_to_entry(row: dict[str, Any]) -> DownloadHistoryEntry:
         error=row["error"],
         finished_at=row["finished_at"],
         job_id=row["job_id"],
+        media_kind=row.get("media_kind") or "ranobe",
     )
