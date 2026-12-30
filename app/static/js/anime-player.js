@@ -9,7 +9,6 @@
 
   const PREFS_KEY = "wn_anime_player_prefs_v1";
   const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-  const QUICK_RATES = [1, 1.25, 1.5, 2, 0.75];
   const SKIP_VISIBLE_MS = 5000;
   const HUD_IDLE_MS = 4200;
   const HOLD_SPEED_MS = 360;
@@ -44,7 +43,6 @@
   const flashRight = stage.querySelector('[data-role="ap-flash-right"]');
   const speedPill = stage.querySelector('[data-role="ap-speed-pill"]');
   const toastEl = stage.querySelector('[data-role="ap-toast"]');
-  const rateQuickBtn = stage.querySelector('[data-role="ap-rate-quick"]');
   const skipBtn = stage.querySelector('[data-role="ap-skip"]');
   const skipLabel = stage.querySelector('[data-role="ap-skip-label"]');
   const skipBar = stage.querySelector('[data-role="ap-skip-bar"]');
@@ -66,6 +64,12 @@
   const settingsTag = stage.querySelector('[data-role="ap-settings-tag"]');
   const popover = stage.querySelector('[data-role="ap-popover"]');
   const settingsContent = stage.querySelector('[data-role="ap-settings-content"]');
+  const qualityValEl = stage.querySelector('[data-role="ap-quality-val"]');
+  const rateValEl = stage.querySelector('[data-role="ap-rate-val"]');
+  const openQualityBtn = stage.querySelector('[data-role="ap-open-quality"]');
+  const openRateBtn = stage.querySelector('[data-role="ap-open-rate"]');
+  const menuBackBtns = Array.from(stage.querySelectorAll('[data-role="ap-menu-back"]'));
+  const menuPanes = Array.from(stage.querySelectorAll("[data-ap-pane]"));
   const qualityList = stage.querySelector('[data-role="ap-quality-list"]');
   const rateList = stage.querySelector('[data-role="ap-rate-list"]');
   const autoSkipInput = stage.querySelector('[data-role="ap-autoskip"]');
@@ -257,19 +261,23 @@
     const baseLabel =
       prefs.quality === "auto"
         ? currentAutoLabel
-          ? `Авто · ${currentAutoLabel}`
+          ? `Авто (${currentAutoLabel})`
           : "Авто"
         : prefs.quality;
     const label = prefs.proxy ? `${baseLabel} · прокси` : baseLabel;
     if (qualityBadge) qualityBadge.textContent = label;
     if (settingsTag) settingsTag.textContent = prefs.quality === "auto" ? "Авто" : prefs.quality;
+    if (qualityValEl) qualityValEl.textContent = baseLabel;
     if (qualityList) {
       qualityList.querySelectorAll("button").forEach((btn) => {
         const active = btn.dataset.quality === prefs.quality;
         btn.classList.toggle("is-active", active);
-        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        btn.setAttribute("aria-checked", active ? "true" : "false");
         if (btn.dataset.quality === "auto") {
-          btn.textContent = currentAutoLabel ? `Авто (${currentAutoLabel})` : "Авто";
+          const textEl = btn.querySelector('[data-role="ap-opt-label"]');
+          if (textEl) {
+            textEl.textContent = currentAutoLabel ? `Авто (${currentAutoLabel})` : "Авто";
+          }
         }
       });
     }
@@ -864,50 +872,88 @@
     startAutoNext();
   });
 
+  function formatRateLabel(rate) {
+    return rate === 1 ? "Обычная" : `${rate}×`;
+  }
+
   function applyPlaybackRate(rate, { announce = false } = {}) {
     prefs.rate = rate;
     video.playbackRate = rate;
     savePrefs();
-    if (rateQuickBtn) {
-      rateQuickBtn.textContent = `${rate}×`;
-      rateQuickBtn.classList.toggle("is-boosted", rate !== 1);
+    if (rateValEl) {
+      rateValEl.textContent = formatRateLabel(rate);
     }
     if (rateList) {
       rateList.querySelectorAll("button").forEach((b) => {
         const active = Number(b.dataset.rate) === rate;
         b.classList.toggle("is-active", active);
-        b.setAttribute("aria-pressed", active ? "true" : "false");
+        b.setAttribute("aria-checked", active ? "true" : "false");
       });
     }
     if (announce) {
-      showToast(rate === 1 ? "Скорость: 1×" : `Скорость: ${rate}×`);
+      showToast(rate === 1 ? "Скорость: обычная" : `Скорость: ${rate}×`);
     }
   }
 
-  if (rateQuickBtn) {
-    rateQuickBtn.addEventListener("click", () => {
-      const idx = QUICK_RATES.indexOf(prefs.rate);
-      const next = QUICK_RATES[(idx + 1) % QUICK_RATES.length];
-      applyPlaybackRate(next, { announce: true });
+  // --- Settings menu (YouTube-style submenus: popover on desktop/fullscreen, bottomSheet on mobile) ---
+  function setMenuView(view) {
+    const target = view || "root";
+    if (settingsContent) settingsContent.dataset.menuView = target;
+    menuPanes.forEach((pane) => {
+      pane.hidden = pane.dataset.apPane !== target;
     });
   }
 
-  // --- Settings menu (popover on desktop/fullscreen, bottomSheet on mobile) -----------
+  function buildCheckmarkSvg() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2.4");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "an-player__menu-check");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "m5 12.5 4.5 4.5L19 7.5");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function dismissSettings() {
+    if (popoverOpen) closePopover();
+    if (window.bottomSheet?.isOpen() && settingsContent?.closest('[data-role="bottom-sheet"]')) {
+      window.bottomSheet.close();
+    }
+  }
+
   function renderSettingsControls() {
     if (qualityList) {
       qualityList.innerHTML = "";
       const options = [];
       if (masterUrl && sources.length > 1) {
-        options.push({ value: "auto", label: currentAutoLabel ? `Авто (${currentAutoLabel})` : "Авто" });
+        options.push({
+          value: "auto",
+          label: currentAutoLabel ? `Авто (${currentAutoLabel})` : "Авто",
+        });
       }
       sources.forEach((s) => options.push({ value: s.label, label: s.label }));
       options.forEach((opt) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "an-player__chip hm-num";
+        btn.className = "an-player__menu-opt hm-num";
+        btn.setAttribute("role", "menuitemradio");
         btn.dataset.quality = opt.value;
-        btn.textContent = opt.label;
-        btn.addEventListener("click", () => setQuality(opt.value));
+        const labelSpan = document.createElement("span");
+        labelSpan.dataset.role = "ap-opt-label";
+        labelSpan.textContent = opt.label;
+        btn.append(buildCheckmarkSvg(), labelSpan);
+        btn.addEventListener("click", () => {
+          setQuality(opt.value);
+          dismissSettings();
+        });
         qualityList.appendChild(btn);
       });
     }
@@ -917,16 +963,41 @@
       RATES.forEach((rate) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "an-player__chip hm-num";
-        btn.textContent = rate === 1 ? "Обычная" : `${rate}×`;
+        btn.className = "an-player__menu-opt hm-num";
+        btn.setAttribute("role", "menuitemradio");
         btn.dataset.rate = String(rate);
+        const labelSpan = document.createElement("span");
+        labelSpan.textContent = formatRateLabel(rate);
+        btn.append(buildCheckmarkSvg(), labelSpan);
         btn.classList.toggle("is-active", prefs.rate === rate);
-        btn.setAttribute("aria-pressed", prefs.rate === rate ? "true" : "false");
-        btn.addEventListener("click", () => applyPlaybackRate(rate, { announce: true }));
+        btn.setAttribute("aria-checked", prefs.rate === rate ? "true" : "false");
+        btn.addEventListener("click", () => {
+          applyPlaybackRate(rate, { announce: true });
+          dismissSettings();
+        });
         rateList.appendChild(btn);
       });
     }
     applyPlaybackRate(prefs.rate, { announce: false });
+
+    if (openQualityBtn) {
+      openQualityBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setMenuView("quality");
+      });
+    }
+    if (openRateBtn) {
+      openRateBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setMenuView("rate");
+      });
+    }
+    menuBackBtns.forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setMenuView("root");
+      });
+    });
 
     if (autoSkipInput) {
       autoSkipInput.checked = prefs.autoSkip;
@@ -951,6 +1022,7 @@
         setProxyMode(proxyInput.checked);
       });
     }
+    setMenuView("root");
     updateQualityLabels();
   }
 
@@ -959,6 +1031,7 @@
     popoverOpen = false;
     if (popover) popover.hidden = true;
     settingsBtns.forEach((btn) => btn.setAttribute("aria-expanded", "false"));
+    setMenuView("root");
     showHud();
   }
 
@@ -966,11 +1039,13 @@
     settingsBtns.forEach((btn) => {
       btn.addEventListener("click", (event) => {
         event.stopPropagation();
+        setMenuView("root");
         if (mobileQuery.matches && !document.fullscreenElement && window.bottomSheet) {
           window.bottomSheet.open({
             title: "Настройки плеера",
             content: settingsContent,
             opener: btn,
+            onClose: () => setMenuView("root"),
           });
           return;
         }

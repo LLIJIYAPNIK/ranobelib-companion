@@ -97,7 +97,8 @@ def test_release_page_renders_custom_hls_player_markup_and_scripts() -> None:
         "ap-play",
         "ap-center-play",
         "ap-speed-pill",
-        "ap-rate-quick",
+        "ap-open-quality",
+        "ap-open-rate",
         "ap-progress",
         "ap-skip",
         "ap-settings-btn",
@@ -109,7 +110,8 @@ def test_release_page_renders_custom_hls_player_markup_and_scripts() -> None:
     ):
         assert f'data-role="{role}"' in html
 
-    # Explicit 10s seek buttons were removed from center overlay (double-tap handles ±10s).
+    # Standalone quick-rate button moved into Settings submenu; ±10s buttons stay removed.
+    assert 'data-role="ap-rate-quick"' not in html
     assert 'data-role="ap-seek-back"' not in html
     assert 'data-role="ap-seek-fwd"' not in html
 

@@ -234,13 +234,6 @@
               <div class="an-player__group">
                 <button
                   type="button"
-                  class="an-player__btn an-player__btn--rate hm-num"
-                  data-role="ap-rate-quick"
-                  aria-label="Скорость воспроизведения"
-                  title="Скорость воспроизведения"
-                >1×</button>
-                <button
-                  type="button"
                   class="an-player__btn an-player__btn--desktop"
                   data-role="ap-settings-btn"
                   aria-haspopup="true"
@@ -266,28 +259,68 @@
         </div>
 
         <div class="an-player__popover" data-role="ap-popover" hidden>
-          <div class="an-player__settings" data-role="ap-settings-content">
-            <div class="an-player__set-group">
-              <p class="an-player__set-label">Качество</p>
-              <div class="an-player__chips" data-role="ap-quality-list"></div>
+          <div class="an-player__settings" data-role="ap-settings-content" data-menu-view="root">
+            {# Root view: YouTube-style clean rows + toggles #}
+            <div class="an-player__menu-pane" data-ap-pane="root">
+              <button type="button" class="an-player__menu-row" data-role="ap-open-quality">
+                <span class="an-player__menu-row-lead">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="17" cy="18" r="2.2"/></svg>
+                  <span>Качество</span>
+                </span>
+                <span class="an-player__menu-row-val">
+                  <span class="hm-num" data-role="ap-quality-val">Авто</span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                </span>
+              </button>
+
+              <button type="button" class="an-player__menu-row" data-role="ap-open-rate">
+                <span class="an-player__menu-row-lead">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+                  <span>Скорость</span>
+                </span>
+                <span class="an-player__menu-row-val">
+                  <span class="hm-num" data-role="ap-rate-val">Обычная</span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                </span>
+              </button>
+
+              <div class="an-player__menu-sep" aria-hidden="true"></div>
+
+              <label class="an-player__menu-switch">
+                <span class="an-player__menu-switch-label">Автопропуск опенинга</span>
+                <input type="checkbox" class="an-player__toggle-input" data-role="ap-autoskip">
+                <span class="an-player__toggle-track" aria-hidden="true"></span>
+              </label>
+
+              <label class="an-player__menu-switch">
+                <span class="an-player__menu-switch-label">Автопереход серий</span>
+                <input type="checkbox" class="an-player__toggle-input" data-role="ap-autonext-toggle">
+                <span class="an-player__toggle-track" aria-hidden="true"></span>
+              </label>
+
+              <label class="an-player__menu-switch">
+                <span class="an-player__menu-switch-label">Прокси через сервер</span>
+                <input type="checkbox" class="an-player__toggle-input" data-role="ap-proxy-toggle">
+                <span class="an-player__toggle-track" aria-hidden="true"></span>
+              </label>
             </div>
-            <div class="an-player__set-group">
-              <p class="an-player__set-label">Скорость</p>
-              <div class="an-player__chips" data-role="ap-rate-list"></div>
+
+            {# Quality submenu #}
+            <div class="an-player__menu-pane" data-ap-pane="quality" hidden>
+              <button type="button" class="an-player__menu-back" data-role="ap-menu-back">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+                <span>Качество</span>
+              </button>
+              <div class="an-player__menu-list" data-role="ap-quality-list" role="radiogroup" aria-label="Качество видео"></div>
             </div>
-            <div class="an-player__set-group an-player__set-switches">
-              <label class="an-player__switch">
-                <span>Автопропуск опенинга и эндинга</span>
-                <input type="checkbox" data-role="ap-autoskip">
-              </label>
-              <label class="an-player__switch">
-                <span>Автопереход на следующую серию</span>
-                <input type="checkbox" data-role="ap-autonext-toggle">
-              </label>
-              <label class="an-player__switch">
-                <span>Прокси через сервер</span>
-                <input type="checkbox" data-role="ap-proxy-toggle">
-              </label>
+
+            {# Playback speed submenu #}
+            <div class="an-player__menu-pane" data-ap-pane="rate" hidden>
+              <button type="button" class="an-player__menu-back" data-role="ap-menu-back">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+                <span>Скорость воспроизведения</span>
+              </button>
+              <div class="an-player__menu-list" data-role="ap-rate-list" role="radiogroup" aria-label="Скорость воспроизведения"></div>
             </div>
           </div>
         </div>
