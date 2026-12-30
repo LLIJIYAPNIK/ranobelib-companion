@@ -1101,15 +1101,26 @@
     }
   });
 
-  // Expose minimal API for PR 375 watch-progress sync
+  // Expose minimal API for PR 375 watch-progress sync & clickable comment timestamps
   stage._animePlayer = {
-    seekTo(seconds) {
-      if (!Number.isFinite(seconds) || seconds <= 0) return;
+    seekTo(seconds, { play = false, announce = false } = {}) {
+      if (!Number.isFinite(seconds) || seconds < 0) return;
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+      const clamped = dur !== null ? Math.min(seconds, Math.max(0, dur - 0.5)) : seconds;
       if (video.readyState >= 1) {
-        video.currentTime = seconds;
+        video.currentTime = clamped;
       } else {
-        pendingSeekTime = seconds;
+        pendingSeekTime = clamped;
       }
+      if (announce) {
+        showToast(`Переход к ${formatTime(clamped)}`);
+      }
+      if (play) {
+        cancelAutoNext();
+        userWantsPlay = true;
+        attemptPlay();
+      }
+      showHud();
     },
     getState() {
       return {

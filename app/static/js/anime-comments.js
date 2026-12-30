@@ -8,14 +8,20 @@
   const episodeId = root.dataset.episodeId || "";
   const isAuthenticated = root.dataset.authenticated === "1";
   const isEmailVerified = root.dataset.emailVerified === "1";
+  const viewerAvatar = root.dataset.viewerAvatar || "";
+  const viewerInitials = root.dataset.viewerInitials || "?";
   if (!alias) return;
 
   const scopeTabs = Array.from(root.querySelectorAll('[data-role="ac-scope-tab"]'));
+  const sortBtns = Array.from(root.querySelectorAll('[data-role="ac-sort-btn"]'));
+  const totalHeadingEl = root.querySelector('[data-role="ac-total-heading"]');
   const epCountEl = root.querySelector('[data-role="ac-count-episode"]');
   const relCountEl = root.querySelector('[data-role="ac-count-release"]');
   const listEl = root.querySelector('[data-role="ac-list"]');
   const form = root.querySelector('[data-role="ac-form"]');
   const input = root.querySelector('[data-role="ac-input"]');
+  const composerFoot = root.querySelector('[data-role="ac-composer-foot"]');
+  const cancelBtn = root.querySelector('[data-role="ac-cancel"]');
   const fileInput = root.querySelector('[data-role="ac-file"]');
   const submitBtn = root.querySelector('[data-role="ac-submit"]');
   const errorEl = root.querySelector('[data-role="ac-error"]');
@@ -28,8 +34,26 @@
   const previewClear = root.querySelector('[data-role="ac-attach-clear"]');
 
   let currentScope = episodeId ? "episode" : "release";
+  let currentSort = "popular";
   let replyParentId = null;
   let previewObjectUrl = null;
+  const expandedThreads = new Set();
+
+  const TIMESTAMP_RE = /\b(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)\b/g;
+
+  function pluralRu(n, one, few, many) {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+  }
+
+  function autoResize(el) {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }
 
   function showError(msg) {
     if (!errorEl) return;
@@ -54,15 +78,132 @@
     if (previewBox) previewBox.hidden = true;
   }
 
-  function formatDate(iso) {
+  function formatExactDate(iso) {
     if (!iso) return "";
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return "";
     return date.toLocaleString("ru-RU", {
       day: "2-digit",
       month: "short",
+      year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+    });
+  }
+
+  function formatRelativeDate(iso) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+    if (diffSec < 60) return "только что";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins} мин назад`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} ${pluralRu(hours, "час", "часа", "часов")} назад`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days} ${pluralRu(days, "день", "дня", "дней")} назад`;
+    const weeks = Math.floor(days / 7);
+    if (days < 30) return `${weeks} ${pluralRu(weeks, "неделю", "недели", "недель")} назад`;
+    const months = Math.floor(days / 30);
+    if (months < 12) return `${months} ${pluralRu(months, "месяц", "месяца", "месяцев")} назад`;
+    const years = Math.floor(days / 365);
+    return `${years} ${pluralRu(years, "год", "года", "лет")} назад`;
+  }
+
+  function countDescendants(comment) {
+    if (!Array.isArray(comment.replies) || !comment.replies.length) return 0;
+    let total = 0;
+    comment.replies.forEach((child) => {
+      total += 1 + countDescendants(child);
+    });
+    return total;
+  }
+
+  function createAvatarEl(avatarUrl, initials, { small = false, userId = null } = {}) {
+    const el = document.createElement(userId ? "a" : "span");
+    el.className = `an-c-avatar${small ? " an-c-avatar--sm" : ""}`;
+    if (userId) {
+      el.href = `/profile/${userId}`;
+      el.setAttribute("aria-hidden", "true");
+      el.tabIndex = -1;
+    } else {
+      el.setAttribute("aria-hidden", "true");
+    }
+    if (avatarUrl) {
+      const img = document.createElement("img");
+      img.src = avatarUrl;
+      img.alt = "";
+      img.loading = "lazy";
+      el.appendChild(img);
+    } else {
+      el.textContent = initials || "?";
+    }
+    return el;
+  }
+
+  function linkifyTimestamps(container) {
+    const stage = document.querySelector('[data-role="anime-player-stage"]');
+    if (!stage) return;
+    const maxDur = Number(stage.dataset.episodeDuration || "0") || 0;
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let current = walker.nextNode();
+    while (current) {
+      const parent = current.parentElement;
+      if (parent && !parent.closest("a, code, pre, button")) {
+        if (TIMESTAMP_RE.test(current.nodeValue || "")) {
+          textNodes.push(current);
+        }
+        TIMESTAMP_RE.lastIndex = 0;
+      }
+      current = walker.nextNode();
+    }
+
+    textNodes.forEach((node) => {
+      const text = node.nodeValue || "";
+      TIMESTAMP_RE.lastIndex = 0;
+      const frag = document.createDocumentFragment();
+      let lastIndex = 0;
+      let match = TIMESTAMP_RE.exec(text);
+      while (match) {
+        const [full, hStr, mStr, sStr] = match;
+        const hours = hStr ? Number(hStr) : 0;
+        const mins = Number(mStr);
+        const secs = Number(sStr);
+        const totalSec = hours * 3600 + mins * 60 + secs;
+        // Skip implausible timestamps past video duration + tolerance (if duration known).
+        const plausible = !maxDur || totalSec <= maxDur + 120;
+        if (plausible) {
+          if (match.index > lastIndex) {
+            frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+          }
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "an-c-ts hm-num";
+          btn.dataset.seekSeconds = String(totalSec);
+          btn.textContent = full;
+          btn.title = `Перейти к ${full}`;
+          btn.addEventListener("click", () => {
+            const playerStage = document.querySelector('[data-role="anime-player-stage"]');
+            playerStage?._animePlayer?.seekTo(totalSec, { play: true, announce: true });
+            const rect = playerStage?.getBoundingClientRect();
+            if (rect && (rect.top < 0 || rect.top > window.innerHeight * 0.5)) {
+              playerStage.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          });
+          frag.appendChild(btn);
+          lastIndex = match.index + full.length;
+        }
+        match = TIMESTAMP_RE.exec(text);
+      }
+      if (lastIndex > 0) {
+        if (lastIndex < text.length) {
+          frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
+        node.replaceWith(frag);
+      }
     });
   }
 
@@ -94,54 +235,167 @@
     return wrap;
   }
 
-  function renderCommentNode(comment, depth = 0) {
+  function makeSvgIcon(pathD, { size = 16, filled = false } = {}) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("fill", filled ? "currentColor" : "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", pathD);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  const THUMB_UP_PATH =
+    "M7 10v10M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z";
+  const THUMB_DOWN_PATH =
+    "M17 14V4M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
+  const CHEVRON_DOWN_PATH = "m6 9 6 6 6-6";
+
+  function openInlineReply(mainCol, comment, rootId) {
+    const existing = mainCol.querySelector(":scope > .an-c-inline-reply");
+    if (existing) {
+      existing.querySelector("textarea")?.focus();
+      return;
+    }
+
+    const replyForm = document.createElement("form");
+    replyForm.className = "an-c-inline-reply";
+    replyForm.noValidate = true;
+
+    replyForm.appendChild(createAvatarEl(viewerAvatar, viewerInitials, { small: true }));
+
+    const rMain = document.createElement("div");
+    rMain.className = "an-c-inline-reply__main";
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "an-c-yt-input";
+    textarea.rows = 1;
+    textarea.maxLength = 2000;
+    textarea.placeholder = `Ответить ${comment.author}…`;
+    textarea.setAttribute("aria-label", `Ответ для ${comment.author}`);
+    textarea.addEventListener("input", () => autoResize(textarea));
+    rMain.appendChild(textarea);
+
+    const err = document.createElement("p");
+    err.className = "an-c-error";
+    err.hidden = true;
+    rMain.appendChild(err);
+
+    const foot = document.createElement("div");
+    foot.className = "an-c-inline-reply__foot";
+
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "an-c-cancel-btn";
+    cancel.textContent = "Отмена";
+    cancel.addEventListener("click", () => replyForm.remove());
+
+    const send = document.createElement("button");
+    send.type = "submit";
+    send.className = "an-c-submit-btn";
+    send.textContent = "Ответить";
+
+    foot.append(cancel, send);
+    rMain.appendChild(foot);
+    replyForm.appendChild(rMain);
+
+    replyForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const body = textarea.value.trim();
+      if (!body) {
+        err.textContent = "Напишите текст ответа";
+        err.hidden = false;
+        return;
+      }
+      err.hidden = true;
+      send.disabled = true;
+      const fd = new FormData();
+      fd.set("scope", currentScope);
+      if (currentScope === "episode" && episodeId) fd.set("episode_id", episodeId);
+      fd.set("body", body);
+      fd.set("parent_comment_id", String(comment.id));
+      try {
+        const res = await fetch(`/anime/${encodeURIComponent(alias)}/comments`, {
+          method: "POST",
+          body: fd,
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          err.textContent = data.detail || "Не удалось отправить ответ";
+          err.hidden = false;
+          return;
+        }
+        expandedThreads.add(rootId);
+        replyForm.remove();
+        await loadComments();
+      } catch (_e) {
+        err.textContent = "Сетевая ошибка — попробуйте ещё раз";
+        err.hidden = false;
+      } finally {
+        send.disabled = false;
+      }
+    });
+
+    const actions = mainCol.querySelector(":scope > .an-c-actions");
+    if (actions) {
+      actions.after(replyForm);
+    } else {
+      mainCol.appendChild(replyForm);
+    }
+    textarea.focus();
+  }
+
+  function renderCommentNode(comment, depth = 0, rootId = comment.id) {
     const item = document.createElement("article");
     item.className = `an-c-item${depth > 0 ? " an-c-item--reply" : ""}`;
     item.dataset.commentId = String(comment.id);
 
+    item.appendChild(
+      createAvatarEl(comment.avatar_url, comment.avatar_initials, {
+        small: depth > 0,
+        userId: comment.user_id,
+      })
+    );
+
+    const mainCol = document.createElement("div");
+    mainCol.className = "an-c-main";
+
     const head = document.createElement("header");
     head.className = "an-c-item__head";
 
-    const avatar = document.createElement("span");
-    avatar.className = "an-c-avatar";
-    avatar.setAttribute("aria-hidden", "true");
-    if (comment.avatar_url) {
-      const img = document.createElement("img");
-      img.src = comment.avatar_url;
-      img.alt = "";
-      avatar.appendChild(img);
-    } else {
-      avatar.textContent = comment.avatar_initials || "?";
-    }
-    head.appendChild(avatar);
-
-    const who = document.createElement("div");
-    who.className = "an-c-who";
     const authorLink = document.createElement("a");
     authorLink.className = "an-c-author";
     authorLink.href = `/profile/${comment.user_id}`;
     authorLink.textContent = comment.author;
-    who.appendChild(authorLink);
+    head.appendChild(authorLink);
 
-    const time = document.createElement("span");
+    const time = document.createElement("time");
     time.className = "an-c-time hm-num";
-    time.textContent = formatDate(comment.created_at);
-    who.appendChild(time);
+    time.dateTime = comment.created_at || "";
+    time.title = formatExactDate(comment.created_at);
+    time.textContent = formatRelativeDate(comment.created_at);
+    head.appendChild(time);
 
     if (comment.updated_at && !comment.is_deleted) {
       const edited = document.createElement("span");
       edited.className = "an-c-edited";
       edited.textContent = "(изменено)";
-      who.appendChild(edited);
+      head.appendChild(edited);
     }
     if (comment.is_hidden && comment.is_owner) {
       const hiddenMark = document.createElement("span");
       hiddenMark.className = "an-c-hidden-badge";
       hiddenMark.textContent = "скрыт модератором";
-      who.appendChild(hiddenMark);
+      head.appendChild(hiddenMark);
     }
-    head.appendChild(who);
-    item.appendChild(head);
+    mainCol.appendChild(head);
 
     const bodyWrap = document.createElement("div");
     bodyWrap.className = "an-c-body";
@@ -159,41 +413,124 @@
       if (comment.body_html) {
         // body_html is double-sanitized server-side via markdown_render.render_comment_body.
         bodyWrap.innerHTML = comment.body_html;
+        linkifyTimestamps(bodyWrap);
       }
       const media = renderAttachment(comment);
       if (media) bodyWrap.appendChild(media);
     }
-    item.appendChild(bodyWrap);
+    mainCol.appendChild(bodyWrap);
+
+    // Long comment collapse ("Читать дальше" like YouTube).
+    if (!comment.is_deleted && !comment.is_hidden && (bodyWrap.textContent || "").length > 360) {
+      bodyWrap.classList.add("an-c-body--clamped");
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "an-c-readmore";
+      moreBtn.textContent = "Читать дальше";
+      moreBtn.addEventListener("click", () => {
+        const clamped = bodyWrap.classList.toggle("an-c-body--clamped");
+        moreBtn.textContent = clamped ? "Читать дальше" : "Свернуть";
+      });
+      mainCol.appendChild(moreBtn);
+    }
 
     if (!comment.is_deleted && !(comment.is_hidden && !comment.is_owner)) {
       const actions = document.createElement("div");
       actions.className = "an-c-actions";
+
+      let likes = Number(comment.likes || 0);
+      let myReaction = comment.my_reaction ?? null;
+
+      const likeBtn = document.createElement("button");
+      likeBtn.type = "button";
+      likeBtn.className = "an-c-vote an-c-vote--like";
+      likeBtn.dataset.role = "ac-like";
+      likeBtn.setAttribute("aria-label", "Нравится");
+
+      const likeCountSpan = document.createElement("span");
+      likeCountSpan.className = "hm-num";
+
+      const dislikeBtn = document.createElement("button");
+      dislikeBtn.type = "button";
+      dislikeBtn.className = "an-c-vote an-c-vote--dislike";
+      dislikeBtn.dataset.role = "ac-dislike";
+      dislikeBtn.setAttribute("aria-label", "Не нравится");
+
+      function syncVotes() {
+        likeBtn.replaceChildren(
+          makeSvgIcon(THUMB_UP_PATH, { size: 15, filled: myReaction === 1 }),
+          likeCountSpan
+        );
+        likeCountSpan.textContent = likes > 0 ? String(likes) : "";
+        likeBtn.classList.toggle("is-active", myReaction === 1);
+        likeBtn.setAttribute("aria-pressed", myReaction === 1 ? "true" : "false");
+
+        dislikeBtn.replaceChildren(
+          makeSvgIcon(THUMB_DOWN_PATH, { size: 15, filled: myReaction === -1 })
+        );
+        dislikeBtn.classList.toggle("is-active", myReaction === -1);
+        dislikeBtn.setAttribute("aria-pressed", myReaction === -1 ? "true" : "false");
+      }
+
+      async function sendVote(value) {
+        if (!isAuthenticated) {
+          window.location.href = "/login";
+          return;
+        }
+        likeBtn.disabled = true;
+        dislikeBtn.disabled = true;
+        try {
+          const res = await fetch(
+            `/anime/${encodeURIComponent(alias)}/comments/${comment.id}/reaction`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ value }),
+            }
+          );
+          if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+          }
+          if (res.ok) {
+            const data = await res.json();
+            likes = Number(data.likes || 0);
+            myReaction = data.my_reaction ?? null;
+            syncVotes();
+          }
+        } finally {
+          likeBtn.disabled = false;
+          dislikeBtn.disabled = false;
+        }
+      }
+
+      if (!comment.is_hidden) {
+        syncVotes();
+        likeBtn.addEventListener("click", () => sendVote(1));
+        dislikeBtn.addEventListener("click", () => sendVote(-1));
+        actions.append(likeBtn, dislikeBtn);
+      }
 
       if (isAuthenticated && isEmailVerified && !comment.is_hidden) {
         const replyBtn = document.createElement("button");
         replyBtn.type = "button";
         replyBtn.className = "an-c-action";
         replyBtn.textContent = "Ответить";
-        replyBtn.addEventListener("click", () => {
-          replyParentId = comment.id;
-          if (replyingLabel) replyingLabel.textContent = `Ответ для ${comment.author}`;
-          if (replyingBar) replyingBar.hidden = false;
-          input?.focus();
-        });
+        replyBtn.addEventListener("click", () => openInlineReply(mainCol, comment, rootId));
         actions.appendChild(replyBtn);
       }
 
       if (comment.is_owner && !comment.is_hidden) {
         const editBtn = document.createElement("button");
         editBtn.type = "button";
-        editBtn.className = "an-c-action";
+        editBtn.className = "an-c-action an-c-action--subtle";
         editBtn.textContent = "Редактировать";
-        editBtn.addEventListener("click", () => openInlineEdit(item, bodyWrap, comment));
+        editBtn.addEventListener("click", () => openInlineEdit(mainCol, bodyWrap, comment));
         actions.appendChild(editBtn);
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
-        delBtn.className = "an-c-action an-c-action--danger";
+        delBtn.className = "an-c-action an-c-action--subtle an-c-action--danger";
         delBtn.textContent = "Удалить";
         delBtn.addEventListener("click", async () => {
           delBtn.disabled = true;
@@ -213,7 +550,7 @@
       if (isAuthenticated && isEmailVerified && !comment.is_owner && !comment.is_hidden) {
         const reportBtn = document.createElement("button");
         reportBtn.type = "button";
-        reportBtn.className = "an-c-action";
+        reportBtn.className = "an-c-action an-c-action--subtle";
         reportBtn.textContent = "Пожаловаться";
         reportBtn.addEventListener("click", () => {
           window.reportForm?.open({
@@ -226,7 +563,7 @@
       }
 
       if (actions.childElementCount > 0) {
-        item.appendChild(actions);
+        mainCol.appendChild(actions);
       }
     }
 
@@ -234,24 +571,58 @@
       const repliesWrap = document.createElement("div");
       repliesWrap.className = "an-c-replies";
       comment.replies.forEach((reply) => {
-        repliesWrap.appendChild(renderCommentNode(reply, depth + 1));
+        repliesWrap.appendChild(renderCommentNode(reply, depth + 1, rootId));
       });
-      item.appendChild(repliesWrap);
+
+      if (depth === 0) {
+        const totalReplies = countDescendants(comment);
+        const isOpen = expandedThreads.has(comment.id);
+        repliesWrap.hidden = !isOpen;
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "an-c-replies-toggle";
+        toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+        const labelSpan = document.createElement("span");
+        const syncToggle = (open) => {
+          toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+          labelSpan.textContent = open
+            ? "Скрыть ответы"
+            : `${totalReplies} ${pluralRu(totalReplies, "ответ", "ответа", "ответов")}`;
+        };
+        toggleBtn.append(makeSvgIcon(CHEVRON_DOWN_PATH, { size: 15 }), labelSpan);
+        syncToggle(isOpen);
+
+        toggleBtn.addEventListener("click", () => {
+          const nextOpen = repliesWrap.hidden;
+          repliesWrap.hidden = !nextOpen;
+          if (nextOpen) expandedThreads.add(comment.id);
+          else expandedThreads.delete(comment.id);
+          syncToggle(nextOpen);
+        });
+
+        mainCol.append(toggleBtn, repliesWrap);
+      } else {
+        mainCol.appendChild(repliesWrap);
+      }
     }
 
+    item.appendChild(mainCol);
     return item;
   }
 
-  function openInlineEdit(item, bodyWrap, comment) {
-    if (item.querySelector(".an-c-edit-form")) return;
+  function openInlineEdit(mainCol, bodyWrap, comment) {
+    if (mainCol.querySelector(":scope > .an-c-edit-form")) return;
     const editForm = document.createElement("form");
     editForm.className = "an-c-edit-form";
 
     const textarea = document.createElement("textarea");
-    textarea.className = "ui-input an-c-textarea";
-    textarea.rows = 3;
+    textarea.className = "an-c-yt-input";
+    textarea.rows = 2;
     textarea.maxLength = 2000;
     textarea.value = comment.body_raw || "";
+    textarea.addEventListener("input", () => autoResize(textarea));
     editForm.appendChild(textarea);
 
     const err = document.createElement("p");
@@ -261,19 +632,19 @@
 
     const row = document.createElement("div");
     row.className = "an-c-edit-actions";
-    const save = document.createElement("button");
-    save.type = "submit";
-    save.className = "wn-btn wn-btn--primary an-stage__nav-btn";
-    save.textContent = "Сохранить";
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.className = "wn-btn wn-btn--secondary an-stage__nav-btn";
+    cancel.className = "an-c-cancel-btn";
     cancel.textContent = "Отмена";
     cancel.addEventListener("click", () => {
       editForm.remove();
       bodyWrap.hidden = false;
     });
-    row.append(save, cancel);
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "an-c-submit-btn";
+    save.textContent = "Сохранить";
+    row.append(cancel, save);
     editForm.appendChild(row);
 
     editForm.addEventListener("submit", async (event) => {
@@ -303,12 +674,22 @@
 
     bodyWrap.hidden = true;
     bodyWrap.after(editForm);
+    autoResize(textarea);
     textarea.focus();
+  }
+
+  function updateHeadingCount(activeCount) {
+    if (!totalHeadingEl) return;
+    if (activeCount > 0) {
+      totalHeadingEl.textContent = `${activeCount} ${pluralRu(activeCount, "комментарий", "комментария", "комментариев")}`;
+    } else {
+      totalHeadingEl.textContent = "Комментарии";
+    }
   }
 
   async function loadComments() {
     if (!listEl) return;
-    const params = new URLSearchParams({ scope: currentScope });
+    const params = new URLSearchParams({ scope: currentScope, sort: currentSort });
     if (episodeId) params.set("episode_id", episodeId);
     try {
       const res = await fetch(`/anime/${encodeURIComponent(alias)}/comments?${params.toString()}`);
@@ -320,6 +701,10 @@
       if (relCountEl && typeof data.release_count === "number") {
         relCountEl.textContent = String(data.release_count);
       }
+      const activeCount =
+        currentScope === "episode" ? Number(data.episode_count || 0) : Number(data.release_count || 0);
+      updateHeadingCount(activeCount);
+
       listEl.replaceChildren();
       if (!data.comments || !data.comments.length) {
         const empty = document.createElement("p");
@@ -331,7 +716,7 @@
         listEl.appendChild(empty);
         return;
       }
-      data.comments.forEach((c) => listEl.appendChild(renderCommentNode(c, 0)));
+      data.comments.forEach((c) => listEl.appendChild(renderCommentNode(c, 0, c.id)));
     } catch (_err) {
       listEl.replaceChildren();
       const errP = document.createElement("p");
@@ -357,8 +742,46 @@
     });
   });
 
+  // Sort switching ("Популярные" / "Сначала новые")
+  sortBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextSort = btn.dataset.sort;
+      if (!nextSort || nextSort === currentSort) return;
+      currentSort = nextSort;
+      sortBtns.forEach((b) => {
+        const active = b.dataset.sort === currentSort;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      loadComments();
+    });
+  });
+
   if (replyCancel) replyCancel.addEventListener("click", clearReply);
   if (previewClear) previewClear.addEventListener("click", clearAttachment);
+
+  if (input) {
+    input.addEventListener("focus", () => {
+      if (composerFoot) composerFoot.hidden = false;
+    });
+    input.addEventListener("input", () => {
+      autoResize(input);
+      if (composerFoot) composerFoot.hidden = false;
+    });
+  }
+
+  if (cancelBtn) {
+    cancelBtn.addEventListener("click", () => {
+      if (input) {
+        input.value = "";
+        input.style.height = "";
+      }
+      showError("");
+      clearReply();
+      clearAttachment();
+      if (composerFoot) composerFoot.hidden = true;
+    });
+  }
 
   if (fileInput) {
     fileInput.addEventListener("change", () => {
@@ -380,6 +803,7 @@
       }
       if (previewName) previewName.textContent = file.name;
       if (previewBox) previewBox.hidden = false;
+      if (composerFoot) composerFoot.hidden = false;
     });
   }
 
@@ -413,8 +837,10 @@
           return;
         }
         input.value = "";
+        input.style.height = "";
         clearReply();
         clearAttachment();
+        if (composerFoot) composerFoot.hidden = true;
         await loadComments();
       } catch (_err) {
         showError("Сетевая ошибка — попробуйте ещё раз");
