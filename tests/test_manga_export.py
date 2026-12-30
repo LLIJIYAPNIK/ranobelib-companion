@@ -417,6 +417,9 @@ def test_manga_export_js_handles_queue_eta_and_cache() -> None:
     assert "eta_seconds" in js
     assert "из кэша" in js
     assert "triggerFileDownload" in js
+    # status and estimate button live in the sibling .mg-tp-export-meta outside manga-export-panel
+    assert 'document.querySelector(\'[data-role="manga-export-status"]\')' in js
+    assert 'document.querySelector(\'[data-role="manga-estimate-size"]\')' in js
 
     sw = (root / "app/pwa/service-worker.js").read_text(encoding="utf-8")
     assert 'pathname.endsWith("/file") || pathname.endsWith("/export")' in sw
