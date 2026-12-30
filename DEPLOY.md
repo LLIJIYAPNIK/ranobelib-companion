@@ -77,6 +77,9 @@ from ever sending the cookie back).
 | `ADMIN_SESSION_TTL_SECONDS` | no | 2 hours | How long an admin login lasts before `/admin` asks for the password again. |
 | `ADMIN_TIMEZONE` | no | `UTC` | IANA time zone (e.g. `Europe/Moscow`) the admin panel shows the server's date/time and groups its stats in. An unknown name falls back to UTC with a warning in the log. |
 | `ADMIN_AUDIT_RETENTION_DAYS` | no | `365` | How many days the admin action log keeps an entry; older entries are removed at startup and then once a day. Anything but a positive whole number falls back to 365 with a warning. |
+| `UVICORN_WORKERS` | no | `4` (in `docker-compose.yml`) | Number of `uvicorn` worker processes in the `app` web container (passed to `uvicorn` via `WEB_CONCURRENCY`). The separate `jobs` container always runs 1 worker on `127.0.0.1:8001` for whole-title downloads, exports, and `/admin`. |
+| `APP_ROLE` | no | `all` | Process role (`all`, `web`, or `jobs`). Set to `web` on multi-worker web containers so only the single-worker `jobs` container runs daily background retention. |
+| `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` | no | auto (`2` / `15` in compose) | Per-process PostgreSQL connection pool bounds; auto-scaled down when `WEB_CONCURRENCY > 1` so `workers * max_size` stays safely under `PG_MAX_CONNECTIONS` (default `150`). |
 
 Local development also reads these same variables, but every one of them falls back to a
 working default under the project directory except `DATABASE_URL` - see `README.md`'s

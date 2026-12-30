@@ -148,6 +148,7 @@ _DEFAULT_MANGA_EXPORT_CACHE_TTL_SECONDS = 2 * 60 * 60  # 2 hours
 _DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES = 5 * 1024 * 1024 * 1024  # 5 GiB
 _DEFAULT_LIBSOCIAL_PROXY_SCOPE: Literal["all", "bulk"] = "all"
 _DEFAULT_LIBSOCIAL_PROXY_REQUEST_DELAY = 0.2
+_DEFAULT_APP_ROLE: Literal["all", "web", "jobs"] = "all"
 
 
 @dataclass(frozen=True)
@@ -189,6 +190,9 @@ class Settings:
     libsocial_proxy_include_direct: bool = False
     libsocial_proxy_scope: Literal["all", "bulk"] = _DEFAULT_LIBSOCIAL_PROXY_SCOPE
     libsocial_proxy_request_delay: float = _DEFAULT_LIBSOCIAL_PROXY_REQUEST_DELAY
+    app_role: Literal["all", "web", "jobs"] = _DEFAULT_APP_ROLE
+    db_pool_min_size: int | None = None
+    db_pool_max_size: int | None = None
 
     @property
     def admin_enabled(self) -> bool:
@@ -399,6 +403,20 @@ def _libsocial_proxy_scope() -> Literal["all", "bulk"]:
     return _DEFAULT_LIBSOCIAL_PROXY_SCOPE
 
 
+def _app_role() -> Literal["all", "web", "jobs"]:
+    raw = os.environ.get("APP_ROLE", "").strip().lower()
+    if not raw:
+        return _DEFAULT_APP_ROLE
+    if raw in ("all", "web", "jobs"):
+        return raw  # type: ignore[return-value]
+    logger.warning(
+        "APP_ROLE=%r must be 'all', 'web', or 'jobs' - using %r.",
+        raw,
+        _DEFAULT_APP_ROLE,
+    )
+    return _DEFAULT_APP_ROLE
+
+
 @lru_cache
 def get_settings() -> Settings:
     is_production = os.environ.get("ENVIRONMENT") == "production"
@@ -487,4 +505,7 @@ def get_settings() -> Settings:
         libsocial_proxy_request_delay=_non_negative_float_env(
             "LIBSOCIAL_PROXY_REQUEST_DELAY", _DEFAULT_LIBSOCIAL_PROXY_REQUEST_DELAY
         ),
+        app_role=_app_role(),
+        db_pool_min_size=_optional_positive_int_env("DB_POOL_MIN_SIZE", None),
+        db_pool_max_size=_optional_positive_int_env("DB_POOL_MAX_SIZE", None),
     )
