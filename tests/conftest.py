@@ -63,6 +63,7 @@ def _reset_admin_stats() -> Iterator[None]:
     loading doesn't pull in the app."""
     from app.api.images import clear_view_cache
     from app.db.admin_stats import clear_cache
+    from app.jobs.manga_export import reset_manga_export_state
     from app.services.anime import clear_references_cache
     from app.services.catalog import clear_catalog_cache
     from app.services.manga import clear_manga_catalog_cache
@@ -76,6 +77,7 @@ def _reset_admin_stats() -> Iterator[None]:
     clear_catalog_cache()
     clear_manga_catalog_cache()
     clear_title_caches()
+    reset_manga_export_state()
     yield
     clear_cache()
     clear()
@@ -84,6 +86,7 @@ def _reset_admin_stats() -> Iterator[None]:
     clear_catalog_cache()
     clear_manga_catalog_cache()
     clear_title_caches()
+    reset_manga_export_state()
 
 
 @pytest.fixture(autouse=True)

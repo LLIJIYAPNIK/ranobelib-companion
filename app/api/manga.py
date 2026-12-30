@@ -47,10 +47,13 @@ from app.db.manga_progress import (
 from app.db.users import User
 from app.jobs.manga_export import (
     MangaExportQueueFullError,
+    cancel_manga_export_job,
     estimate_manga_eta_seconds,
     get_manga_job,
     get_manga_job_file,
     get_manga_queue_position,
+    mark_manga_job_delivered,
+    record_manga_export_history,
     start_manga_export_job,
 )
 from app.markdown_render import render_comment_body
@@ -1329,18 +1332,25 @@ class _MangaDownloadPayload(BaseModel):
 async def start_manga_title_download(
     slug_url: str,
     payload: _MangaDownloadPayload,
+    current_user: Annotated[User | None, Depends(get_current_user)] = None,
 ) -> JSONResponse:
     """Start a background job exporting all open chapters of a manga to CBZ or PDF."""
     chosen_fmt = _require_manga_export_format(payload.fmt)
+    user_id = current_user.id if current_user is not None else None
     try:
         job = start_manga_export_job(
-            slug_url, chosen_fmt, translation_index=payload.translation_index
+            slug_url,
+            chosen_fmt,
+            translation_index=payload.translation_index,
+            user_id=user_id,
         )
     except MangaExportQueueFullError as exc:
         raise HTTPException(
             status_code=429,
             detail="Очередь скачивания манги заполнена, попробуйте чуть позже",
         ) from exc
+    if job.cached and user_id is not None:
+        await record_manga_export_history(job, "done", user_ids={user_id})
     slug_q = quote(slug_url, safe="")
     return JSONResponse(
         {
@@ -1378,14 +1388,35 @@ async def manga_download_status(slug_url: str, job_id: str) -> JSONResponse:
     )
 
 
+@router.post("/{slug_url}/download/{job_id}/cancel")
+async def cancel_manga_title_download(
+    slug_url: str,
+    job_id: str,
+    current_user: Annotated[User, Depends(require_current_user)],
+) -> Response:
+    job = get_manga_job(job_id)
+    if job is None or job.slug_url != slug_url:
+        raise HTTPException(status_code=404, detail="Задача скачивания не найдена")
+    if cancel_manga_export_job(job.id, current_user.id):
+        await record_manga_export_history(
+            job, "cancelled", chapter_count=job.completed or None, user_ids={current_user.id}
+        )
+    return Response(status_code=204)
+
+
 @router.get("/{slug_url}/download/{job_id}/file")
-async def manga_download_file(slug_url: str, job_id: str) -> FileResponse:
+async def manga_download_file(
+    slug_url: str,
+    job_id: str,
+    current_user: Annotated[User | None, Depends(get_current_user)] = None,
+) -> FileResponse:
     job = get_manga_job(job_id)
     if job is None or job.slug_url != slug_url:
         raise HTTPException(status_code=404, detail="Файл не найден")
     path = get_manga_job_file(job)
     if path is None:
         raise HTTPException(status_code=404, detail="Файл ещё не готов или срок хранения истёк")
+    mark_manga_job_delivered(job, current_user.id if current_user is not None else None)
     return FileResponse(
         path,
         filename=f"{slug_url}.{job.fmt}",

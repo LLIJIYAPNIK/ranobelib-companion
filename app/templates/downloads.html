@@ -101,13 +101,14 @@
       {% if active_jobs %}
       <ul class="dl-jobs">
         {% for job in active_jobs %}
-        {% set title = history_titles.get(job.slug_url) %}
+        {% set is_manga = active_job_kinds.get(job.id) == "manga" %}
+        {% set title = (manga_titles if is_manga else history_titles).get(job.slug_url) %}
         {% set pct = ((job.completed / job.total * 100) if job.total else 0) | int %}
-        <li class="dl-job" data-job-id="{{ job.id }}" data-status="{{ job.status }}">
+        <li class="dl-job" data-job-id="{{ job.id }}" data-status="{{ job.status }}" data-cancel-url="{{ active_job_cancel_urls.get(job.id, '/titles/' ~ job.slug_url ~ '/download/' ~ job.id ~ '/cancel') }}">
           {{ cover(title, job.fmt | upper, "dl-job__cover") }}
           <div class="dl-job__body">
             <div class="dl-job__line">
-              <a class="dl-job__name downloads-list__link" href="/titles/{{ job.slug_url }}/download/{{ job.id }}">{{ title.name if title else job.slug_url }}</a>
+              <a class="dl-job__name downloads-list__link" href="{{ active_job_links.get(job.id, '/titles/' ~ job.slug_url ~ '/download/' ~ job.id) }}">{{ title.name if title else job.slug_url }}</a>
               <b class="dl-job__pct hm-num" data-role="bar-pct">{{ pct }}%</b>
             </div>
             <div class="dl-job__bar" aria-hidden="true"><span data-role="bar-fill" style="width: {{ pct }}%"></span></div>
@@ -116,7 +117,8 @@
               <span data-role="status-text">
                 {%- if job.status == "queued" %}В очереди…
                 {%- elif job.status == "running" %}{% if job.total %}Скачивание · {{ job.completed }} из {{ job.total }} глав{% else %}Начинаем скачивание…{% endif %}
-                {%- elif job.status == "exporting" %}Сборка файла…
+                {%- elif job.status == "downloading" %}{% if job.total %}Загрузка глав · {{ job.completed }} из {{ job.total }}{% else %}Загрузка списка глав…{% endif %}
+                {%- elif job.status == "exporting" %}{% if job.total %}Сборка {{ job.fmt | upper }} · глава {{ job.completed }} из {{ job.total }}{% else %}Сборка файла…{% endif %}
                 {%- elif job.status == "needs_translation" %}Нужен выбор перевода
                 {%- endif -%}
               </span>
@@ -192,14 +194,16 @@
           <h3 class="dl-day__title">{{ group.label }}</h3>
           <ul class="dl-rows">
             {% for entry in group.entries %}
-            {% set title = history_titles.get(entry.slug_url) %}
+            {% set is_manga_entry = entry.media_kind == "manga" %}
+            {% set title = (manga_titles if is_manga_entry else history_titles).get(entry.slug_url) %}
+            {% set entry_href = ('/manga/' if is_manga_entry else '/titles/') ~ entry.slug_url %}
             {% set file_name = entry.slug_url ~ "." ~ entry.fmt %}
             {% set time = history_times[entry.id] %}
             {% set ready = entry.id in ready_files %}
             <li class="dl-row{% if entry.status != 'done' %} dl-row--{{ entry.status }}{% endif %}" data-entry-id="{{ entry.id }}" data-history-status="{{ 'error' if entry.status == 'error' else 'done' }}" data-history-outcome="{{ entry.status }}" data-history-title="{{ ((title.name ~ ' ') if title else '') | lower }}{{ file_name | lower }}" data-history-meta="{{ entry.fmt | upper }} · {{ time }} · {{ history_status(entry) }}">
               {{ cover(title, entry.fmt | upper, "dl-row__cover") }}
               <div class="dl-row__body">
-                <a class="dl-row__name downloads-history__link" href="{{ ready_files[entry.id] if ready else '/titles/' ~ entry.slug_url }}">{{ title.name if title else file_name }}</a>
+                <a class="dl-row__name downloads-history__link" href="{{ ready_files[entry.id] if ready else entry_href }}">{{ title.name if title else file_name }}</a>
                 <span class="dl-row__meta">
                   {{- entry.fmt | upper }}{% if entry.chapter_count %} · {{ entry.chapter_count }} {{ plural(entry.chapter_count, "глава", "главы", "глав") }}{% endif %} · {{ time -}}
                   {% if entry.status != "done" %} · <span class="dl-row__status"{% if entry.status == "error" %} title="{{ history_status(entry) }}"{% endif %}>{{ history_status(entry) }}</span>{% endif %}
@@ -208,8 +212,10 @@
               <div class="dl-row__actions">
                 {% if ready %}
                 <a class="dl-row__file" href="{{ ready_files[entry.id] }}" aria-label="Скачать файл {{ file_name }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Файл</a>
+                {% elif is_manga_entry %}
+                <a class="dl-icon-btn" href="{{ entry_href }}" aria-label="Открыть мангу" title="Открыть мангу"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></a>
                 {% else %}
-                <a class="dl-icon-btn" href="/titles/{{ entry.slug_url }}" data-role="download-pick" data-slug="{{ entry.slug_url }}" data-name="{{ title.name if title else entry.slug_url }}" data-cover="{{ title.cover_url if title and title.cover_url else '' }}" data-fmt="{{ entry.fmt }}" aria-label="Скачать снова" title="Скачать снова"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></a>
+                <a class="dl-icon-btn" href="{{ entry_href }}" data-role="download-pick" data-slug="{{ entry.slug_url }}" data-name="{{ title.name if title else entry.slug_url }}" data-cover="{{ title.cover_url if title and title.cover_url else '' }}" data-fmt="{{ entry.fmt }}" aria-label="Скачать снова" title="Скачать снова"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></a>
                 {% endif %}
                 <button type="button" class="dl-icon-btn dl-row__delete" data-role="delete-history-entry" data-entry-id="{{ entry.id }}" aria-label="Удалить из истории" title="Удалить запись"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M9 6V4h6v2M7 6l1 14h8l1-14"/></svg></button>
               </div>
