@@ -991,6 +991,65 @@
     return button;
   }
 
+  let activeParagraphKebab = null;
+  function closeParagraphKebab() {
+    if (!activeParagraphKebab) return;
+    activeParagraphKebab.pop.hidden = true;
+    activeParagraphKebab.trigger.setAttribute("aria-expanded", "false");
+    activeParagraphKebab.wrap.classList.remove("is-open");
+    activeParagraphKebab = null;
+  }
+  document.addEventListener("click", (event) => {
+    if (activeParagraphKebab && !activeParagraphKebab.wrap.contains(event.target)) {
+      closeParagraphKebab();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && activeParagraphKebab) {
+      const trigger = activeParagraphKebab.trigger;
+      closeParagraphKebab();
+      trigger.focus();
+    }
+  });
+
+  function buildParagraphKebab(buttons) {
+    if (!buttons.length) return null;
+    const wrap = document.createElement("div");
+    wrap.className = "an-c-menu paragraph-comment__menu";
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "an-c-menu__trigger";
+    trigger.setAttribute("aria-label", "Действия с комментарием");
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.innerHTML =
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">' +
+      '<circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>';
+    const pop = document.createElement("div");
+    pop.className = "an-c-menu__pop";
+    pop.setAttribute("role", "menu");
+    pop.hidden = true;
+    buttons.forEach((btn) => {
+      btn.setAttribute("role", "menuitem");
+      btn.classList.add("an-c-menu__item");
+      btn.addEventListener("click", () => closeParagraphKebab());
+      pop.append(btn);
+    });
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = pop.hidden;
+      closeParagraphKebab();
+      if (willOpen) {
+        pop.hidden = false;
+        trigger.setAttribute("aria-expanded", "true");
+        wrap.classList.add("is-open");
+        activeParagraphKebab = { wrap, trigger, pop };
+      }
+    });
+    wrap.append(trigger, pop);
+    return wrap;
+  }
+
   // One comment: avatar | author · time · (изменено), body, attachment, then the action
   // row (votes, Ответить, Изменить/Удалить on your own, fold the replies) and the reply
   // composer under it. Replies hang under a thin guide line, indented per level up to
@@ -1017,6 +1076,8 @@
     const main = document.createElement("div");
     main.className = "paragraph-comment__main";
 
+    const headRow = document.createElement("div");
+    headRow.className = "paragraph-comment__head";
     const meta = document.createElement("div");
     meta.className = "paragraph-comment__meta";
     const author = document.createElement("a");
@@ -1045,7 +1106,8 @@
       hidden.title = "Комментарий видите только вы";
       meta.append(hidden);
     }
-    main.append(meta);
+    headRow.append(meta);
+    main.append(headRow);
 
     // PR 148: body_html is HTML sanitized server-side (app/markdown_render.py, nh3 on an
     // allow-list) - innerHTML is what turns the Markdown into formatting. PR 172: a deleted
@@ -1140,8 +1202,9 @@
       actions.append(link);
     }
 
-    // PR 172: «Изменить»/«Удалить» on the visitor's own comments only - a UI nicety, the
-    // real ownership check is server-side (edit_comment()/delete_comment()).
+    // PR 172: «Изменить»/«Удалить» on the visitor's own comments only - tucked cleanly
+    // into the top-right ⋮ kebab menu instead of crowding the action row.
+    const kebabItems = [];
     if (isAuthenticated && currentUserId === comment.user_id && !comment.is_deleted) {
       const editToggle = actionButton("paragraph-comment__edit-toggle", "Изменить");
       editToggle.setAttribute("aria-expanded", "false");
@@ -1156,7 +1219,7 @@
       };
       const editForm = buildComposer({
         onSubmit: (text) => editComment(index, comment.id, text),
-        placeholder: "Текст комментария…",
+        placeholder: "Введите текст",
         initialValue: comment.body,
         allowAttachment: false,
         submitLabel: "Сохранить",
@@ -1175,7 +1238,7 @@
       body.after(editForm);
 
       const deleteToggle = actionButton(
-        "paragraph-comment__delete-toggle paragraph-comment__action--danger",
+        "paragraph-comment__delete-toggle paragraph-comment__action--danger an-c-menu__item--danger",
         "Удалить"
       );
       deleteToggle.addEventListener("click", async () => {
@@ -1189,19 +1252,20 @@
           actionError.hidden = false;
         }
       });
-      actions.append(editToggle, deleteToggle);
+      kebabItems.push(editToggle, deleteToggle);
     }
 
-    // PR 357: «Пожаловаться» on someone else's comment - report-form.js (base.html) picks
-    // up the data-report-* click and opens the form. Not on a deleted or hidden one: the
-    // server refuses those too.
+    // PR 357: «Пожаловаться» on someone else's comment - inside the same ⋮ kebab menu.
     if (isAuthenticated && currentUserId !== comment.user_id && !inert) {
       const reportToggle = actionButton("paragraph-comment__report-toggle", "Пожаловаться");
       reportToggle.dataset.reportTargetType = "comment";
       reportToggle.dataset.reportTargetId = String(comment.id);
       reportToggle.setAttribute("aria-haspopup", "dialog");
-      actions.append(reportToggle);
+      kebabItems.push(reportToggle);
     }
+
+    const kebabMenu = buildParagraphKebab(kebabItems);
+    if (kebabMenu) headRow.append(kebabMenu);
 
     // PR 152: folding a reply thread - the action-row button and a click on the thread's
     // guide line both flip the same state, kept across re-renders (collapsedCommentIds).
@@ -1340,7 +1404,7 @@
     if (isAuthenticated) {
       const composer = buildComposer({
         onSubmit: (text, attachmentFile) => submitComment(index, text, null, attachmentFile),
-        placeholder: "Написать комментарий…",
+        placeholder: "Введите текст",
       });
       composer.dataset.role = "paragraph-comment-composer";
       footer.append(composer);
