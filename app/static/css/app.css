@@ -38598,7 +38598,28 @@ body.mg-reader-page .main {
   max-width: 100%;
   max-height: 100%;
   transform-origin: center center;
-  will-change: transform;
+  will-change: transform, opacity;
+  transition: opacity 220ms ease;
+}
+
+.mg-paged__frame.is-fading {
+  opacity: 0;
+}
+
+.mg-page-ghost {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+  will-change: transform, opacity;
 }
 
 .mg-paged__frame.is-tappan-anim {
