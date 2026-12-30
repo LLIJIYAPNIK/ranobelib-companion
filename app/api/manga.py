@@ -72,6 +72,7 @@ from app.services.manga import (
     pick_random_manga,
 )
 from app.services.manga_client import open_manga_client
+from app.services.proxy_pool import sdk_priority
 from app.services.relations import RelatedRelease, TitleRelations, manga_relations
 from app.templating import templates
 
@@ -1291,7 +1292,7 @@ async def export_manga_chapter(
 ) -> FileResponse:
     """Synchronous single-chapter export to CBZ or PDF (deletes temp file after sending)."""
     chosen_fmt = _require_manga_export_format(fmt)
-    with temp_export_path(chosen_fmt) as path:
+    with temp_export_path(chosen_fmt) as path, sdk_priority("bulk"):
         async with open_manga_client(slug_url) as lib:
             chapter = await lib.get_chapter(volume=volume, number=number, branch_id=branch_id)
             await lib.export([chapter], fmt=chosen_fmt, path=path)
@@ -1307,7 +1308,7 @@ async def export_manga_chapter(
 async def export_manga_volume(slug_url: str, volume: int, fmt: str = "cbz") -> FileResponse:
     """Synchronous single-volume export to CBZ or PDF."""
     chosen_fmt = _require_manga_export_format(fmt)
-    with temp_export_path(chosen_fmt) as path:
+    with temp_export_path(chosen_fmt) as path, sdk_priority("bulk"):
         async with open_manga_client(slug_url) as lib:
             fetched = await lib.get_volume(volume)
             await lib.export(fetched.chapters, fmt=chosen_fmt, path=path)

@@ -91,14 +91,21 @@ but a positive whole number is logged and falls back to the default.
 
 ``aniliberty_base_url`` (wave 42, PR 371) overrides the AniLiberty API base URL (e.g. a
 mirror such as ``https://anilibria.top/api/v1``); unset uses ``py-aniliberty``'s own
-default (``https://aniliberty.top/api/v1``). ``aniliberty_cache_ttl`` sets the TTL in
-seconds (30 minutes by default) for the temporary in-memory cache of public anime catalog
-references until ``py-aniliberty`` ships built-in response caching.
+default (``https://aniliberty.top/api/v1``). ``aniliberty_cache_dir`` and
+``aniliberty_cache_ttl`` back ``py-aniliberty`` 1.1.0+'s on-disk response cache (and cap
+the lightweight in-memory cache in ``app/services/anime.py``); ``0`` disables caching.
 
 ``manga_cache_dir`` and ``manga_cache_ttl`` (wave 43, PR 381) back ``mangalib-python-sdk``'s
 on-disk response cache (title metadata, chapter lists, page lists, image servers) — shared
 across all users just like ``cache_dir``, kept in its own directory/volume so manga and
 ranobe caches stay cleanly separated.
+
+``libsocial_proxies`` (from ``LIBSOCIAL_PROXIES`` and/or ``LIBSOCIAL_PROXIES_FILE``),
+``libsocial_proxy_include_direct``, ``libsocial_proxy_scope``, and
+``libsocial_proxy_request_delay`` configure the shared ``libsocial.ProxyPool`` used by
+``mangalib-python-sdk`` and ``ranobelib-python-sdk`` for multi-IP egress, per-proxy pacing,
+QoS prioritization (``interactive`` vs ``bulk``), and failover. Left empty, no pool is
+created and the app behaves identically to single-IP direct mode.
 """
 
 from __future__ import annotations
@@ -106,9 +113,10 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from zoneinfo import available_timezones
 
 logger = logging.getLogger(__name__)
@@ -129,14 +137,17 @@ _DEFAULT_ADMIN_TIMEZONE = "UTC"
 _DEFAULT_ADMIN_AUDIT_RETENTION_DAYS = 365
 _DEFAULT_USER_TITLES_DIR = ".ranobelib_user_titles"
 _DEFAULT_USER_EPUB_MAX_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+_DEFAULT_ANILIBERTY_CACHE_DIR = ".aniliberty_cache"
 _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
 _DEFAULT_MANGA_CACHE_DIR = ".mangalib_cache"
 _DEFAULT_MANGA_CACHE_TTL_SECONDS = 6 * 60 * 60  # 6 hours
-_DEFAULT_MANGA_EXPORT_MAX_CONCURRENT = 1
+_DEFAULT_MANGA_EXPORT_MAX_CONCURRENT: int | None = None  # None = auto from ProxyPool size
 _DEFAULT_MANGA_EXPORT_MAX_QUEUED = 5
 _DEFAULT_MANGA_EXPORT_CACHE_DIR = ".mangalib_export_cache"
 _DEFAULT_MANGA_EXPORT_CACHE_TTL_SECONDS = 2 * 60 * 60  # 2 hours
 _DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES = 5 * 1024 * 1024 * 1024  # 5 GiB
+_DEFAULT_LIBSOCIAL_PROXY_SCOPE: Literal["all", "bulk"] = "all"
+_DEFAULT_LIBSOCIAL_PROXY_REQUEST_DELAY = 0.2
 
 
 @dataclass(frozen=True)
@@ -165,14 +176,19 @@ class Settings:
     user_titles_dir: Path = Path(_DEFAULT_USER_TITLES_DIR)
     user_epub_max_size_bytes: int = _DEFAULT_USER_EPUB_MAX_SIZE_BYTES
     aniliberty_base_url: str | None = None
+    aniliberty_cache_dir: Path = Path(_DEFAULT_ANILIBERTY_CACHE_DIR)
     aniliberty_cache_ttl: float = _DEFAULT_ANILIBERTY_CACHE_TTL_SECONDS
     manga_cache_dir: Path = Path(_DEFAULT_MANGA_CACHE_DIR)
     manga_cache_ttl: float = _DEFAULT_MANGA_CACHE_TTL_SECONDS
-    manga_export_max_concurrent: int = _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT
+    manga_export_max_concurrent: int | None = _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT
     manga_export_max_queued: int = _DEFAULT_MANGA_EXPORT_MAX_QUEUED
     manga_export_cache_dir: Path = Path(_DEFAULT_MANGA_EXPORT_CACHE_DIR)
     manga_export_cache_ttl: float = _DEFAULT_MANGA_EXPORT_CACHE_TTL_SECONDS
     manga_export_cache_max_bytes: int = _DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES
+    libsocial_proxies: tuple[str, ...] = field(default=(), repr=False)
+    libsocial_proxy_include_direct: bool = False
+    libsocial_proxy_scope: Literal["all", "bulk"] = _DEFAULT_LIBSOCIAL_PROXY_SCOPE
+    libsocial_proxy_request_delay: float = _DEFAULT_LIBSOCIAL_PROXY_REQUEST_DELAY
 
     @property
     def admin_enabled(self) -> bool:
@@ -261,6 +277,25 @@ def _manga_cache_ttl() -> float:
     return ttl
 
 
+def _optional_positive_int_env(name: str, default: int | None = None) -> int | None:
+    raw = os.environ.get(name, "").strip()
+    if not raw or raw.lower() == "auto":
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        logger.warning(
+            "%s=%r is not 'auto' or a positive whole number - using %r.",
+            name,
+            raw,
+            "auto" if default is None else default,
+        )
+        return default
+    return value
+
+
 def _positive_int_env(name: str, default: int) -> int:
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -301,6 +336,67 @@ def _non_negative_float_env(name: str, default: float) -> float:
         logger.warning("%s=%r is not a non-negative number - using %g.", name, raw, default)
         return float(default)
     return value
+
+
+def _bool_env(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    logger.warning("%s=%r is not a boolean - using %s.", name, raw, default)
+    return default
+
+
+def _parse_proxy_entries(raw: str) -> list[str]:
+    entries: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        for token in stripped.split(","):
+            item = token.strip()
+            if item and not item.startswith("#"):
+                entries.append(item)
+    return entries
+
+
+def _libsocial_proxies() -> tuple[str, ...]:
+    collected: list[str] = []
+    env_raw = os.environ.get("LIBSOCIAL_PROXIES", "")
+    if env_raw.strip():
+        collected.extend(_parse_proxy_entries(env_raw))
+
+    file_raw = os.environ.get("LIBSOCIAL_PROXIES_FILE", "").strip()
+    if file_raw:
+        proxy_file = Path(file_raw)
+        try:
+            collected.extend(_parse_proxy_entries(proxy_file.read_text(encoding="utf-8")))
+        except OSError as exc:
+            logger.warning(
+                "LIBSOCIAL_PROXIES_FILE=%r could not be read (%s) - skipping file.",
+                file_raw,
+                exc,
+            )
+
+    deduped = list(dict.fromkeys(collected))
+    return tuple(deduped)
+
+
+def _libsocial_proxy_scope() -> Literal["all", "bulk"]:
+    raw = os.environ.get("LIBSOCIAL_PROXY_SCOPE", "").strip().lower()
+    if not raw:
+        return _DEFAULT_LIBSOCIAL_PROXY_SCOPE
+    if raw in ("all", "bulk"):
+        return raw  # type: ignore[return-value]
+    logger.warning(
+        "LIBSOCIAL_PROXY_SCOPE=%r must be 'all' or 'bulk' - using %r.",
+        raw,
+        _DEFAULT_LIBSOCIAL_PROXY_SCOPE,
+    )
+    return _DEFAULT_LIBSOCIAL_PROXY_SCOPE
 
 
 @lru_cache
@@ -364,10 +460,13 @@ def get_settings() -> Settings:
         user_titles_dir=Path(os.environ.get("USER_TITLES_DIR", _DEFAULT_USER_TITLES_DIR)),
         user_epub_max_size_bytes=_user_epub_max_size_bytes(),
         aniliberty_base_url=os.environ.get("ANILIBERTY_BASE_URL", "").strip() or None,
+        aniliberty_cache_dir=Path(
+            os.environ.get("ANILIBERTY_CACHE_DIR", _DEFAULT_ANILIBERTY_CACHE_DIR)
+        ),
         aniliberty_cache_ttl=_aniliberty_cache_ttl(),
         manga_cache_dir=Path(os.environ.get("MANGALIB_CACHE_DIR", _DEFAULT_MANGA_CACHE_DIR)),
         manga_cache_ttl=_manga_cache_ttl(),
-        manga_export_max_concurrent=_positive_int_env(
+        manga_export_max_concurrent=_optional_positive_int_env(
             "MANGA_EXPORT_MAX_CONCURRENT", _DEFAULT_MANGA_EXPORT_MAX_CONCURRENT
         ),
         manga_export_max_queued=_positive_int_env(
@@ -381,5 +480,11 @@ def get_settings() -> Settings:
         ),
         manga_export_cache_max_bytes=_non_negative_int_env(
             "MANGA_EXPORT_CACHE_MAX_BYTES", _DEFAULT_MANGA_EXPORT_CACHE_MAX_BYTES
+        ),
+        libsocial_proxies=_libsocial_proxies(),
+        libsocial_proxy_include_direct=_bool_env("LIBSOCIAL_PROXY_INCLUDE_DIRECT", False),
+        libsocial_proxy_scope=_libsocial_proxy_scope(),
+        libsocial_proxy_request_delay=_non_negative_float_env(
+            "LIBSOCIAL_PROXY_REQUEST_DELAY", _DEFAULT_LIBSOCIAL_PROXY_REQUEST_DELAY
         ),
     )

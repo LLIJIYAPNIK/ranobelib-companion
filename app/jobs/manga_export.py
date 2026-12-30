@@ -17,6 +17,7 @@ from app.exceptions import build_error_response
 from app.jobs.manga_export_cache import get_cached_export, store_cached_export
 from app.services.exports import temp_export_path
 from app.services.manga_client import open_manga_client
+from app.services.proxy_pool import get_proxy_pool, sdk_priority
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ class MangaExportJob:
     result_path: Path | None = None
     cached: bool = False
     delete_after_serve: bool = True
+    started_at: float | None = None
     phase_started_at: float | None = None
     recent_ticks: list[tuple[float, int]] = field(default_factory=list)
     finished_at: float | None = None
@@ -53,20 +55,48 @@ _waiting_ids: list[str] = []
 _active_count: int = 0
 _TERMINAL_JOB_TTL_SECONDS = 6 * 3600.0
 _MAX_TERMINAL_JOBS = 500
+_AUTO_MAX_CONCURRENT_CAP = 4
 _semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
     WeakKeyDictionary()
 )
 
 
+def effective_manga_export_max_concurrent() -> int:
+    """Return the effective concurrent manga export cap.
+
+    When ``MANGA_EXPORT_MAX_CONCURRENT`` is explicitly configured, honor it verbatim.
+    In ``auto`` mode (default ``None``), use ``1`` on a single IP and automatically scale
+    with the bulk ``ProxyPool`` size (``2–3`` slots -> ``2``, ``4–5`` -> ``3``, ``6+`` -> ``4``)
+    so short exports don't queue behind huge titles while RAM/disk stay bounded.
+    """
+    configured = get_settings().manga_export_max_concurrent
+    if configured is not None:
+        return configured
+    pool = get_proxy_pool(priority="bulk")
+    if pool is None or len(pool) <= 1:
+        return 1
+    return min(_AUTO_MAX_CONCURRENT_CAP, len(pool) // 2 + 1)
+
+
 def _export_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
-    limit = get_settings().manga_export_max_concurrent
+    limit = effective_manga_export_max_concurrent()
     existing = _semaphores.get(loop)
     if existing is None or existing[0] != limit:
         sem = asyncio.Semaphore(limit)
         _semaphores[loop] = (limit, sem)
         return sem
     return existing[1]
+
+
+def list_active_manga_jobs() -> list[MangaExportJob]:
+    """Every manga export job still queued, downloading, or exporting (for /admin/system)."""
+    sweep_expired_manga_files()
+    return [
+        job
+        for job in _jobs.values()
+        if job.status in ("queued", "downloading", "exporting")
+    ]
 
 
 def get_manga_queue_position(job_id: str) -> int:
@@ -235,7 +265,7 @@ def start_manga_export_job(
 
     settings = get_settings()
     if (
-        _active_count >= settings.manga_export_max_concurrent
+        _active_count >= effective_manga_export_max_concurrent()
         and len(_waiting_ids) >= settings.manga_export_max_queued
     ):
         raise MangaExportQueueFullError("Manga export queue is full")
@@ -294,10 +324,12 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                 return
             _active_count += 1
             try:
+                now = time.monotonic()
                 job.status = "downloading"
-                job.phase_started_at = time.monotonic()
+                job.started_at = now
+                job.phase_started_at = now
                 job.recent_ticks.clear()
-                with temp_export_path(job.fmt) as out_path:
+                with temp_export_path(job.fmt) as out_path, sdk_priority("bulk"):
                     async with open_manga_client(job.slug_url) as lib:
                         volumes = await lib.download_title(
                             translation_index=translation_index,

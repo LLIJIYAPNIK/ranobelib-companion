@@ -6,12 +6,14 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
+from libsocial import Priority
 from ranobelib import Catalog, CatalogPage, RanobeLibError
 from ranobelib.catalog import MAX_PER_PAGE, MIN_PER_PAGE
 from ranobelib.models import Country, Genre, Label, Title
 
 from app.config import get_settings
 from app.services import sdk_outcomes
+from app.services.proxy_pool import proxy_pool_client_kwargs
 
 _REF_MEM_TTL_S = 300.0
 _genres_cache: tuple[float, list[Genre]] | None = None
@@ -35,7 +37,7 @@ def _mem_ttl() -> float:
 
 
 @asynccontextmanager
-async def get_catalog() -> AsyncIterator[Catalog]:
+async def get_catalog(*, priority: Priority | None = None) -> AsyncIterator[Catalog]:
     """An open `Catalog` client for listing/searching the ranobelib.me catalog, as an
     async context manager (``async with get_catalog() as catalog``).
 
@@ -47,7 +49,11 @@ async def get_catalog() -> AsyncIterator[Catalog]:
     settings = get_settings()
     async with (
         sdk_outcomes.watch(),
-        Catalog(cache_dir=settings.cache_dir, cache_ttl=settings.cache_ttl) as catalog,
+        Catalog(
+            cache_dir=settings.cache_dir,
+            cache_ttl=settings.cache_ttl,
+            **proxy_pool_client_kwargs(priority=priority),  # type: ignore[arg-type]
+        ) as catalog,
     ):
         yield catalog
 

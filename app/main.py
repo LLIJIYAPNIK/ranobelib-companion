@@ -44,6 +44,8 @@ from app.exceptions import register_exception_handlers
 from app.gzip_middleware import TemplateSafeGZipMiddleware
 from app.request_metrics import install_request_metrics
 from app.security_headers import install_security_headers
+from app.services.anime_client import close_anime_http_client, open_anime_http_client
+from app.services.proxy_pool import close_proxy_pool, open_proxy_pool
 from app.static_assets import STATIC_DIR, VersionedStaticFiles, install_cache_policy
 
 if sys.platform == "win32":
@@ -63,6 +65,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await run_migrations(conn)
     app.state.hls_http_client = anime.build_hls_proxy_http_client()
     app.state.image_http_client = images.build_image_proxy_http_client()
+    app.state.anime_http_client = await open_anime_http_client()
+    app.state.libsocial_proxy_pool = await open_proxy_pool()
     # PR 343: the admin action log's retention - a cleanup now, then daily.
     retention = asyncio.create_task(
         admin_audit.retention_loop(get_settings().admin_audit_retention_days)
@@ -71,6 +75,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     retention.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await retention
+    await close_proxy_pool()
+    app.state.libsocial_proxy_pool = None
+    await close_anime_http_client()
+    app.state.anime_http_client = None
     await app.state.image_http_client.aclose()
     app.state.image_http_client = None
     await app.state.hls_http_client.aclose()

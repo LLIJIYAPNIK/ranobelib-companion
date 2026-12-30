@@ -7,13 +7,15 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from libsocial import Priority
 from mangalib import Catalog, MangaLib, TitleNotFoundError
 
 from app.config import get_settings
 from app.services import sdk_outcomes
+from app.services.proxy_pool import proxy_pool_client_kwargs
 
 
-def get_manga_client(url: str) -> MangaLib:
+def get_manga_client(url: str, *, priority: Priority | None = None) -> MangaLib:
     """Build a ``MangaLib`` client for a mangalib.me title URL or ``{id}--{slug}``.
 
     Raises the SDK's own ``ValueError`` if ``url`` cannot be parsed into a ``{id}--{slug}``
@@ -26,14 +28,21 @@ def get_manga_client(url: str) -> MangaLib:
         url,
         cache_dir=settings.manga_cache_dir,
         cache_ttl=settings.manga_cache_ttl,
+        **proxy_pool_client_kwargs(priority=priority),  # type: ignore[arg-type]
     )
 
 
 @asynccontextmanager
-async def open_manga_client(slug_url: str) -> AsyncIterator[MangaLib]:
+async def open_manga_client(
+    slug_url: str, *, priority: Priority | None = None
+) -> AsyncIterator[MangaLib]:
     """``get_manga_client(slug_url)`` as an async context manager for route handlers."""
     try:
-        client = get_manga_client(slug_url)
+        client = (
+            get_manga_client(slug_url)
+            if priority is None
+            else get_manga_client(slug_url, priority=priority)
+        )
     except ValueError as exc:
         raise TitleNotFoundError(slug_url) from exc
     async with sdk_outcomes.watch(), client as lib:
@@ -41,7 +50,7 @@ async def open_manga_client(slug_url: str) -> AsyncIterator[MangaLib]:
 
 
 @asynccontextmanager
-async def open_manga_catalog() -> AsyncIterator[Catalog]:
+async def open_manga_catalog(*, priority: Priority | None = None) -> AsyncIterator[Catalog]:
     """Open a ``mangalib.Catalog`` sharing the same on-disk cache as ``MangaLib``."""
     settings = get_settings()
     async with (
@@ -49,6 +58,7 @@ async def open_manga_catalog() -> AsyncIterator[Catalog]:
         Catalog(
             cache_dir=settings.manga_cache_dir,
             cache_ttl=settings.manga_cache_ttl,
+            **proxy_pool_client_kwargs(priority=priority),  # type: ignore[arg-type]
         ) as catalog,
     ):
         yield catalog
