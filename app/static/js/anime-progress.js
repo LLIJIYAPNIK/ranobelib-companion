@@ -114,10 +114,22 @@
   }
 
   function updateWatchedCounter() {
-    if (!countEl || !episodeItems.length) return;
+    if (!episodeItems.length) return;
     const watchedTotal = episodeItems.filter((el) => el.classList.contains("is-watched")).length;
-    countEl.textContent =
-      watchedTotal > 0 ? `${watchedTotal} / ${episodeItems.length}` : String(episodeItems.length);
+    const pct = Math.round((watchedTotal / episodeItems.length) * 100);
+    if (countEl) {
+      countEl.textContent =
+        watchedTotal > 0 ? `${watchedTotal} / ${episodeItems.length}` : String(episodeItems.length);
+    }
+    const relCount = document.querySelector('[data-role="anime-release-progress-count"]');
+    if (relCount) {
+      relCount.textContent = `Просмотрено ${watchedTotal} / ${episodeItems.length} эп.`;
+    }
+    document
+      .querySelectorAll('[data-role="anime-release-progress-fill"], [data-role="anime-episodes-progress-fill"]')
+      .forEach((fill) => {
+        fill.style.width = `${pct}%`;
+      });
   }
 
   function updateWatchedButton(watched) {

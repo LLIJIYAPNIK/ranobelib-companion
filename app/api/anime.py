@@ -35,6 +35,12 @@ from app.comment_attachment import (
 )
 from app.config import get_settings
 from app.db.activity import record_episode_watch
+from app.db.anime_comment_reactions import (
+    count_reactions_for_anime_comment,
+    count_reactions_for_anime_target,
+    toggle_anime_comment_reaction,
+    user_reactions_for_anime_target,
+)
 from app.db.anime_comments import (
     AnimeComment,
     count_anime_comments,
@@ -71,6 +77,7 @@ from app.services.anime import (
     poster_url,
 )
 from app.services.anime_client import anime_site_origin
+from app.services.anime_relations import resolve_anime_relations
 from app.templating import templates
 from app.timezones import local_today, user_timezone
 
@@ -228,10 +235,22 @@ class _CommentEditPayload(BaseModel):
     body: str = Field(max_length=4000)
 
 
+class _CommentReactionPayload(BaseModel):
+    value: Literal[1, -1]
+
+
 def _serialize_anime_comment(
-    comment: AnimeComment, *, viewer_user_id: int | None
+    comment: AnimeComment,
+    *,
+    viewer_user_id: int | None,
+    reaction_counts: dict[int, dict[str, int]] | None = None,
+    viewer_reactions: dict[int, int] | None = None,
 ) -> dict[str, object]:
     is_owner = viewer_user_id is not None and comment.user_id == viewer_user_id
+    counts = (reaction_counts or {}).get(comment.id) or {}
+    likes = int(counts.get("like", 0))
+    dislikes = int(counts.get("dislike", 0))
+    my_reaction = (viewer_reactions or {}).get(comment.id)
     return {
         "id": comment.id,
         "user_id": comment.user_id,
@@ -248,11 +267,48 @@ def _serialize_anime_comment(
         "is_deleted": comment.is_deleted,
         "is_hidden": comment.is_hidden,
         "is_owner": is_owner,
+        "likes": likes,
+        "dislikes": dislikes,
+        "my_reaction": my_reaction,
         "replies": [
-            _serialize_anime_comment(reply, viewer_user_id=viewer_user_id)
+            _serialize_anime_comment(
+                reply,
+                viewer_user_id=viewer_user_id,
+                reaction_counts=reaction_counts,
+                viewer_reactions=viewer_reactions,
+            )
             for reply in comment.replies
         ],
     }
+
+
+def _count_tree_replies(comment: AnimeComment) -> int:
+    total = len(comment.replies)
+    for child in comment.replies:
+        total += _count_tree_replies(child)
+    return total
+
+
+def _sort_top_level_comments(
+    comments: list[AnimeComment],
+    *,
+    sort: Literal["popular", "newest", "oldest"],
+    reaction_counts: dict[int, dict[str, int]],
+) -> list[AnimeComment]:
+    if sort == "oldest":
+        return list(comments)
+    if sort == "newest":
+        return sorted(comments, key=lambda c: (c.created_at, c.id), reverse=True)
+
+    # YouTube-style "popular": net score -> likes -> reply activity -> newest.
+    # Timsort is stable, so ties on score and timestamp keep their original order.
+    def _pop_key(c: AnimeComment) -> tuple[int, int, int, str]:
+        counts = reaction_counts.get(c.id) or {}
+        likes = int(counts.get("like", 0))
+        dislikes = int(counts.get("dislike", 0))
+        return (likes - dislikes, likes, _count_tree_replies(c), c.created_at)
+
+    return sorted(comments, key=_pop_key, reverse=True)
 
 
 def _require_comment_author(request: Request, user: User | None) -> User:
@@ -1323,6 +1379,17 @@ async def toggle_anime_episode_watched(
     )
 
 
+@router.get("/{alias}/relations")
+async def get_anime_relations_route(alias: str) -> JSONResponse:
+    """Resolve related Manga & Ranobe titles for an anime release (async, cached)."""
+    release = await get_release(alias)
+    related = await resolve_anime_relations(release)
+    return JSONResponse(
+        related.to_dict(),
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
 @router.get("/{alias}/comments")
 async def get_anime_comments_route(
     alias: str,
@@ -1330,6 +1397,7 @@ async def get_anime_comments_route(
     conn: Annotated[AsyncConnection, Depends(get_connection)],
     scope: Literal["episode", "release"] = "episode",
     episode_id: str = "",
+    sort: Literal["popular", "newest", "oldest"] = "popular",
 ) -> JSONResponse:
     """List threaded comments for an anime release or a specific episode."""
     clean_ep = episode_id.strip()
@@ -1342,15 +1410,68 @@ async def get_anime_comments_route(
     )
     release_count = await count_anime_comments(conn, alias, "")
     episode_count = await count_anime_comments(conn, alias, clean_ep) if clean_ep else 0
+
+    reaction_counts: dict[int, dict[str, int]] = {}
+    viewer_reactions: dict[int, int] = {}
+    if hasattr(conn, "execute"):
+        reaction_counts = await count_reactions_for_anime_target(conn, alias, target_episode_id)
+        if viewer_id is not None:
+            viewer_reactions = await user_reactions_for_anime_target(
+                conn, viewer_id, alias, target_episode_id
+            )
+
+    sorted_comments = _sort_top_level_comments(
+        comments, sort=sort, reaction_counts=reaction_counts
+    )
     return JSONResponse(
         {
             "scope": scope,
+            "sort": sort,
             "episode_id": target_episode_id,
             "release_count": release_count,
             "episode_count": episode_count,
             "comments": [
-                _serialize_anime_comment(c, viewer_user_id=viewer_id) for c in comments
+                _serialize_anime_comment(
+                    c,
+                    viewer_user_id=viewer_id,
+                    reaction_counts=reaction_counts,
+                    viewer_reactions=viewer_reactions,
+                )
+                for c in sorted_comments
             ],
+        }
+    )
+
+
+@router.post("/{alias}/comments/{comment_id}/reaction")
+async def react_anime_comment_route(
+    request: Request,
+    alias: str,
+    comment_id: int,
+    payload: _CommentReactionPayload,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Toggle like (+1) or dislike (-1) on an anime comment (YouTube-style)."""
+    if user is None:
+        if getattr(request.state, "active_ban", None) is not None:
+            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
+        raise HTTPException(status_code=401, detail="Войдите, чтобы оценивать комментарии")
+    try:
+        mine = await toggle_anime_comment_reaction(
+            conn, user_id=user.id, comment_id=comment_id, value=payload.value
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    counts = await count_reactions_for_anime_comment(conn, comment_id)
+    return JSONResponse(
+        {
+            "comment_id": comment_id,
+            "likes": counts["like"],
+            "dislikes": counts["dislike"],
+            "my_reaction": mine,
         }
     )
 
