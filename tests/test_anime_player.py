@@ -95,6 +95,10 @@ def test_release_page_renders_custom_hls_player_markup_and_scripts() -> None:
     for role in (
         "ap-video",
         "ap-play",
+        "ap-seek-back",
+        "ap-seek-fwd",
+        "ap-speed-pill",
+        "ap-rate-quick",
         "ap-progress",
         "ap-skip",
         "ap-settings-btn",
@@ -127,6 +131,9 @@ def test_anime_player_script_contracts() -> None:
     assert "MEDIA_ATTACHED" in js
     assert "proxy=1" in js
     assert "switchToProxyFallback" in js
+    assert "HOLD_SPEED_MS" in js
+    assert "triggerCumulativeSeek" in js
+    assert "segmentLabelAt" in js
 
 
 def test_master_m3u8_proxy_mode_signs_variant_urls() -> None:

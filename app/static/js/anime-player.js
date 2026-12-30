@@ -9,8 +9,12 @@
 
   const PREFS_KEY = "wn_anime_player_prefs_v1";
   const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const QUICK_RATES = [1, 1.25, 1.5, 2, 0.75];
   const SKIP_VISIBLE_MS = 5000;
-  const HUD_IDLE_MS = 3000;
+  const HUD_IDLE_MS = 4200;
+  const HOLD_SPEED_MS = 360;
+  const DOUBLE_TAP_MS = 300;
+  const SEEK_STREAK_RESET_MS = 750;
   const AUTONEXT_SECONDS = 5;
 
   const sources = (() => {
@@ -36,9 +40,13 @@
   // UI elements
   const spinner = stage.querySelector('[data-role="ap-spinner"]');
   const centerPlay = stage.querySelector('[data-role="ap-center-play"]');
+  const seekBackBtn = stage.querySelector('[data-role="ap-seek-back"]');
+  const seekFwdBtn = stage.querySelector('[data-role="ap-seek-fwd"]');
   const flashLeft = stage.querySelector('[data-role="ap-flash-left"]');
   const flashRight = stage.querySelector('[data-role="ap-flash-right"]');
+  const speedPill = stage.querySelector('[data-role="ap-speed-pill"]');
   const toastEl = stage.querySelector('[data-role="ap-toast"]');
+  const rateQuickBtn = stage.querySelector('[data-role="ap-rate-quick"]');
   const skipBtn = stage.querySelector('[data-role="ap-skip"]');
   const skipLabel = stage.querySelector('[data-role="ap-skip-label"]');
   const skipBar = stage.querySelector('[data-role="ap-skip-bar"]');
@@ -75,6 +83,8 @@
   const segEdEl = stage.querySelector('[data-role="ap-seg-ed"]');
 
   const mobileQuery = window.matchMedia("(max-width: 767px)");
+  const coarseQuery = window.matchMedia("(pointer: coarse)");
+  const isTouchLike = () => mobileQuery.matches || coarseQuery.matches;
 
   function parseOptionalNum(raw) {
     if (raw === undefined || raw === "") return null;
@@ -152,22 +162,33 @@
     }, 1700);
   }
 
-  function flashSeek(el) {
+  let flashTimers = { left: null, right: null };
+  function flashSeek(el, text) {
     if (!el) return;
+    if (text) el.textContent = text;
+    const key = el === flashLeft ? "left" : "right";
+    window.clearTimeout(flashTimers[key]);
     el.hidden = false;
     el.classList.remove("is-flash");
     void el.offsetWidth;
     el.classList.add("is-flash");
-    window.setTimeout(() => {
+    flashTimers[key] = window.setTimeout(() => {
       el.hidden = true;
       el.classList.remove("is-flash");
-    }, 520);
+    }, 620);
   }
 
   // --- HUD visibility -----------------------------------------------------------------
   let hudTimer = null;
   let scrubbing = false;
   let popoverOpen = false;
+
+  function hideHudNow() {
+    window.clearTimeout(hudTimer);
+    if (!video.paused && !scrubbing && !popoverOpen) {
+      stage.classList.add("an-player--hud-hidden");
+    }
+  }
 
   function showHud() {
     stage.classList.remove("an-player--hud-hidden");
@@ -181,12 +202,22 @@
     }
   }
 
-  stage.addEventListener("mousemove", showHud);
-  stage.addEventListener("pointerdown", showHud);
-  stage.addEventListener("mouseleave", () => {
-    if (!video.paused && !scrubbing && !popoverOpen) {
-      stage.classList.add("an-player--hud-hidden");
+  // Desktop mouse movement reveals HUD; touch interactions manage HUD explicitly via tap
+  // so the first tap never reveals and immediately hides the controls 240ms later.
+  stage.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") showHud();
+  });
+  stage.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch") {
+      if (!stage.classList.contains("an-player--hud-hidden")) {
+        showHud();
+      }
+      return;
     }
+    showHud();
+  });
+  stage.addEventListener("mouseleave", () => {
+    if (!isTouchLike()) hideHudNow();
   });
 
   // --- HLS engine ---------------------------------------------------------------------
@@ -523,12 +554,9 @@
   function syncPlayState() {
     const paused = video.paused || video.ended;
     stage.classList.toggle("an-player--paused", paused);
-    if (playBtn) {
-      playBtn.setAttribute("aria-label", paused ? "Воспроизвести (Пробел)" : "Пауза (Пробел)");
-    }
-    if (centerPlay) {
-      centerPlay.hidden = !paused;
-    }
+    const label = paused ? "Воспроизвести (Пробел)" : "Пауза (Пробел)";
+    if (playBtn) playBtn.setAttribute("aria-label", label);
+    if (centerPlay) centerPlay.setAttribute("aria-label", label);
     if (paused) {
       stage.classList.remove("an-player--hud-hidden");
       window.clearTimeout(hudTimer);
@@ -539,6 +567,20 @@
 
   if (playBtn) playBtn.addEventListener("click", togglePlay);
   if (centerPlay) centerPlay.addEventListener("click", togglePlay);
+  if (seekBackBtn) {
+    seekBackBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      seekBy(-10);
+      flashSeek(flashLeft, "−10с");
+    });
+  }
+  if (seekFwdBtn) {
+    seekFwdBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      seekBy(10);
+      flashSeek(flashRight, "+10с");
+    });
+  }
 
   video.addEventListener("play", syncPlayState);
   video.addEventListener("pause", syncPlayState);
@@ -638,11 +680,23 @@
       return Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
     };
 
+    const segmentLabelAt = (sec) => {
+      if (openingStart !== null && openingStop !== null && sec >= openingStart && sec <= openingStop) {
+        return "Опенинг";
+      }
+      if (endingStart !== null && endingStop !== null && sec >= endingStart && sec <= endingStop) {
+        return "Эндинг";
+      }
+      return "";
+    };
+
     const previewAt = (event) => {
       if (!tooltipEl || !Number.isFinite(video.duration) || video.duration <= 0) return;
       const ratio = ratioFromEvent(event);
-      tooltipEl.textContent = formatTime(ratio * video.duration);
-      tooltipEl.style.left = `${ratio * 100}%`;
+      const sec = ratio * video.duration;
+      const segLabel = segmentLabelAt(sec);
+      tooltipEl.textContent = segLabel ? `${formatTime(sec)} · ${segLabel}` : formatTime(sec);
+      tooltipEl.style.left = `${Math.max(8, Math.min(92, ratio * 100))}%`;
       tooltipEl.hidden = false;
     };
 
@@ -824,6 +878,34 @@
     startAutoNext();
   });
 
+  function applyPlaybackRate(rate, { announce = false } = {}) {
+    prefs.rate = rate;
+    video.playbackRate = rate;
+    savePrefs();
+    if (rateQuickBtn) {
+      rateQuickBtn.textContent = `${rate}×`;
+      rateQuickBtn.classList.toggle("is-boosted", rate !== 1);
+    }
+    if (rateList) {
+      rateList.querySelectorAll("button").forEach((b) => {
+        const active = Number(b.dataset.rate) === rate;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+    if (announce) {
+      showToast(rate === 1 ? "Скорость: 1×" : `Скорость: ${rate}×`);
+    }
+  }
+
+  if (rateQuickBtn) {
+    rateQuickBtn.addEventListener("click", () => {
+      const idx = QUICK_RATES.indexOf(prefs.rate);
+      const next = QUICK_RATES[(idx + 1) % QUICK_RATES.length];
+      applyPlaybackRate(next, { announce: true });
+    });
+  }
+
   // --- Settings menu (popover on desktop/fullscreen, bottomSheet on mobile) -----------
   function renderSettingsControls() {
     if (qualityList) {
@@ -854,20 +936,11 @@
         btn.dataset.rate = String(rate);
         btn.classList.toggle("is-active", prefs.rate === rate);
         btn.setAttribute("aria-pressed", prefs.rate === rate ? "true" : "false");
-        btn.addEventListener("click", () => {
-          prefs.rate = rate;
-          video.playbackRate = rate;
-          savePrefs();
-          rateList.querySelectorAll("button").forEach((b) => {
-            const active = Number(b.dataset.rate) === rate;
-            b.classList.toggle("is-active", active);
-            b.setAttribute("aria-pressed", active ? "true" : "false");
-          });
-          showToast(rate === 1 ? "Скорость: 1×" : `Скорость: ${rate}×`);
-        });
+        btn.addEventListener("click", () => applyPlaybackRate(rate, { announce: true }));
         rateList.appendChild(btn);
       });
     }
+    applyPlaybackRate(prefs.rate, { announce: false });
 
     if (autoSkipInput) {
       autoSkipInput.checked = prefs.autoSkip;
@@ -982,32 +1055,83 @@
     }
   });
 
-  // --- Click & mobile double-tap gestures ---------------------------------------------
+  // --- Click, hold-for-2x, & cumulative mobile double-tap gestures --------------------
   let lastTapTime = 0;
   let lastTapSide = "";
   let singleTapTimer = null;
+  let seekStreakSide = "";
+  let seekStreakTotal = 0;
+  let seekStreakTimer = null;
+  let holdTimer = null;
+  let holdBoostActive = false;
+  let suppressNextClick = false;
+
+  function stopHoldBoost() {
+    window.clearTimeout(holdTimer);
+    holdTimer = null;
+    if (!holdBoostActive) return;
+    holdBoostActive = false;
+    video.playbackRate = prefs.rate;
+    if (speedPill) speedPill.hidden = true;
+    stage.classList.remove("an-player--boosting");
+  }
+
+  video.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    if (popoverOpen || video.paused || video.ended) return;
+    window.clearTimeout(holdTimer);
+    holdTimer = window.setTimeout(() => {
+      holdTimer = null;
+      if (video.paused || video.ended) return;
+      holdBoostActive = true;
+      suppressNextClick = true;
+      video.playbackRate = 2;
+      if (speedPill) speedPill.hidden = false;
+      stage.classList.add("an-player--boosting");
+    }, HOLD_SPEED_MS);
+  });
+
+  ["pointerup", "pointercancel", "pointerleave"].forEach((evtName) => {
+    video.addEventListener(evtName, stopHoldBoost);
+  });
+
+  function triggerCumulativeSeek(side) {
+    const delta = side === "left" ? -10 : 10;
+    if (seekStreakSide === side) {
+      seekStreakTotal += 10;
+    } else {
+      seekStreakSide = side;
+      seekStreakTotal = 10;
+    }
+    window.clearTimeout(seekStreakTimer);
+    seekStreakTimer = window.setTimeout(() => {
+      seekStreakSide = "";
+      seekStreakTotal = 0;
+    }, SEEK_STREAK_RESET_MS);
+    seekBy(delta);
+    const label = side === "left" ? `−${seekStreakTotal}с` : `+${seekStreakTotal}с`;
+    flashSeek(side === "left" ? flashLeft : flashRight, label);
+  }
 
   video.addEventListener("click", (event) => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
     if (popoverOpen) {
       closePopover();
       return;
     }
     const rect = video.getBoundingClientRect();
     const relX = (event.clientX - rect.left) / (rect.width || 1);
-    const side = relX < 0.32 ? "left" : relX > 0.68 ? "right" : "center";
+    const side = relX < 0.34 ? "left" : relX > 0.66 ? "right" : "center";
     const now = Date.now();
 
-    if (mobileQuery.matches) {
-      if (side !== "center" && side === lastTapSide && now - lastTapTime < 320) {
+    if (isTouchLike()) {
+      if (side !== "center" && side === lastTapSide && now - lastTapTime < DOUBLE_TAP_MS) {
         window.clearTimeout(singleTapTimer);
-        lastTapTime = 0;
-        if (side === "left") {
-          seekBy(-10);
-          flashSeek(flashLeft);
-        } else {
-          seekBy(10);
-          flashSeek(flashRight);
-        }
+        lastTapTime = now;
+        triggerCumulativeSeek(side);
         return;
       }
       lastTapTime = now;
@@ -1017,11 +1141,11 @@
         if (stage.classList.contains("an-player--hud-hidden")) {
           showHud();
         } else if (!video.paused) {
-          stage.classList.add("an-player--hud-hidden");
+          hideHudNow();
         } else {
           togglePlay();
         }
-      }, 240);
+      }, DOUBLE_TAP_MS);
       return;
     }
 
@@ -1029,7 +1153,7 @@
   });
 
   video.addEventListener("dblclick", () => {
-    if (!mobileQuery.matches) toggleFullscreen();
+    if (!isTouchLike()) toggleFullscreen();
   });
 
   // --- Keyboard shortcuts (desktop) ---------------------------------------------------

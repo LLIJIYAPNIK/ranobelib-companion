@@ -8,7 +8,10 @@
   {% if ambient_cover %}<img class="hm-ambient" src="{{ ambient_cover }}" alt="" aria-hidden="true">{% endif %}
 
   <nav class="an-watch-crumb" aria-label="Навигация">
-    <a class="hm-link" href="/catalog?kind=anime">← Каталог аниме</a>
+    <a class="hm-link an-watch-crumb__back" href="/catalog?kind=anime">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+      <span>Каталог аниме</span>
+    </a>
     {% if release.type %}
     <span class="an-watch-crumb__sep" aria-hidden="true">/</span>
     <span class="an-watch-crumb__meta">{{ release.type.description or release.type.value }}{% if release.year %} · {{ release.year }}{% endif %}</span>
@@ -55,17 +58,42 @@
           <span class="an-player__spinner-ring"></span>
         </div>
 
-        <button
-          type="button"
-          class="an-player__center-play"
-          data-role="ap-center-play"
-          aria-label="Воспроизвести"
-        >
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
-        </button>
+        <div class="an-player__center" data-role="ap-center">
+          {% if prev_episode %}
+          <a class="an-player__cbtn an-player__cbtn--mobile" href="{{ prev_episode.href }}" aria-label="Предыдущая серия" title="Предыдущая серия">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zm3.5 7 9.5 6V6z"/></svg>
+          </a>
+          {% endif %}
+          <button type="button" class="an-player__cbtn an-player__cbtn--mobile" data-role="ap-seek-back" aria-label="Назад на 10 секунд">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <span class="an-player__cbtn-tag hm-num">10</span>
+          </button>
+          <button
+            type="button"
+            class="an-player__center-play"
+            data-role="ap-center-play"
+            aria-label="Воспроизвести"
+          >
+            <svg class="an-player__ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
+            <svg class="an-player__ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          </button>
+          <button type="button" class="an-player__cbtn an-player__cbtn--mobile" data-role="ap-seek-fwd" aria-label="Вперёд на 10 секунд">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span class="an-player__cbtn-tag hm-num">10</span>
+          </button>
+          {% if next_episode %}
+          <a class="an-player__cbtn an-player__cbtn--mobile" href="{{ next_episode.href }}" aria-label="Следующая серия" title="Следующая серия">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM5 18l9.5-6L5 6z"/></svg>
+          </a>
+          {% endif %}
+        </div>
 
         <div class="an-player__seek-flash an-player__seek-flash--left hm-num" data-role="ap-flash-left" hidden aria-hidden="true">−10с</div>
         <div class="an-player__seek-flash an-player__seek-flash--right hm-num" data-role="ap-flash-right" hidden aria-hidden="true">+10с</div>
+        <div class="an-player__speed-pill hm-num" data-role="ap-speed-pill" hidden aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M4 5.5v13L13 12 4 5.5zm9 0v13L22 12l-9-6.5z"/></svg>
+          <span>2× скорость</span>
+        </div>
         <div class="an-player__toast" data-role="ap-toast" role="status" aria-live="polite" hidden></div>
 
         <button
@@ -166,6 +194,13 @@
               </div>
 
               <div class="an-player__group">
+                <button
+                  type="button"
+                  class="an-player__btn an-player__btn--rate hm-num"
+                  data-role="ap-rate-quick"
+                  aria-label="Скорость воспроизведения"
+                  title="Скорость воспроизведения"
+                >1×</button>
                 <button
                   type="button"
                   class="an-player__btn an-player__btn--pill"
@@ -314,10 +349,16 @@
           </button>
 
           {% if prev_episode %}
-          <a class="an-act-btn" href="{{ prev_episode.href }}" data-role="anime-prev-episode" title="Предыдущая серия">← {{ prev_episode.ordinal_label }}</a>
+          <a class="an-act-btn" href="{{ prev_episode.href }}" data-role="anime-prev-episode" title="Предыдущая серия">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+            <span>Серия {{ prev_episode.ordinal_label }}</span>
+          </a>
           {% endif %}
           {% if next_episode %}
-          <a class="an-act-btn an-act-btn--primary" href="{{ next_episode.href }}" data-role="anime-next-episode" title="Следующая серия">Серия {{ next_episode.ordinal_label }} →</a>
+          <a class="an-act-btn an-act-btn--primary" href="{{ next_episode.href }}" data-role="anime-next-episode" title="Следующая серия">
+            <span>Серия {{ next_episode.ordinal_label }}</span>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
           {% endif %}
           {% endif %}
         </div>
@@ -411,7 +452,7 @@
             title="Изменить порядок серий"
           >
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h13M3 12h9M3 18h5M18 6v12m0 0-3-3m3 3 3-3"/></svg>
-            <span data-role="anime-episode-sort-label">1 → {{ episodes | length }}</span>
+            <span data-role="anime-episode-sort-label">1–{{ episodes | length }}</span>
           </button>
           {% endif %}
         </div>
