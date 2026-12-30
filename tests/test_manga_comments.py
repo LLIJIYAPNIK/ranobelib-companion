@@ -143,7 +143,113 @@ def test_manga_comments_require_auth_and_verified_email() -> None:
 def test_manga_comments_js_contracts() -> None:
     js = (ROOT / "app/static/js/manga-comments.js").read_text(encoding="utf-8")
     assert "mg:pagechange" in js
+    assert "mg:panelchange" in js
+    assert "jumpToPanel" in js
     assert 'data-report-target' not in js or 'manga_comment' in js
     assert '"manga_comment"' in js
     assert "window.bottomSheet.open(" in js
     assert "readAsDataURL" not in js
+
+
+def test_manga_frame_comment_reaction_and_reviews_asgi() -> None:
+    user = _user()
+
+    async def _dep_user(request: Request) -> User:
+        request.state.current_user = user
+        return user
+
+    async def _fake_conn():
+        yield object()
+
+    app.dependency_overrides[get_current_user] = _dep_user
+    app.dependency_overrides[get_connection] = _fake_conn
+    try:
+        panel_comment = MangaComment(
+            id=11,
+            user_id=user.id,
+            author="MangaFan",
+            slug_url="7965--chainsaw-man",
+            volume="1",
+            number="1",
+            page_number=4,
+            panel_index=2,
+            body="Отличный фрейм",
+            created_at="2026-01-01T12:00:00+00:00",
+            parent_comment_id=None,
+            avatar_url=None,
+            avatar_initials="MF",
+        )
+        with patch(
+            "app.api.manga.create_manga_comment",
+            AsyncMock(return_value=panel_comment),
+        ) as create_mock:
+            res = client.post(
+                "/manga/7965--chainsaw-man/chapters/1/1/comments",
+                data={"page_number": "4", "panel_index": "2", "body": "Отличный фрейм"},
+            )
+        assert res.status_code == 201
+        assert res.json()["comment"]["panel_index"] == 2
+        assert create_mock.await_args.kwargs["panel_index"] == 2
+
+        with (
+            patch("app.api.manga.toggle_manga_comment_reaction", AsyncMock(return_value=-1)),
+            patch(
+                "app.api.manga.count_reactions_for_manga_comment",
+                AsyncMock(return_value={"like": 3, "dislike": 1}),
+            ),
+        ):
+            react = client.post(
+                "/manga/7965--chainsaw-man/comments/11/reaction",
+                json={"value": -1},
+            )
+        assert react.status_code == 200
+        assert react.json() == {
+            "comment_id": 11,
+            "likes": 3,
+            "dislikes": 1,
+            "my_reaction": -1,
+        }
+
+        review = MangaComment(
+            id=21,
+            user_id=user.id,
+            author="MangaFan",
+            slug_url="7965--chainsaw-man",
+            volume="",
+            number="",
+            page_number=0,
+            body="Сильная манга с необычной режиссурой кадров.",
+            created_at="2026-01-02T12:00:00+00:00",
+            parent_comment_id=None,
+            avatar_url=None,
+            avatar_initials="MF",
+        )
+        with (
+            patch("app.api.manga.list_manga_comments", AsyncMock(return_value=[review])),
+            patch("app.api.manga.count_manga_reviews", AsyncMock(return_value=1)),
+        ):
+            revs = client.get("/manga/7965--chainsaw-man/reviews")
+        assert revs.status_code == 200
+        assert revs.json()["count"] == 1
+        assert revs.json()["reviews"][0]["id"] == 21
+
+        with patch("app.api.manga.create_manga_comment", AsyncMock(return_value=review)):
+            post_rev = client.post(
+                "/manga/7965--chainsaw-man/reviews",
+                data={"body": "Сильная манга с необычной режиссурой кадров."},
+            )
+        assert post_rev.status_code == 201
+        assert post_rev.json()["review"]["id"] == 21
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_connection, None)
+
+
+def test_manga_reviews_template_and_script_contracts() -> None:
+    tpl = (ROOT / "app/templates/manga/title.html").read_text(encoding="utf-8")
+    assert 'data-role="manga-reviews"' in tpl
+    assert "js/manga-reviews.js" in tpl
+    js = (ROOT / "app/static/js/manga-reviews.js").read_text(encoding="utf-8")
+    assert "/reviews?sort=" in js
+    assert "/comments/${item.id}/reaction" in js
+    assert '"Не нравится"' in js

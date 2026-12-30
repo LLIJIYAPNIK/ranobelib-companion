@@ -36,6 +36,7 @@ from app.db.manga_comment_reactions import (
 from app.db.manga_comments import (
     MangaComment,
     count_manga_comments_by_page,
+    count_manga_reviews,
     create_manga_comment,
     delete_manga_comment,
     edit_manga_comment,
@@ -1670,6 +1671,87 @@ async def react_manga_comment_route(
             "dislikes": counts["dislike"],
             "my_reaction": mine,
         }
+    )
+
+
+@router.get("/{slug_url}/reviews")
+async def get_manga_reviews_route(
+    slug_url: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+    sort: Literal["popular", "newest"] = "popular",
+) -> JSONResponse:
+    """List title-level manga reviews (stored with volume='', number='', page_number=0)."""
+    viewer_id = user.id if user is not None else None
+    reviews = await list_manga_comments(
+        conn, slug_url, "", "", 0, viewer_user_id=viewer_id
+    )
+    total = await count_manga_reviews(conn, slug_url)
+    reaction_counts: dict[int, dict[str, int]] = {}
+    viewer_reactions: dict[int, int] = {}
+    if hasattr(conn, "execute"):
+        reaction_counts = await count_reactions_for_manga_target(conn, slug_url, "", "", 0)
+        if viewer_id is not None:
+            viewer_reactions = await user_reactions_for_manga_target(
+                conn, viewer_id, slug_url, "", "", 0
+            )
+    sorted_reviews = _sort_manga_comments(
+        reviews, sort=sort, reaction_counts=reaction_counts
+    )
+    return JSONResponse(
+        {
+            "sort": sort,
+            "count": total,
+            "reviews": [
+                _serialize_manga_comment(
+                    r,
+                    viewer_user_id=viewer_id,
+                    reaction_counts=reaction_counts,
+                    viewer_reactions=viewer_reactions,
+                )
+                for r in sorted_reviews
+            ],
+        }
+    )
+
+
+@router.post("/{slug_url}/reviews", status_code=201)
+async def create_manga_review_route(
+    request: Request,
+    slug_url: str,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+    body: Annotated[str, Form(max_length=4000)] = "",
+    parent_comment_id: Annotated[str, Form(max_length=32)] = "",
+) -> JSONResponse:
+    """Post a new title-level review or reply to a review on a manga title."""
+    author = _require_manga_comment_author(request, user)
+    parent_id: int | None = None
+    if parent_comment_id.strip():
+        try:
+            parent_id = int(parent_comment_id.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="Некорректный идентификатор родителя"
+            ) from exc
+
+    try:
+        created = await create_manga_comment(
+            conn,
+            user_id=author.id,
+            slug_url=slug_url,
+            volume="",
+            number="",
+            page_number=0,
+            body=body,
+            parent_comment_id=parent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return JSONResponse(
+        {"review": _serialize_manga_comment(created, viewer_user_id=author.id)},
+        status_code=201,
     )
 
 
