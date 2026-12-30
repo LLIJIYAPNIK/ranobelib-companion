@@ -95,8 +95,7 @@ def test_release_page_renders_custom_hls_player_markup_and_scripts() -> None:
     for role in (
         "ap-video",
         "ap-play",
-        "ap-seek-back",
-        "ap-seek-fwd",
+        "ap-center-play",
         "ap-speed-pill",
         "ap-rate-quick",
         "ap-progress",
@@ -109,6 +108,10 @@ def test_release_page_renders_custom_hls_player_markup_and_scripts() -> None:
         "ap-fullscreen",
     ):
         assert f'data-role="{role}"' in html
+
+    # Explicit 10s seek buttons were removed from center overlay (double-tap handles ±10s).
+    assert 'data-role="ap-seek-back"' not in html
+    assert 'data-role="ap-seek-fwd"' not in html
 
     hls_idx = html.index("static/js/vendor/hls.min.js")
     player_idx = html.index("static/js/anime-player.js")

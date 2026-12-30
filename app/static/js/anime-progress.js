@@ -123,7 +123,7 @@
     }
     const relCount = document.querySelector('[data-role="anime-release-progress-count"]');
     if (relCount) {
-      relCount.textContent = `Просмотрено ${watchedTotal} / ${episodeItems.length} эп.`;
+      relCount.textContent = `${watchedTotal} из ${episodeItems.length} эп.`;
     }
     document
       .querySelectorAll('[data-role="anime-release-progress-fill"], [data-role="anime-episodes-progress-fill"]')
@@ -138,7 +138,7 @@
     watchedBtn.classList.toggle("is-watched", currentWatched);
     watchedBtn.setAttribute("aria-pressed", currentWatched ? "true" : "false");
     if (watchedLabel) {
-      watchedLabel.textContent = currentWatched ? "Просмотрено" : "Отметить просмотренной";
+      watchedLabel.textContent = currentWatched ? "Просмотрено" : "Отметить";
     }
   }
 

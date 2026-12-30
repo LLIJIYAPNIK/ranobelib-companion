@@ -40,8 +40,6 @@
   // UI elements
   const spinner = stage.querySelector('[data-role="ap-spinner"]');
   const centerPlay = stage.querySelector('[data-role="ap-center-play"]');
-  const seekBackBtn = stage.querySelector('[data-role="ap-seek-back"]');
-  const seekFwdBtn = stage.querySelector('[data-role="ap-seek-fwd"]');
   const flashLeft = stage.querySelector('[data-role="ap-flash-left"]');
   const flashRight = stage.querySelector('[data-role="ap-flash-right"]');
   const speedPill = stage.querySelector('[data-role="ap-speed-pill"]');
@@ -567,20 +565,6 @@
 
   if (playBtn) playBtn.addEventListener("click", togglePlay);
   if (centerPlay) centerPlay.addEventListener("click", togglePlay);
-  if (seekBackBtn) {
-    seekBackBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      seekBy(-10);
-      flashSeek(flashLeft, "−10с");
-    });
-  }
-  if (seekFwdBtn) {
-    seekFwdBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      seekBy(10);
-      flashSeek(flashRight, "+10с");
-    });
-  }
 
   video.addEventListener("play", syncPlayState);
   video.addEventListener("pause", syncPlayState);

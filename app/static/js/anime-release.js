@@ -46,38 +46,41 @@
     });
   }
 
-  // 4. YouTube-style collapsible description & metadata box.
+  // 4. YouTube-style collapsible description & structured metadata specification box.
   const descBox = document.querySelector('[data-role="anime-desc-box"]');
   const descToggle = document.querySelector('[data-role="anime-desc-toggle"]');
-  const descText = document.querySelector('[data-role="anime-desc-text"]');
-  const descExtra = document.querySelector('[data-role="anime-desc-extra"]');
-  if (descBox && descToggle) {
-    const hasExtra = Boolean(descExtra && descExtra.textContent.trim().length > 0);
-    const hasLongText = Boolean(descText && descText.textContent.trim().length > 220);
-
-    if (hasExtra || hasLongText) {
-      let expanded = false;
-      const syncDesc = () => {
-        descBox.classList.toggle("an-desc-box--collapsed", !expanded);
+  const descInlineToggle = document.querySelector('[data-role="anime-desc-toggle-inline"]');
+  if (descBox) {
+    let expanded = false;
+    const syncDesc = () => {
+      descBox.classList.toggle("an-desc-box--collapsed", !expanded);
+      if (descToggle) {
         descToggle.hidden = false;
         descToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
-        descToggle.textContent = expanded ? "Свернуть" : "Ещё";
-      };
+        descToggle.textContent = expanded ? "Свернуть" : "Развернуть описание и детали";
+      }
+      if (descInlineToggle) {
+        descInlineToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+        descInlineToggle.textContent = expanded ? "свернуть" : "ещё";
+      }
+    };
+    syncDesc();
+
+    const toggleExpanded = (event) => {
+      event.stopPropagation();
+      expanded = !expanded;
       syncDesc();
+    };
 
-      descToggle.addEventListener("click", (event) => {
-        event.stopPropagation();
-        expanded = !expanded;
-        syncDesc();
-      });
+    if (descToggle) descToggle.addEventListener("click", toggleExpanded);
+    if (descInlineToggle) descInlineToggle.addEventListener("click", toggleExpanded);
 
-      descBox.addEventListener("click", (event) => {
-        if (expanded) return;
-        if (event.target instanceof Element && event.target.closest("a, button")) return;
-        expanded = true;
-        syncDesc();
-      });
-    }
+    descBox.addEventListener("click", (event) => {
+      if (expanded) return;
+      if (event.target instanceof Element && event.target.closest("a, button")) return;
+      expanded = true;
+      syncDesc();
+    });
   }
 
   // 5. Library toggle on the Anime watch page (POST/DELETE /anime/{alias}/library).
@@ -135,8 +138,9 @@
   const railCount = document.querySelector('[data-role="anime-relations-count"]');
 
   function buildQuickCard(item) {
-    const el = document.createElement(item.href ? "a" : "div");
-    el.className = `an-rel-quick__card an-rel-quick__card--${item.kind === "ranobe" ? "ranobe" : "manga"}`;
+    const el = document.createElement(item.href ? "a" : "span");
+    const isRanobe = item.kind === "ranobe";
+    el.className = `an-act-btn an-rel-chip an-rel-chip--${isRanobe ? "ranobe" : "manga"}`;
     if (item.href) {
       el.href = item.href;
       if (item.external) {
@@ -144,32 +148,30 @@
         el.rel = "noopener noreferrer";
       }
     }
+    el.title = item.name;
 
-    if (item.cover_url) {
-      const cover = document.createElement("span");
-      cover.className = "an-rel-quick__cover";
-      const img = document.createElement("img");
-      img.src = item.cover_url;
-      img.alt = "";
-      img.loading = "lazy";
-      cover.appendChild(img);
-      el.appendChild(cover);
-    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "15");
+    svg.setAttribute("height", "15");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute(
+      "d",
+      isRanobe
+        ? "M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"
+        : "M2 4h7a4 4 0 0 1 3 1.4A4 4 0 0 1 15 4h7v15h-7a3 3 0 0 0-3 2 3 3 0 0 0-3-2H2z"
+    );
+    svg.appendChild(path);
 
-    const body = document.createElement("span");
-    body.className = "an-rel-quick__body";
-
-    const tag = document.createElement("span");
-    tag.className = "an-rel-quick__tag";
-    tag.textContent = item.kind === "ranobe" ? "Читать ранобэ" : "Читать мангу";
-    body.appendChild(tag);
-
-    const name = document.createElement("span");
-    name.className = "an-rel-quick__name";
-    name.textContent = item.name;
-    name.title = item.name;
-    body.appendChild(name);
-    el.appendChild(body);
+    const label = document.createElement("span");
+    label.textContent = isRanobe ? "Ранобэ" : "Манга";
+    el.append(svg, label);
 
     return el;
   }
