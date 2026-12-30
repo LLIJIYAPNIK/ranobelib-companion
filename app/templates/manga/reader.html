@@ -329,77 +329,107 @@
       {% endfor %}
     </ol>
   </div>
-  {# --- Comments sheet content (chapter & per-page comments) -------------------------- #}
+  {# --- Comments sheet content (chapter, page & frame comments in unified YouTube style) --- #}
   <div
     class="mg-comments-sheet"
     data-role="mr-comments-content"
     data-authenticated="{{ '1' if current_user else '' }}"
     data-email-verified="{{ '1' if (current_user and current_user.is_email_verified) else '' }}"
+    data-viewer-avatar="{{ avatar_url(current_user) or '' if current_user else '' }}"
+    data-viewer-initials="{{ avatar_initials(current_user) if current_user else '' }}"
     hidden
   >
-    <div class="an-seg mg-comments__seg" role="tablist" aria-label="Раздел комментариев">
-      <button
-        type="button"
-        class="an-seg__btn is-active"
-        role="tab"
-        aria-selected="true"
-        data-role="mc-scope-tab"
-        data-scope="page"
-      >
-        <span data-role="mc-page-tab-label">К стр. {{ initial_page }}</span>
-        <span class="an-seg__count hm-num" data-role="mc-count-page">0</span>
-      </button>
-      <button
-        type="button"
-        class="an-seg__btn"
-        role="tab"
-        aria-selected="false"
-        data-role="mc-scope-tab"
-        data-scope="chapter"
-      >
-        <span>К главе</span>
-        <span class="an-seg__count hm-num" data-role="mc-count-chapter">0</span>
-      </button>
+    <div class="mg-comments__bar">
+      <div class="an-seg mg-comments__seg" role="tablist" aria-label="Раздел комментариев">
+        <button
+          type="button"
+          class="an-seg__btn is-active"
+          role="tab"
+          aria-selected="true"
+          data-role="mc-scope-tab"
+          data-scope="page"
+        >
+          <span data-role="mc-page-tab-label">К стр. {{ initial_page }}</span>
+          <span class="an-seg__count hm-num" data-role="mc-count-page">0</span>
+        </button>
+        <button
+          type="button"
+          class="an-seg__btn"
+          role="tab"
+          aria-selected="false"
+          data-role="mc-scope-tab"
+          data-scope="chapter"
+        >
+          <span>К главе</span>
+          <span class="an-seg__count hm-num" data-role="mc-count-chapter">0</span>
+        </button>
+      </div>
+
+      <div class="an-c-sort" data-role="mc-sort" role="group" aria-label="Сортировка комментариев">
+        <button type="button" class="an-c-sort__btn is-active" data-role="mc-sort-btn" data-sort="popular" aria-pressed="true">Популярные</button>
+        <button type="button" class="an-c-sort__btn" data-role="mc-sort-btn" data-sort="newest" aria-pressed="false">Новые</button>
+      </div>
     </div>
 
     {% if current_user and current_user.is_email_verified %}
     <form class="an-c-composer" data-role="mc-form" novalidate>
-      <div class="an-c-replying" data-role="mc-replying" hidden>
-        <span data-role="mc-replying-label"></span>
-        <button type="button" class="an-c-action" data-role="mc-reply-cancel">Отмена</button>
-      </div>
-      <textarea
-        class="ui-input an-c-textarea"
-        name="body"
-        rows="3"
-        maxlength="2000"
-        placeholder="Напишите комментарий…"
-        aria-label="Текст комментария"
-        data-role="mc-input"
-      ></textarea>
-      <div class="an-c-attach-preview" data-role="mc-attach-preview" hidden>
-        <span data-role="mc-attach-name"></span>
-        <button type="button" class="an-c-action" data-role="mc-attach-clear">Убрать</button>
-      </div>
-      <p class="an-c-error" data-role="mc-error" role="alert" hidden></p>
-      <div class="an-c-composer__foot">
-        <label class="wn-btn wn-btn--secondary an-c-attach-btn">
-          <span>Медиа / GIF</span>
-          <input
-            type="file"
-            name="attachment"
-            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
-            hidden
-            data-role="mc-file"
+      <span class="an-c-avatar an-c-avatar--composer" aria-hidden="true">
+        {% if avatar_url(current_user) %}<img src="{{ avatar_url(current_user) }}" alt="">{% else %}{{ avatar_initials(current_user) }}{% endif %}
+      </span>
+      <div class="an-c-composer__main">
+        <div class="mg-c-panel-bind-row" data-role="mc-panel-bind-row" hidden>
+          <button
+            type="button"
+            class="mg-c-panel-bind is-active"
+            data-role="mc-panel-toggle"
+            aria-pressed="true"
           >
-        </label>
-        <button type="submit" class="wn-btn wn-btn--primary an-c-submit" data-role="mc-submit">Отправить</button>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M3 12h18"/></svg>
+            <span data-role="mc-panel-toggle-label">К кадру 1</span>
+          </button>
+        </div>
+        <div class="an-c-replying" data-role="mc-replying" hidden>
+          <span data-role="mc-replying-label"></span>
+          <button type="button" class="an-c-action" data-role="mc-reply-cancel">Отмена</button>
+        </div>
+        <textarea
+          class="an-c-yt-input"
+          name="body"
+          rows="1"
+          maxlength="2000"
+          placeholder="Введите текст"
+          aria-label="Текст комментария"
+          data-role="mc-input"
+        ></textarea>
+        <div class="an-c-attach-preview" data-role="mc-attach-preview" hidden>
+          <span data-role="mc-attach-thumb"></span>
+          <span class="an-c-attach-name" data-role="mc-attach-name"></span>
+          <button type="button" class="an-c-action" data-role="mc-attach-clear">Убрать</button>
+        </div>
+        <p class="an-c-error" data-role="mc-error" role="alert" hidden></p>
+        <div class="an-c-composer__foot" data-role="mc-composer-foot" hidden>
+          <label class="an-c-attach-btn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            <span>Медиа / GIF</span>
+            <input
+              type="file"
+              name="attachment"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+              hidden
+              data-role="mc-file"
+            >
+          </label>
+          <div class="an-c-composer__btns">
+            <button type="button" class="an-c-cancel-btn" data-role="mc-cancel">Отмена</button>
+            <button type="submit" class="an-c-submit-btn" data-role="mc-submit">Оставить комментарий</button>
+          </div>
+        </div>
       </div>
     </form>
     {% elif current_user %}
     <p class="an-c-gate">Подтвердите email в <a class="hm-link" href="/settings/account">настройках аккаунта</a>, чтобы оставлять комментарии.</p>
     {% else %}
-    <p class="an-c-gate"><a class="hm-link" href="/login">Войдите</a>, чтобы обсуждать главы и страницы.</p>
+    <p class="an-c-gate"><a class="hm-link" href="/login" data-role="auth-modal-trigger">Войдите</a>, чтобы обсуждать главы, страницы и кадры.</p>
     {% endif %}
 
     <div class="an-c-list" data-role="mc-list" aria-live="polite">

@@ -32,6 +32,7 @@ class MangaComment:
     parent_comment_id: int | None
     avatar_url: str | None
     avatar_initials: str
+    panel_index: int | None = None
     attachment_path: str | None = None
     attachment_kind: str | None = None
     updated_at: str | None = None
@@ -54,6 +55,7 @@ async def create_manga_comment(
     volume: str,
     number: str,
     page_number: int = 0,
+    panel_index: int | None = None,
     body: str,
     parent_comment_id: int | None = None,
     attachment_path: str | None = None,
@@ -65,6 +67,13 @@ async def create_manga_comment(
     if len(cleaned_body) > MAX_COMMENT_LENGTH:
         raise ValueError(f"Комментарий длиннее {MAX_COMMENT_LENGTH} символов")
     safe_page = max(0, int(page_number))
+    safe_panel: int | None = None
+    if panel_index is not None:
+        if safe_page <= 0:
+            raise ValueError("Привязка к кадру доступна только для комментариев к странице")
+        if int(panel_index) < 0:
+            raise ValueError("Некорректный номер кадра")
+        safe_panel = int(panel_index)
 
     if parent_comment_id is not None:
         cursor = await conn.execute(
@@ -79,15 +88,16 @@ async def create_manga_comment(
     created_at = datetime.now(UTC).isoformat()
     cursor = await conn.execute(
         "INSERT INTO manga_comments "
-        "(user_id, slug_url, volume, number, page_number, parent_comment_id, body, "
+        "(user_id, slug_url, volume, number, page_number, panel_index, parent_comment_id, body, "
         "created_at, attachment_path, attachment_kind) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             user_id,
             slug_url,
             volume,
             number,
             safe_page,
+            safe_panel,
             parent_comment_id,
             cleaned_body,
             created_at,
@@ -182,6 +192,18 @@ async def count_manga_comments_by_page(
     return {int(row["page_number"]): int(row["n"]) for row in await cursor.fetchall()}
 
 
+async def count_manga_reviews(conn: AsyncConnection, slug_url: str) -> int:
+    """Count top-level active reviews for a manga title (volume='', number='', page_number=0)."""
+    cursor = await conn.execute(
+        "SELECT COUNT(*) AS n FROM manga_comments "
+        "WHERE slug_url = %s AND volume = '' AND number = '' AND page_number = 0 "
+        "AND parent_comment_id IS NULL AND is_deleted = FALSE AND hidden_at IS NULL",
+        (slug_url,),
+    )
+    row = await cursor.fetchone()
+    return int(row["n"]) if row else 0
+
+
 async def count_manga_comments_by_user(
     conn: AsyncConnection, user_id: int, *, include_hidden: bool = False
 ) -> int:
@@ -209,12 +231,15 @@ async def list_recent_manga_comments_by_user(
     rows = await cursor.fetchall()
     out: list[RecentComment] = []
     for row in rows:
-        base = (
-            f"/manga/{quote(row['slug_url'], safe='')}/chapters/"
-            f"{quote(str(row['volume']), safe='')}/{quote(str(row['number']), safe='')}"
-        )
-        page_num = int(row["page_number"] or 0)
-        href = f"{base}?page={page_num}" if page_num > 1 else base
+        if not row["volume"] and not row["number"]:
+            href = f"/manga/{quote(row['slug_url'], safe='')}#manga-reviews"
+        else:
+            base = (
+                f"/manga/{quote(row['slug_url'], safe='')}/chapters/"
+                f"{quote(str(row['volume']), safe='')}/{quote(str(row['number']), safe='')}"
+            )
+            page_num = int(row["page_number"] or 0)
+            href = f"{base}?page={page_num}" if page_num > 1 else base
         out.append(
             RecentComment(
                 id=row["id"],
@@ -248,12 +273,15 @@ async def latest_manga_comment_by_users(
     rows = await cursor.fetchall()
     out: dict[int, RecentComment] = {}
     for row in rows:
-        base = (
-            f"/manga/{quote(row['slug_url'], safe='')}/chapters/"
-            f"{quote(str(row['volume']), safe='')}/{quote(str(row['number']), safe='')}"
-        )
-        page_num = int(row["page_number"] or 0)
-        href = f"{base}?page={page_num}" if page_num > 1 else base
+        if not row["volume"] and not row["number"]:
+            href = f"/manga/{quote(row['slug_url'], safe='')}#manga-reviews"
+        else:
+            base = (
+                f"/manga/{quote(row['slug_url'], safe='')}/chapters/"
+                f"{quote(str(row['volume']), safe='')}/{quote(str(row['number']), safe='')}"
+            )
+            page_num = int(row["page_number"] or 0)
+            href = f"{base}?page={page_num}" if page_num > 1 else base
         out[int(row["user_id"])] = RecentComment(
             id=row["id"],
             body_excerpt=_feed_excerpt(row["body"]),
@@ -396,6 +424,7 @@ def _row_to_comment(row: dict[str, Any], *, viewer_user_id: int | None) -> Manga
         volume=row["volume"],
         number=row["number"],
         page_number=int(row["page_number"]),
+        panel_index=int(row["panel_index"]) if row.get("panel_index") is not None else None,
         body="" if hide_body else row["body"],
         created_at=row["created_at"],
         parent_comment_id=row["parent_comment_id"],

@@ -6,7 +6,7 @@ import asyncio
 import os
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -27,6 +27,12 @@ from app.comment_attachment import (
 )
 from app.db.activity import record_chapter_read
 from app.db.connection import connection, get_connection, pool_stats
+from app.db.manga_comment_reactions import (
+    count_reactions_for_manga_comment,
+    count_reactions_for_manga_target,
+    toggle_manga_comment_reaction,
+    user_reactions_for_manga_target,
+)
 from app.db.manga_comments import (
     MangaComment,
     count_manga_comments_by_page,
@@ -1428,6 +1434,10 @@ class _MangaCommentEditPayload(BaseModel):
     body: str = Field(max_length=4000)
 
 
+class _MangaCommentReactionPayload(BaseModel):
+    value: Literal[-1, 1]
+
+
 def _require_manga_comment_author(request: Request, user: User | None) -> User:
     if user is None:
         if getattr(request.state, "active_ban", None) is not None:
@@ -1440,10 +1450,38 @@ def _require_manga_comment_author(request: Request, user: User | None) -> User:
     return user
 
 
+def _sort_manga_comments(
+    comments: list[MangaComment],
+    *,
+    sort: Literal["popular", "newest"],
+    reaction_counts: dict[int, dict[str, int]],
+) -> list[MangaComment]:
+    if sort == "newest":
+        return sorted(comments, key=lambda c: (c.created_at, c.id), reverse=True)
+    return sorted(
+        comments,
+        key=lambda c: (
+            int((reaction_counts.get(c.id) or {}).get("like", 0))
+            - int((reaction_counts.get(c.id) or {}).get("dislike", 0)),
+            c.created_at,
+            c.id,
+        ),
+        reverse=True,
+    )
+
+
 def _serialize_manga_comment(
-    comment: MangaComment, *, viewer_user_id: int | None
+    comment: MangaComment,
+    *,
+    viewer_user_id: int | None,
+    reaction_counts: dict[int, dict[str, int]] | None = None,
+    viewer_reactions: dict[int, int] | None = None,
 ) -> dict[str, object]:
     is_owner = viewer_user_id is not None and comment.user_id == viewer_user_id
+    counts = (reaction_counts or {}).get(comment.id) or {}
+    likes = int(counts.get("like", 0))
+    dislikes = int(counts.get("dislike", 0))
+    my_reaction = (viewer_reactions or {}).get(comment.id)
     return {
         "id": comment.id,
         "user_id": comment.user_id,
@@ -1451,7 +1489,9 @@ def _serialize_manga_comment(
         "avatar_url": comment.avatar_url,
         "avatar_initials": comment.avatar_initials,
         "page_number": comment.page_number,
+        "panel_index": comment.panel_index,
         "body": comment.body,
+        "body_raw": comment.body if (is_owner and not comment.is_deleted) else None,
         "body_html": render_comment_body(comment.body) if comment.body else "",
         "created_at": comment.created_at,
         "updated_at": comment.updated_at,
@@ -1461,6 +1501,9 @@ def _serialize_manga_comment(
         "is_deleted": comment.is_deleted,
         "is_hidden": comment.is_hidden,
         "is_owner": is_owner,
+        "likes": likes,
+        "dislikes": dislikes,
+        "my_reaction": my_reaction,
         "can_edit": is_owner and not comment.is_deleted and not comment.is_hidden,
         "can_delete": is_owner and not comment.is_deleted,
         "can_report": (
@@ -1470,7 +1513,12 @@ def _serialize_manga_comment(
             and not comment.is_hidden
         ),
         "replies": [
-            _serialize_manga_comment(reply, viewer_user_id=viewer_user_id)
+            _serialize_manga_comment(
+                reply,
+                viewer_user_id=viewer_user_id,
+                reaction_counts=reaction_counts,
+                viewer_reactions=viewer_reactions,
+            )
             for reply in comment.replies
         ],
     }
@@ -1484,6 +1532,7 @@ async def get_manga_comments_route(
     user: Annotated[User | None, Depends(get_current_user)],
     conn: Annotated[AsyncConnection, Depends(get_connection)],
     page_number: Annotated[int, Query(ge=0, le=10000)] = 0,
+    sort: Literal["popular", "newest"] = "popular",
 ) -> JSONResponse:
     """List threaded comments for a manga chapter (page_number=0) or specific page (>0)."""
     viewer_id = user.id if user is not None else None
@@ -1491,15 +1540,37 @@ async def get_manga_comments_route(
         conn, slug_url, volume, number, page_number, viewer_user_id=viewer_id
     )
     by_page = await count_manga_comments_by_page(conn, slug_url, volume, number)
+    reaction_counts: dict[int, dict[str, int]] = {}
+    viewer_reactions: dict[int, int] = {}
+    if hasattr(conn, "execute"):
+        reaction_counts = await count_reactions_for_manga_target(
+            conn, slug_url, volume, number, page_number
+        )
+        if viewer_id is not None:
+            viewer_reactions = await user_reactions_for_manga_target(
+                conn, viewer_id, slug_url, volume, number, page_number
+            )
+    sorted_comments = _sort_manga_comments(
+        comments, sort=sort, reaction_counts=reaction_counts
+    )
     chapter_count = by_page.get(0, 0)
     page_count = by_page.get(page_number, 0) if page_number > 0 else 0
     return JSONResponse(
         {
             "page_number": page_number,
+            "sort": sort,
             "chapter_count": chapter_count,
             "page_count": page_count,
             "page_counts": {str(k): v for k, v in by_page.items()},
-            "comments": [_serialize_manga_comment(c, viewer_user_id=viewer_id) for c in comments],
+            "comments": [
+                _serialize_manga_comment(
+                    c,
+                    viewer_user_id=viewer_id,
+                    reaction_counts=reaction_counts,
+                    viewer_reactions=viewer_reactions,
+                )
+                for c in sorted_comments
+            ],
         }
     )
 
@@ -1513,11 +1584,12 @@ async def create_manga_comment_route(
     user: Annotated[User | None, Depends(get_current_user)],
     conn: Annotated[AsyncConnection, Depends(get_connection)],
     page_number: Annotated[int, Form(ge=0, le=10000)] = 0,
+    panel_index: Annotated[str, Form(max_length=16)] = "",
     body: Annotated[str, Form(max_length=4000)] = "",
     parent_comment_id: Annotated[str, Form(max_length=32)] = "",
     attachment: Annotated[UploadFile | None, File()] = None,
 ) -> JSONResponse:
-    """Post a new comment or reply on a manga chapter (0) or page (>0)."""
+    """Post a new comment or reply on a manga chapter (0), page (>0), or frame (panel_index)."""
     author = _require_manga_comment_author(request, user)
     parent_id: int | None = None
     if parent_comment_id.strip():
@@ -1527,6 +1599,13 @@ async def create_manga_comment_route(
             raise HTTPException(
                 status_code=400, detail="Некорректный идентификатор родителя"
             ) from exc
+
+    parsed_panel: int | None = None
+    if panel_index.strip():
+        try:
+            parsed_panel = int(panel_index.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Некорректный номер кадра") from exc
 
     attachment_path: str | None = None
     attachment_kind: str | None = None
@@ -1544,6 +1623,7 @@ async def create_manga_comment_route(
             volume=volume,
             number=number,
             page_number=page_number,
+            panel_index=parsed_panel,
             body=body,
             parent_comment_id=parent_id,
             attachment_path=attachment_path,
@@ -1557,6 +1637,39 @@ async def create_manga_comment_route(
     return JSONResponse(
         {"comment": _serialize_manga_comment(created, viewer_user_id=author.id)},
         status_code=201,
+    )
+
+
+@router.post("/{slug_url}/comments/{comment_id}/reaction")
+async def react_manga_comment_route(
+    request: Request,
+    slug_url: str,
+    comment_id: int,
+    payload: _MangaCommentReactionPayload,
+    user: Annotated[User | None, Depends(get_current_user)],
+    conn: Annotated[AsyncConnection, Depends(get_connection)],
+) -> JSONResponse:
+    """Toggle like (+1) or dislike (-1) on a manga comment or review."""
+    if user is None:
+        if getattr(request.state, "active_ban", None) is not None:
+            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
+        raise HTTPException(status_code=401, detail="Войдите, чтобы оценивать комментарии")
+    try:
+        mine = await toggle_manga_comment_reaction(
+            conn, user_id=user.id, comment_id=comment_id, value=payload.value
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    counts = await count_reactions_for_manga_comment(conn, comment_id)
+    return JSONResponse(
+        {
+            "comment_id": comment_id,
+            "likes": counts["like"],
+            "dislikes": counts["dislike"],
+            "my_reaction": mine,
+        }
     )
 
 
