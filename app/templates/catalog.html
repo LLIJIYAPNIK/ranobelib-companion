@@ -32,7 +32,7 @@
        filters toggle, which stays outside it (PR 111), and «Искать» joins via form=. #}
     <form class="catalog-toolbar__form" id="catalog-search-form" method="get" action="/catalog">
       {% if catalog_kind is defined and catalog_kind == "ranobe" %}<input type="hidden" name="kind" value="ranobe">{% endif %}
-      <label class="ui-input-group catalog-toolbar__search">
+      <label class="ui-input-group catalog-toolbar__search" data-role="search-suggest" data-suggest-kind="{{ catalog_kind if catalog_kind is defined and catalog_kind else 'all' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
         <input
           class="ui-input"
@@ -254,7 +254,7 @@
         <p class="catalog-feed-end__text">Больше ничего не подходит под условия</p>
         {% endif %}
         <div class="catalog-feed-end__actions">
-          <a class="catalog-feed-end__action" href="#">Наверх ↑</a>
+          <a class="catalog-feed-end__action" href="#">Наверх</a>
           {% if not editorial %}<a class="catalog-feed-end__action catalog-feed-end__action--reset" href="/catalog">Сбросить условия</a>{% endif %}
         </div>
       </div>

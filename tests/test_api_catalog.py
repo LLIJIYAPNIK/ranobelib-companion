@@ -1007,7 +1007,7 @@ def test_end_of_feed_shown_when_the_first_page_is_the_last() -> None:
     assert not end.startswith(" hidden")
     assert "Вы посмотрели все тайтлы" in end
     assert "Новые главы появятся в начале каталога" in end
-    assert 'href="#">Наверх ↑</a>' in end
+    assert 'href="#">Наверх</a>' in end
     assert "Сбросить условия" not in end
 
 

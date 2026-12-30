@@ -4,7 +4,7 @@ GET /catalog/suggest and the form/script wiring. The SDK is faked at the service
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -198,8 +198,60 @@ def test_sdk_errors_go_through_the_central_mapping_as_json(client: TestClient) -
 def test_every_search_form_is_wired_to_the_suggestions() -> None:
     macros = (ROOT / "app/templates/home/_macros.html").read_text(encoding="utf-8")
     assert 'aria-label="Поиск по каталогу" data-role="search-suggest"' in macros
+    for rel_path in (
+        "app/templates/catalog.html",
+        "app/templates/manga/catalog.html",
+        "app/templates/anime/catalog.html",
+    ):
+        html = (ROOT / rel_path).read_text(encoding="utf-8")
+        assert 'data-role="search-suggest"' in html, rel_path
     base = (ROOT / "app/templates/base.html").read_text(encoding="utf-8")
     assert "{{ static_url('js/search-suggest.js') }}\" defer" in base
+
+
+def test_suggest_endpoint_supports_kind_filter_for_manga_and_anime() -> None:
+    manga_hit = [
+        {
+            "slug_url": "1--naruto",
+            "kind": "manga",
+            "kind_label": "Манга",
+            "url": "/manga/1--naruto",
+            "name": "Наруто",
+            "alt_names": ["Naruto"],
+            "cover": None,
+            "meta": "Завершён",
+        }
+    ]
+    anime_hit = [
+        {
+            "slug_url": "naruto",
+            "kind": "anime",
+            "kind_label": "Аниме",
+            "url": "/anime/naruto",
+            "name": "Наруто",
+            "alt_names": ["Naruto"],
+            "cover": None,
+            "meta": "ТВ · 2002",
+        }
+    ]
+    with (
+        patch("app.api.library.suggest_manga_items", AsyncMock(return_value=manga_hit)) as sm,
+        patch("app.api.library.suggest_anime_items", AsyncMock(return_value=anime_hit)) as sa,
+    ):
+        m_resp = client.get("/catalog/suggest", params={"query": "наруто", "kind": "manga"})
+        a_resp = client.get("/catalog/suggest", params={"query": "наруто", "kind": "anime"})
+
+    assert m_resp.status_code == 200
+    assert m_resp.json()["kind"] == "manga"
+    assert m_resp.json()["items"][0]["url"] == "/manga/1--naruto"
+    assert "kind=manga" in m_resp.json()["all_url"]
+    sm.assert_awaited_once()
+
+    assert a_resp.status_code == 200
+    assert a_resp.json()["kind"] == "anime"
+    assert a_resp.json()["items"][0]["url"] == "/anime/naruto"
+    assert "kind=anime" in a_resp.json()["all_url"]
+    sa.assert_awaited_once()
 
 
 def test_script_is_a_combobox_over_the_suggest_endpoint() -> None:
@@ -214,7 +266,7 @@ def test_script_is_a_combobox_over_the_suggest_endpoint() -> None:
         '"aria-activedescendant"',
         'setAttribute("role", "listbox")',
         'setAttribute("role", "option")',
-        "Все результаты в каталоге →",
+        "Все результаты в каталоге",
         "Ничего не нашлось",
         "Ищем…",
         '"Escape"',
@@ -222,6 +274,7 @@ def test_script_is_a_combobox_over_the_suggest_endpoint() -> None:
         '"ArrowUp"',
     ):
         assert fragment in script, fragment
+    assert "→" not in script.split("function allLink")[1]
     # Names from the catalog are only ever text, never parsed as HTML.
     assert "innerHTML = item" not in script
     assert "item.name.replace" not in script
