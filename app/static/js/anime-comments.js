@@ -12,11 +12,8 @@
   const viewerInitials = root.dataset.viewerInitials || "?";
   if (!alias) return;
 
-  const scopeTabs = Array.from(root.querySelectorAll('[data-role="ac-scope-tab"]'));
   const sortBtns = Array.from(root.querySelectorAll('[data-role="ac-sort-btn"]'));
   const totalHeadingEl = root.querySelector('[data-role="ac-total-heading"]');
-  const epCountEl = root.querySelector('[data-role="ac-count-episode"]');
-  const relCountEl = root.querySelector('[data-role="ac-count-release"]');
   const listEl = root.querySelector('[data-role="ac-list"]');
   const form = root.querySelector('[data-role="ac-form"]');
   const input = root.querySelector('[data-role="ac-input"]');
@@ -45,11 +42,13 @@
   let sheetOpen = false;
   let sheetClosing = false;
 
-  let currentScope = episodeId ? "episode" : "release";
+  const currentScope = episodeId ? "episode" : "release";
   let currentSort = "popular";
   let replyParentId = null;
   let previewObjectUrl = null;
+  let reviewComposerOpen = false;
   const expandedThreads = new Set();
+  const expandedReviewReplies = new Set();
 
   const TIMESTAMP_RE = /\b(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)\b/g;
 
@@ -357,7 +356,7 @@
     return wrap;
   }
 
-  function openInlineReply(mainCol, comment, rootId) {
+  function openInlineReply(mainCol, comment, rootId, { scope = currentScope, onReload = loadComments } = {}) {
     const existing = mainCol.querySelector(":scope > .an-c-inline-reply");
     if (existing) {
       existing.querySelector("textarea")?.focus();
@@ -416,8 +415,8 @@
       err.hidden = true;
       send.disabled = true;
       const fd = new FormData();
-      fd.set("scope", currentScope);
-      if (currentScope === "episode" && episodeId) fd.set("episode_id", episodeId);
+      fd.set("scope", scope);
+      if (scope === "episode" && episodeId) fd.set("episode_id", episodeId);
       fd.set("body", body);
       fd.set("parent_comment_id", String(comment.id));
       try {
@@ -433,7 +432,7 @@
         }
         expandedThreads.add(rootId);
         replyForm.remove();
-        await loadComments();
+        await onReload();
       } catch (_e) {
         err.textContent = "Сетевая ошибка — попробуйте ещё раз";
         err.hidden = false;
@@ -451,7 +450,9 @@
     textarea.focus();
   }
 
-  function renderCommentNode(comment, depth = 0, rootId = comment.id) {
+  function renderCommentNode(comment, depth = 0, rootId = comment.id, opts = {}) {
+    const nodeScope = opts.scope || currentScope;
+    const onReload = opts.onReload || loadComments;
     const item = document.createElement("article");
     item.className = `an-c-item${depth > 0 ? " an-c-item--reply" : ""}`;
     item.dataset.commentId = String(comment.id);
@@ -529,7 +530,7 @@
       if (comment.is_owner) {
         menuItems.push({
           label: "Изменить",
-          onClick: () => openInlineEdit(mainCol, bodyWrap, comment),
+          onClick: () => openInlineEdit(mainCol, bodyWrap, comment, onReload),
         });
         menuItems.push({
           label: "Удалить",
@@ -539,7 +540,7 @@
               `/anime/${encodeURIComponent(alias)}/comments/${comment.id}`,
               { method: "DELETE" }
             );
-            if (res.ok) await loadComments();
+            if (res.ok) await onReload();
           },
         });
       } else if (isAuthenticated && isEmailVerified) {
@@ -661,7 +662,9 @@
         replyBtn.type = "button";
         replyBtn.className = "an-c-action";
         replyBtn.textContent = "Ответить";
-        replyBtn.addEventListener("click", () => openInlineReply(mainCol, comment, rootId));
+        replyBtn.addEventListener("click", () =>
+          openInlineReply(mainCol, comment, rootId, { scope: nodeScope, onReload })
+        );
         actions.appendChild(replyBtn);
       }
 
@@ -674,7 +677,7 @@
       const repliesWrap = document.createElement("div");
       repliesWrap.className = "an-c-replies";
       comment.replies.forEach((reply) => {
-        repliesWrap.appendChild(renderCommentNode(reply, depth + 1, rootId));
+        repliesWrap.appendChild(renderCommentNode(reply, depth + 1, rootId, opts));
       });
 
       if (depth === 0) {
@@ -715,7 +718,7 @@
     return item;
   }
 
-  function openInlineEdit(mainCol, bodyWrap, comment) {
+  function openInlineEdit(mainCol, bodyWrap, comment, onReload = loadComments) {
     if (mainCol.querySelector(":scope > .an-c-edit-form")) return;
     const editForm = document.createElement("form");
     editForm.className = "an-c-edit-form";
@@ -769,7 +772,7 @@
           err.hidden = false;
           return;
         }
-        await loadComments();
+        await onReload();
       } finally {
         save.disabled = false;
       }
@@ -783,17 +786,9 @@
 
   function updateHeadingCount(activeCount) {
     if (submitBtn) {
-      submitBtn.textContent =
-        currentScope === "release" ? "Опубликовать рецензию" : "Оставить комментарий";
+      submitBtn.textContent = "Оставить комментарий";
     }
     if (!totalHeadingEl) return;
-    if (currentScope === "release") {
-      totalHeadingEl.textContent =
-        activeCount > 0
-          ? `${activeCount} ${pluralRu(activeCount, "рецензия", "рецензии", "рецензий")}`
-          : "Рецензии";
-      return;
-    }
     if (activeCount > 0) {
       totalHeadingEl.textContent = `${activeCount} ${pluralRu(activeCount, "комментарий", "комментария", "комментариев")}`;
     } else {
@@ -801,33 +796,107 @@
     }
   }
 
-  function openReviewsComposer() {
-    if (currentScope !== "release") {
-      currentScope = "release";
-      clearReply();
-      scopeTabs.forEach((btn) => {
-        const active = btn.dataset.scope === "release";
-        btn.classList.toggle("is-active", active);
-        btn.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      loadComments();
+  function buildReviewComposer() {
+    const wrap = document.createElement("div");
+    wrap.className = "an-review-composer";
+    wrap.dataset.role = "an-review-composer";
+
+    if (!isAuthenticated) {
+      const p = document.createElement("p");
+      p.className = "an-c-gate";
+      p.innerHTML =
+        '<a class="hm-link" href="/login" data-role="auth-modal-trigger">Войдите</a>, чтобы написать рецензию.';
+      wrap.appendChild(p);
+      return wrap;
     }
-    if (sheetMedia.matches) {
-      setSheetOpen(true);
-    } else {
-      root.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!isEmailVerified) {
+      const p = document.createElement("p");
+      p.className = "an-c-gate";
+      p.innerHTML =
+        'Подтвердите email в <a class="hm-link" href="/settings/account">настройках аккаунта</a>, чтобы публиковать рецензии.';
+      wrap.appendChild(p);
+      return wrap;
     }
-    if (input) {
-      window.setTimeout(() => {
-        if (composerFoot) composerFoot.hidden = false;
-        input.focus();
-      }, 120);
-    }
+
+    const rForm = document.createElement("form");
+    rForm.className = "an-review-composer__form";
+    rForm.noValidate = true;
+
+    const ta = document.createElement("textarea");
+    ta.className = "an-c-yt-input";
+    ta.rows = 3;
+    ta.maxLength = 2000;
+    ta.placeholder = "Введите текст";
+    ta.setAttribute("aria-label", "Текст рецензии");
+    ta.addEventListener("input", () => autoResize(ta));
+
+    const err = document.createElement("p");
+    err.className = "an-c-error";
+    err.hidden = true;
+
+    const foot = document.createElement("div");
+    foot.className = "an-review-composer__foot";
+
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "an-c-cancel-btn";
+    cancel.textContent = "Отмена";
+    cancel.addEventListener("click", () => {
+      reviewComposerOpen = false;
+      wrap.remove();
+    });
+
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "an-c-submit-btn";
+    submit.textContent = "Опубликовать";
+
+    foot.append(cancel, submit);
+    rForm.append(ta, err, foot);
+
+    rForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const body = ta.value.trim();
+      if (!body) {
+        err.textContent = "Напишите текст рецензии";
+        err.hidden = false;
+        return;
+      }
+      err.hidden = true;
+      submit.disabled = true;
+      const fd = new FormData();
+      fd.set("scope", "release");
+      fd.set("body", body);
+      try {
+        const res = await fetch(`/anime/${encodeURIComponent(alias)}/comments`, {
+          method: "POST",
+          body: fd,
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          err.textContent = data.detail || "Не удалось опубликовать рецензию";
+          err.hidden = false;
+          return;
+        }
+        reviewComposerOpen = false;
+        await loadFeedReviews();
+      } catch (_e) {
+        err.textContent = "Сетевая ошибка — попробуйте ещё раз";
+        err.hidden = false;
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    wrap.appendChild(rForm);
+    window.requestAnimationFrame(() => ta.focus());
+    return wrap;
   }
 
   function buildReviewPostCard(review, { compact = false } = {}) {
     const card = document.createElement("article");
     card.className = `an-review-post${compact ? " an-review-post--compact" : ""}`;
+    card.dataset.reviewId = String(review.id);
 
     const head = document.createElement("header");
     head.className = "an-review-post__head";
@@ -858,12 +927,45 @@
     dateEl.textContent = formatRelativeDate(review.created_at);
     who.appendChild(dateEl);
     head.appendChild(who);
-    card.appendChild(head);
 
     const body = document.createElement("div");
     body.className = "an-review-post__body";
     body.innerHTML = review.body_html || "";
-    card.appendChild(body);
+
+    // Kebab menu (⋮) on review card
+    const menuItems = [];
+    if (review.is_owner) {
+      menuItems.push({
+        label: "Изменить",
+        onClick: () => openInlineEdit(card, body, review, loadFeedReviews),
+      });
+      menuItems.push({
+        label: "Удалить",
+        danger: true,
+        onClick: async () => {
+          const res = await fetch(
+            `/anime/${encodeURIComponent(alias)}/comments/${review.id}`,
+            { method: "DELETE" }
+          );
+          if (res.ok) await loadFeedReviews();
+        },
+      });
+    } else if (isAuthenticated && isEmailVerified) {
+      menuItems.push({
+        label: "Пожаловаться",
+        onClick: (openerBtn) => {
+          window.reportForm?.open({
+            targetType: "anime_comment",
+            targetId: String(review.id),
+            opener: openerBtn,
+          });
+        },
+      });
+    }
+    const menuEl = buildCommentKebabMenu(menuItems);
+    if (menuEl) head.appendChild(menuEl);
+
+    card.append(head, body);
 
     const plainLen = stripHtmlText(review.body_html || "").length;
     if (plainLen > 240) {
@@ -882,25 +984,154 @@
     const foot = document.createElement("footer");
     foot.className = "an-review-post__foot";
 
-    const likes = document.createElement("span");
-    likes.className = "an-review-post__stat hm-num";
-    likes.append(
-      makeSvgIcon(
-        "M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z",
-        { size: 14 }
-      ),
-      document.createTextNode(String(review.likes || 0))
-    );
-    foot.appendChild(likes);
+    const votesWrap = document.createElement("div");
+    votesWrap.className = "an-review-post__votes";
 
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "an-review-post__link";
-    openBtn.textContent = "Обсудить";
-    openBtn.addEventListener("click", openReviewsComposer);
-    foot.appendChild(openBtn);
+    let likes = Number(review.likes || 0);
+    let dislikes = Number(review.dislikes || 0);
+    let myReaction = review.my_reaction ?? null;
 
-    card.appendChild(foot);
+    const likeBtn = document.createElement("button");
+    likeBtn.type = "button";
+    likeBtn.className = "an-c-vote an-c-vote--like";
+    likeBtn.dataset.role = "ar-like";
+    likeBtn.setAttribute("aria-label", "Нравится");
+    const likeCount = document.createElement("span");
+    likeCount.className = "hm-num";
+
+    const dislikeBtn = document.createElement("button");
+    dislikeBtn.type = "button";
+    dislikeBtn.className = "an-c-vote an-c-vote--dislike";
+    dislikeBtn.dataset.role = "ar-dislike";
+    dislikeBtn.setAttribute("aria-label", "Не нравится");
+    const dislikeCount = document.createElement("span");
+    dislikeCount.className = "hm-num";
+
+    function syncReviewVotes() {
+      likeBtn.replaceChildren(
+        makeSvgIcon(THUMB_UP_PATH, { size: 15, filled: myReaction === 1 }),
+        likeCount
+      );
+      likeCount.textContent = likes > 0 ? String(likes) : "";
+      likeBtn.classList.toggle("is-active", myReaction === 1);
+      likeBtn.setAttribute("aria-pressed", myReaction === 1 ? "true" : "false");
+
+      dislikeBtn.replaceChildren(
+        makeSvgIcon(THUMB_DOWN_PATH, { size: 15, filled: myReaction === -1 }),
+        dislikeCount
+      );
+      dislikeCount.textContent = dislikes > 0 ? String(dislikes) : "";
+      dislikeBtn.classList.toggle("is-active", myReaction === -1);
+      dislikeBtn.setAttribute("aria-pressed", myReaction === -1 ? "true" : "false");
+    }
+
+    async function voteReview(value) {
+      if (!isAuthenticated) {
+        window.location.href = "/login";
+        return;
+      }
+      likeBtn.disabled = true;
+      dislikeBtn.disabled = true;
+      try {
+        const res = await fetch(
+          `/anime/${encodeURIComponent(alias)}/comments/${review.id}/reaction`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value }),
+          }
+        );
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          likes = Number(data.likes || 0);
+          dislikes = Number(data.dislikes || 0);
+          myReaction = data.my_reaction ?? null;
+          syncReviewVotes();
+        }
+      } finally {
+        likeBtn.disabled = false;
+        dislikeBtn.disabled = false;
+      }
+    }
+
+    syncReviewVotes();
+    likeBtn.addEventListener("click", () => voteReview(1));
+    dislikeBtn.addEventListener("click", () => voteReview(-1));
+    votesWrap.append(likeBtn, dislikeBtn);
+    foot.appendChild(votesWrap);
+
+    const repliesCount = countDescendants(review);
+    const repliesSection = document.createElement("div");
+    repliesSection.className = "an-review-post__replies";
+    const repliesOpen = expandedReviewReplies.has(review.id);
+    repliesSection.hidden = !repliesOpen;
+
+    const discussBtn = document.createElement("button");
+    discussBtn.type = "button";
+    discussBtn.className = "an-review-post__link";
+    const syncDiscussLabel = (open) => {
+      if (open) {
+        discussBtn.textContent = "Скрыть";
+      } else if (repliesCount > 0) {
+        discussBtn.textContent = `${repliesCount} ${pluralRu(repliesCount, "ответ", "ответа", "ответов")}`;
+      } else {
+        discussBtn.textContent = "Обсудить";
+      }
+    };
+    syncDiscussLabel(repliesOpen);
+
+    function populateReviewReplies() {
+      repliesSection.replaceChildren();
+      if (Array.isArray(review.replies) && review.replies.length) {
+        review.replies.forEach((rep) => {
+          repliesSection.appendChild(
+            renderCommentNode(rep, 1, review.id, {
+              scope: "release",
+              onReload: loadFeedReviews,
+            })
+          );
+        });
+      }
+      if (isAuthenticated && isEmailVerified) {
+        const inlineWrap = document.createElement("div");
+        inlineWrap.className = "an-review-post__reply-box";
+        repliesSection.appendChild(inlineWrap);
+        openInlineReply(inlineWrap, review, review.id, {
+          scope: "release",
+          onReload: () => {
+            expandedReviewReplies.add(review.id);
+            return loadFeedReviews();
+          },
+        });
+      } else if (!repliesCount) {
+        const gate = document.createElement("p");
+        gate.className = "an-c-gate";
+        gate.innerHTML =
+          '<a class="hm-link" href="/login" data-role="auth-modal-trigger">Войдите</a>, чтобы обсуждать рецензии.';
+        repliesSection.appendChild(gate);
+      }
+    }
+
+    if (repliesOpen) populateReviewReplies();
+
+    discussBtn.addEventListener("click", () => {
+      const nextOpen = repliesSection.hidden;
+      repliesSection.hidden = !nextOpen;
+      if (nextOpen) {
+        expandedReviewReplies.add(review.id);
+        populateReviewReplies();
+      } else {
+        expandedReviewReplies.delete(review.id);
+      }
+      syncDiscussLabel(nextOpen);
+    });
+    foot.appendChild(discussBtn);
+
+    card.append(foot, repliesSection);
     return card;
   }
 
@@ -926,9 +1157,24 @@
     writeBtn.type = "button";
     writeBtn.className = "an-feed-reviews__write";
     writeBtn.textContent = "Написать";
-    writeBtn.addEventListener("click", openReviewsComposer);
+    writeBtn.addEventListener("click", () => {
+      const existing = feedReviewsSlot.querySelector('[data-role="an-review-composer"]');
+      if (existing) {
+        reviewComposerOpen = false;
+        existing.remove();
+        return;
+      }
+      reviewComposerOpen = true;
+      // Ensure reviews section is visible if user clicked inside "Все" or "Рецензии"
+      const composer = buildReviewComposer();
+      header.after(composer);
+    });
     header.append(label, writeBtn);
     feedReviewsSlot.appendChild(header);
+
+    if (reviewComposerOpen) {
+      feedReviewsSlot.appendChild(buildReviewComposer());
+    }
 
     if (!valid.length) {
       const empty = document.createElement("p");
@@ -967,9 +1213,6 @@
       );
       if (!res.ok) return;
       const data = await res.json();
-      if (relCountEl && typeof data.release_count === "number") {
-        relCountEl.textContent = String(data.release_count);
-      }
       renderFeedReviews(data.comments || []);
     } catch (_err) {
       // Graceful degradation
@@ -1214,12 +1457,6 @@
       const res = await fetch(`/anime/${encodeURIComponent(alias)}/comments?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (epCountEl && typeof data.episode_count === "number") {
-        epCountEl.textContent = String(data.episode_count);
-      }
-      if (relCountEl && typeof data.release_count === "number") {
-        relCountEl.textContent = String(data.release_count);
-      }
       const activeCount =
         currentScope === "episode" ? Number(data.episode_count || 0) : Number(data.release_count || 0);
       updateHeadingCount(activeCount);
@@ -1232,10 +1469,7 @@
       if (!data.comments || !data.comments.length) {
         const empty = document.createElement("p");
         empty.className = "an-c-status";
-        empty.textContent =
-          currentScope === "episode"
-            ? "К этой серии ещё нет комментариев. Будьте первым!"
-            : "Рецензий пока нет. Напишите первую!";
+        empty.textContent = "К этой серии ещё нет комментариев. Будьте первым!";
         listEl.appendChild(empty);
         return;
       }
@@ -1248,22 +1482,6 @@
       listEl.appendChild(errP);
     }
   }
-
-  // Scope switching ("К серии" / "К релизу")
-  scopeTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const nextScope = tab.dataset.scope;
-      if (!nextScope || nextScope === currentScope) return;
-      currentScope = nextScope;
-      clearReply();
-      scopeTabs.forEach((btn) => {
-        const active = btn.dataset.scope === currentScope;
-        btn.classList.toggle("is-active", active);
-        btn.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      loadComments();
-    });
-  });
 
   // Sort switching ("Популярные" / "Сначала новые")
   sortBtns.forEach((btn) => {

@@ -817,33 +817,6 @@
             <button type="button" class="an-c-sort__btn" data-role="ac-sort-btn" data-sort="newest" aria-pressed="false">Сначала новые</button>
           </div>
         </div>
-
-        <div class="an-seg" role="tablist" aria-label="Раздел комментариев">
-          {% if current_episode %}
-          <button
-            type="button"
-            class="an-seg__btn is-active"
-            role="tab"
-            aria-selected="true"
-            data-role="ac-scope-tab"
-            data-scope="episode"
-          >
-            <span>К серии {{ current_episode.ordinal_label }}</span>
-            <span class="an-seg__count hm-num" data-role="ac-count-episode">0</span>
-          </button>
-          {% endif %}
-          <button
-            type="button"
-            class="an-seg__btn{% if not current_episode %} is-active{% endif %}"
-            role="tab"
-            aria-selected="{{ 'false' if current_episode else 'true' }}"
-            data-role="ac-scope-tab"
-            data-scope="release"
-          >
-            <span>Рецензии</span>
-            <span class="an-seg__count hm-num" data-role="ac-count-release">0</span>
-          </button>
-        </div>
       </header>
 
       {% if current_user and current_user.is_email_verified %}

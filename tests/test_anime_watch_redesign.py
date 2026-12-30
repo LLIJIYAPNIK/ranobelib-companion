@@ -349,6 +349,8 @@ def test_redesigned_watch_page_renders_youtube_layout_and_migration_exists() -> 
         assert marker in html
 
     assert "<span>К релизу</span>" not in html
+    assert 'data-role="ac-scope-tab"' not in html
+    assert 'data-role="ac-sheet-grabber"' in html
 
     ddl = (ROOT / "app/db/migrations/0045_anime_comment_reactions.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE anime_comment_reactions" in ddl
