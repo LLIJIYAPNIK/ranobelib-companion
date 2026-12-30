@@ -37,6 +37,8 @@
   const teaserAvatarEl = document.querySelector('[data-role="ac-teaser-avatar"]');
   const teaserTextEl = document.querySelector('[data-role="ac-teaser-text"]');
   const sheetCloseBtn = root.querySelector('[data-role="ac-sheet-close"]');
+  const feedReviewsSlot = document.querySelector('[data-role="an-feed-reviews"]');
+  const feedReviewsCountEl = document.querySelector('[data-role="an-feed-reviews-count"]');
   const sheetMedia = window.matchMedia("(max-width: 1159px)");
   let sheetOpen = false;
 
@@ -686,11 +688,197 @@
   }
 
   function updateHeadingCount(activeCount) {
+    if (submitBtn) {
+      submitBtn.textContent =
+        currentScope === "release" ? "Опубликовать рецензию" : "Оставить комментарий";
+    }
     if (!totalHeadingEl) return;
+    if (currentScope === "release") {
+      totalHeadingEl.textContent =
+        activeCount > 0
+          ? `${activeCount} ${pluralRu(activeCount, "рецензия", "рецензии", "рецензий")}`
+          : "Рецензии";
+      return;
+    }
     if (activeCount > 0) {
       totalHeadingEl.textContent = `${activeCount} ${pluralRu(activeCount, "комментарий", "комментария", "комментариев")}`;
     } else {
       totalHeadingEl.textContent = "Комментарии";
+    }
+  }
+
+  function openReviewsComposer() {
+    if (currentScope !== "release") {
+      currentScope = "release";
+      clearReply();
+      scopeTabs.forEach((btn) => {
+        const active = btn.dataset.scope === "release";
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      loadComments();
+    }
+    if (sheetMedia.matches) {
+      setSheetOpen(true);
+    } else {
+      root.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    if (input) {
+      window.setTimeout(() => {
+        if (composerFoot) composerFoot.hidden = false;
+        input.focus();
+      }, 120);
+    }
+  }
+
+  function buildReviewPostCard(review, { compact = false } = {}) {
+    const card = document.createElement("article");
+    card.className = `an-review-post${compact ? " an-review-post--compact" : ""}`;
+
+    const head = document.createElement("header");
+    head.className = "an-review-post__head";
+    head.appendChild(
+      createAvatarEl(review.avatar_url, review.avatar_initials, {
+        small: true,
+        userId: review.user_id,
+      })
+    );
+
+    const who = document.createElement("div");
+    who.className = "an-review-post__who";
+    const nameRow = document.createElement("div");
+    nameRow.className = "an-review-post__name-row";
+    const author = document.createElement("a");
+    author.className = "an-review-post__author";
+    author.href = `/profile/${review.user_id}`;
+    author.textContent = review.author;
+    const badge = document.createElement("span");
+    badge.className = "an-review-post__badge";
+    badge.textContent = "Рецензия";
+    nameRow.append(author, badge);
+    who.appendChild(nameRow);
+
+    const dateEl = document.createElement("time");
+    dateEl.className = "an-review-post__time";
+    dateEl.dateTime = review.created_at;
+    dateEl.textContent = formatRelativeDate(review.created_at);
+    who.appendChild(dateEl);
+    head.appendChild(who);
+    card.appendChild(head);
+
+    const body = document.createElement("div");
+    body.className = "an-review-post__body";
+    body.innerHTML = review.body_html || "";
+    card.appendChild(body);
+
+    const plainLen = stripHtmlText(review.body_html || "").length;
+    if (plainLen > 240) {
+      body.classList.add("is-clamped");
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "an-review-post__more";
+      moreBtn.textContent = "Читать полностью";
+      moreBtn.addEventListener("click", () => {
+        const clamped = body.classList.toggle("is-clamped");
+        moreBtn.textContent = clamped ? "Читать полностью" : "Свернуть";
+      });
+      card.appendChild(moreBtn);
+    }
+
+    const foot = document.createElement("footer");
+    foot.className = "an-review-post__foot";
+
+    const likes = document.createElement("span");
+    likes.className = "an-review-post__stat hm-num";
+    likes.append(
+      makeSvgIcon(
+        "M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z",
+        { size: 14 }
+      ),
+      document.createTextNode(String(review.likes || 0))
+    );
+    foot.appendChild(likes);
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "an-review-post__link";
+    openBtn.textContent = "Обсудить";
+    openBtn.addEventListener("click", openReviewsComposer);
+    foot.appendChild(openBtn);
+
+    card.appendChild(foot);
+    return card;
+  }
+
+  function renderFeedReviews(reviews) {
+    if (!feedReviewsSlot) return;
+    const valid = Array.isArray(reviews)
+      ? reviews.filter((r) => !r.is_deleted && !r.is_hidden)
+      : [];
+    if (feedReviewsCountEl) {
+      feedReviewsCountEl.textContent = String(valid.length);
+      feedReviewsCountEl.hidden = valid.length === 0;
+    }
+
+    feedReviewsSlot.replaceChildren();
+    feedReviewsSlot.dataset.feedHasItems = valid.length > 0 ? "1" : "0";
+
+    const header = document.createElement("div");
+    header.className = "an-feed-reviews__head";
+    const label = document.createElement("h3");
+    label.className = "an-feed-group__label";
+    label.textContent = valid.length > 0 ? `Рецензии · ${valid.length}` : "Рецензии";
+    const writeBtn = document.createElement("button");
+    writeBtn.type = "button";
+    writeBtn.className = "an-feed-reviews__write";
+    writeBtn.textContent = "Написать";
+    writeBtn.addEventListener("click", openReviewsComposer);
+    header.append(label, writeBtn);
+    feedReviewsSlot.appendChild(header);
+
+    if (!valid.length) {
+      const empty = document.createElement("p");
+      empty.className = "an-ep-empty";
+      empty.textContent = "Рецензий на этот релиз пока нет. Поделитесь впечатлениями!";
+      feedReviewsSlot.appendChild(empty);
+      window.dispatchEvent(new CustomEvent("wn:anime-feed-sync"));
+      return;
+    }
+
+    valid.forEach((rev, idx) => {
+      const card = buildReviewPostCard(rev, { compact: idx > 0 });
+      if (idx > 0) card.classList.add("an-review-post--extra");
+      feedReviewsSlot.appendChild(card);
+    });
+
+    if (valid.length > 1) {
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "an-feed-reviews__all";
+      allBtn.textContent = `Все рецензии (${valid.length})`;
+      allBtn.addEventListener("click", () => {
+        document.querySelector('[data-role="an-feed-chip"][data-feed-filter="reviews"]')?.click();
+      });
+      feedReviewsSlot.appendChild(allBtn);
+    }
+
+    window.dispatchEvent(new CustomEvent("wn:anime-feed-sync"));
+  }
+
+  async function loadFeedReviews() {
+    if (!feedReviewsSlot) return;
+    try {
+      const res = await fetch(
+        `/anime/${encodeURIComponent(alias)}/comments?scope=release&sort=popular`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (relCountEl && typeof data.release_count === "number") {
+        relCountEl.textContent = String(data.release_count);
+      }
+      renderFeedReviews(data.comments || []);
+    } catch (_err) {
+      // Graceful degradation
     }
   }
 
@@ -795,6 +983,9 @@
         currentScope === "episode" ? Number(data.episode_count || 0) : Number(data.release_count || 0);
       updateHeadingCount(activeCount);
       updateMobileTeaser(activeCount, data.comments || []);
+      if (currentScope === "release") {
+        renderFeedReviews(data.comments || []);
+      }
 
       listEl.replaceChildren();
       if (!data.comments || !data.comments.length) {
@@ -803,7 +994,7 @@
         empty.textContent =
           currentScope === "episode"
             ? "К этой серии ещё нет комментариев. Будьте первым!"
-            : "К этому релизу ещё нет комментариев. Будьте первым!";
+            : "Рецензий пока нет. Напишите первую!";
         listEl.appendChild(empty);
         return;
       }
@@ -942,4 +1133,7 @@
   }
 
   loadComments();
+  if (currentScope !== "release") {
+    loadFeedReviews();
+  }
 })();

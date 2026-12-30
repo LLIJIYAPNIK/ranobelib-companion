@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ release.name.main }}{% if current_episode %} — Серия {{ current_episode.ordinal_label }}{% endif %} — Аниме{% endblock %}
-{% block mobile_title %}{{ release.name.main }}{% endblock %}
+{% block body_class %}anime-watch-body{% endblock %}
+{% block mobile_title %}{% endblock %}
 {% block content %}
 {% set bookmark_icon = "M6 3h12v18l-6-4.5L6 21z" %}
 {% set watch_pct = ((watched_count * 100) // (episodes | length)) if episodes else 0 %}
@@ -116,11 +117,60 @@
 
         <div class="an-player__hud" data-role="ap-hud">
           <div class="an-player__top">
-            <span class="an-player__top-title">
-              <span class="hm-num">Серия {{ current_episode.ordinal_label }}</span>
-              {% if current_episode.name %} · {{ current_episode.name }}{% endif %}
-            </span>
-            <span class="an-player__top-quality hm-num" data-role="ap-quality-badge">Авто</span>
+            <div class="an-player__top-left">
+              <button
+                type="button"
+                class="an-player__top-btn an-player__top-btn--mobile"
+                data-role="sidebar-drawer-open"
+                aria-controls="site-nav"
+                aria-expanded="false"
+                aria-label="Открыть меню"
+              >
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+              </button>
+              <a
+                class="an-player__top-btn an-player__top-btn--mobile"
+                href="/catalog?kind=anime"
+                data-role="strip-back"
+                aria-label="Назад в каталог"
+              >
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+              </a>
+            </div>
+            <div class="an-player__top-right">
+              {% if current_user and current_user.notifications_enabled and not current_user.do_not_disturb %}
+              <button
+                type="button"
+                class="an-player__top-btn an-player__top-btn--mobile an-player__top-bell"
+                data-role="notifications-trigger"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-label="Уведомления"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 4 1.5 6 2 6.5H4c.5-.5 2-2.5 2-6.5ZM10 19a2 2 0 0 0 4 0"/></svg>
+                <span class="an-player__bell-badge" data-role="notifications-badge" hidden>0</span>
+              </button>
+              {% elif not current_user %}
+              <a
+                class="an-player__top-btn an-player__top-btn--mobile"
+                href="/login"
+                data-role="auth-modal-trigger"
+                aria-label="Войти"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg>
+              </a>
+              {% endif %}
+              <button
+                type="button"
+                class="an-player__top-btn an-player__top-btn--mobile"
+                data-role="ap-settings-btn-top"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-label="Настройки плеера"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+              </button>
+            </div>
           </div>
 
           <div class="an-player__bottom">
@@ -146,7 +196,7 @@
 
             <div class="an-player__controls">
               <div class="an-player__group">
-                <button type="button" class="an-player__btn" data-role="ap-play" aria-label="Воспроизвести (Пробел)">
+                <button type="button" class="an-player__btn an-player__btn--desktop" data-role="ap-play" aria-label="Воспроизвести (Пробел)">
                   <svg class="an-player__ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.24-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
                   <svg class="an-player__ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
                 </button>
@@ -161,7 +211,7 @@
                 </a>
                 {% endif %}
 
-                <div class="an-player__volume">
+                <div class="an-player__volume an-player__volume--desktop">
                   <button type="button" class="an-player__btn" data-role="ap-mute" aria-label="Выключить звук (M)">
                     <svg class="an-player__ico-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
                     <svg class="an-player__ico-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg>
@@ -191,14 +241,14 @@
                 >1×</button>
                 <button
                   type="button"
-                  class="an-player__btn an-player__btn--pill"
+                  class="an-player__btn an-player__btn--desktop"
                   data-role="ap-settings-btn"
                   aria-haspopup="true"
                   aria-expanded="false"
                   aria-label="Настройки плеера"
+                  title="Настройки"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
-                  <span class="an-player__btn-tag hm-num" data-role="ap-settings-tag">Авто</span>
                 </button>
                 <button type="button" class="an-player__btn an-player__btn--desktop" data-role="ap-pip" aria-label="Картинка в картинке" title="Картинка в картинке" hidden>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><rect x="12" y="10" width="7" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
@@ -244,6 +294,43 @@
       </div>
       {% else %}
       <div class="an-player-stage an-player-stage--empty" data-role="anime-player-empty">
+        <div class="an-player__top an-player__top--empty">
+          <div class="an-player__top-left">
+            <button
+              type="button"
+              class="an-player__top-btn an-player__top-btn--mobile"
+              data-role="sidebar-drawer-open"
+              aria-controls="site-nav"
+              aria-expanded="false"
+              aria-label="Открыть меню"
+            >
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+            </button>
+            <a
+              class="an-player__top-btn an-player__top-btn--mobile"
+              href="/catalog?kind=anime"
+              data-role="strip-back"
+              aria-label="Назад в каталог"
+            >
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+            </a>
+          </div>
+          <div class="an-player__top-right">
+            {% if current_user and current_user.notifications_enabled and not current_user.do_not_disturb %}
+            <button
+              type="button"
+              class="an-player__top-btn an-player__top-btn--mobile an-player__top-bell"
+              data-role="notifications-trigger"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-label="Уведомления"
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 4 1.5 6 2 6.5H4c.5-.5 2-2.5 2-6.5ZM10 19a2 2 0 0 0 4 0"/></svg>
+              <span class="an-player__bell-badge" data-role="notifications-badge" hidden>0</span>
+            </button>
+            {% endif %}
+          </div>
+        </div>
         {% if cover_url %}<img class="an-player-stage__poster" src="{{ cover_url }}" alt="" aria-hidden="true">{% endif %}
         <div class="an-player-stage__overlay">
           {% if release.is_blocked_by_copyrights %}
@@ -505,12 +592,18 @@
       </button>
     </section>
 
-    {# ==================== 3. RIGHT RAIL: VERTICAL EPISODES + RELATED MANGA/RANOBE + FRANCHISE ==================== #}
-    <aside class="an-watch__rail" aria-label="Серии и связанные релизы">
+    {# ==================== 3. RIGHT RAIL / MOBILE STREAM: UNIFIED YOUTUBE FEED (EPISODES + REVIEWS + SEASONS + RELATIONS) ==================== #}
+    {% set all_franchise_items = [] %}
+    {% for franchise in franchises %}
+      {% for entry in franchise.items %}
+        {% set _ = all_franchise_items.append(entry) %}
+      {% endfor %}
+    {% endfor %}
+    <aside class="an-watch__rail an-feed" aria-label="Серии, сезоны и связанные релизы" data-role="anime-feed">
       <section class="an-ep-panel hm-panel" aria-labelledby="anime-episodes-heading" data-role="anime-episodes-panel">
         <div class="an-ep-panel__head">
           <div class="an-ep-panel__title-group">
-            <h2 class="an-ep-panel__title" id="anime-episodes-heading">Серии</h2>
+            <h2 class="an-ep-panel__title" id="anime-episodes-heading">Далее</h2>
             <span class="an-ep-panel__count hm-num" data-role="anime-episodes-count">
               {% if watched_count %}{{ watched_count }} / {% endif %}{{ episodes | length }}
             </span>
@@ -530,14 +623,28 @@
           {% endif %}
         </div>
 
+        {# YouTube-style feed filter chips #}
+        <div class="an-feed__chips" role="tablist" aria-label="Фильтр потока" data-role="an-feed-chips">
+          <button type="button" class="an-feed__chip is-active" role="tab" aria-selected="true" data-role="an-feed-chip" data-feed-filter="all">Все</button>
+          <button type="button" class="an-feed__chip" role="tab" aria-selected="false" data-role="an-feed-chip" data-feed-filter="episodes">Серии</button>
+          <button type="button" class="an-feed__chip" role="tab" aria-selected="false" data-role="an-feed-chip" data-feed-filter="reviews">
+            <span>Рецензии</span>
+            <span class="an-feed__chip-count hm-num" data-role="an-feed-reviews-count" hidden>0</span>
+          </button>
+          {% if all_franchise_items | length > 1 %}
+          <button type="button" class="an-feed__chip" role="tab" aria-selected="false" data-role="an-feed-chip" data-feed-filter="seasons">Сезоны</button>
+          {% endif %}
+          <button type="button" class="an-feed__chip" role="tab" aria-selected="false" data-role="an-feed-chip" data-feed-filter="relations" hidden>Манга и ранобэ</button>
+        </div>
+
         {% if episodes %}
-        <div class="an-ep-panel__progress" aria-hidden="true">
+        <div class="an-ep-panel__progress" aria-hidden="true" data-feed-section="episodes">
           <span data-role="anime-episodes-progress-fill" style="width: {{ watch_pct }}%"></span>
         </div>
         {% endif %}
 
         {% if episodes | length > 12 %}
-        <div class="an-ep-panel__search">
+        <div class="an-ep-panel__search" data-feed-section="episodes">
           <input
             class="ui-input an-ep-panel__input"
             type="search"
@@ -548,105 +655,107 @@
         </div>
         {% endif %}
 
-        {% if episodes %}
-        <ol class="an-ep-list" data-role="anime-episodes-list">
-          {% for ep in episodes %}
-          <li
-            class="an-ep-item{% if ep.is_current %} is-current{% endif %}{% if ep.is_watched %} is-watched{% endif %}"
-            data-role="anime-episode-item"
-            data-episode-id="{{ ep.id }}"
-            data-episode-ordinal="{{ ep.ordinal_label }}"
-            data-episode-href="{{ ep.href }}"
-            data-episode-search="{{ ep.ordinal_label }} {{ ep.name or '' }}"
-          >
-            <a class="an-ep-link" href="{{ ep.href }}"{% if ep.is_current %} aria-current="page"{% endif %}>
-              <span class="an-ep-link__thumb">
-                {% if ep.preview_url %}
-                <img src="{{ ep.preview_url }}" alt="" loading="lazy">
-                {% else %}
-                <span class="an-ep-link__num-fallback hm-num">{{ ep.ordinal_label }}</span>
-                {% endif %}
-                {% if ep.is_current %}
-                <span class="an-ep-link__playing" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg></span>
-                {% endif %}
-                {% if ep.duration_label %}
-                <span class="an-ep-link__dur hm-num">{{ ep.duration_label }}</span>
-                {% endif %}
-                <span class="an-ep-link__bar" aria-hidden="true"{% if not ep.progress_percent %} hidden{% endif %}><span style="width: {{ ep.progress_percent }}%" data-role="anime-ep-bar-fill"></span></span>
-              </span>
-              <span class="an-ep-link__body">
-                <span class="an-ep-link__ord-row">
-                  <span class="an-ep-link__ord hm-num">Серия {{ ep.ordinal_label }}</span>
-                  <span class="an-ep-link__check" data-role="anime-ep-check" aria-label="Просмотрено"{% if not ep.is_watched %} hidden{% endif %}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+        <div class="an-feed__stream" data-role="an-feed-stream">
+          {# 1. Episodes vertical stream #}
+          {% if episodes %}
+          <ol class="an-ep-list" data-role="anime-episodes-list" data-feed-section="episodes">
+            {% for ep in episodes %}
+            <li
+              class="an-ep-item{% if ep.is_current %} is-current{% endif %}{% if ep.is_watched %} is-watched{% endif %}"
+              data-role="anime-episode-item"
+              data-episode-id="{{ ep.id }}"
+              data-episode-ordinal="{{ ep.ordinal_label }}"
+              data-episode-href="{{ ep.href }}"
+              data-episode-search="{{ ep.ordinal_label }} {{ ep.name or '' }}"
+            >
+              <a class="an-ep-link" href="{{ ep.href }}"{% if ep.is_current %} aria-current="page"{% endif %}>
+                <span class="an-ep-link__thumb">
+                  {% if ep.preview_url %}
+                  <img src="{{ ep.preview_url }}" alt="" loading="lazy">
+                  {% else %}
+                  <span class="an-ep-link__num-fallback hm-num">{{ ep.ordinal_label }}</span>
+                  {% endif %}
+                  {% if ep.is_current %}
+                  <span class="an-ep-link__playing" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg></span>
+                  {% endif %}
+                  {% if ep.duration_label %}
+                  <span class="an-ep-link__dur hm-num">{{ ep.duration_label }}</span>
+                  {% endif %}
+                  <span class="an-ep-link__bar" aria-hidden="true"{% if not ep.progress_percent %} hidden{% endif %}><span style="width: {{ ep.progress_percent }}%" data-role="anime-ep-bar-fill"></span></span>
                 </span>
-                {% if ep.name %}
-                <span class="an-ep-link__name">{{ ep.name }}</span>
-                {% else %}
-                <span class="an-ep-link__name an-ep-link__name--muted">{{ release.name.main }}</span>
-                {% endif %}
-                {% if ep.is_current %}<span class="an-ep-link__now">Сейчас играет</span>{% endif %}
-              </span>
-            </a>
-          </li>
-          {% endfor %}
-        </ol>
-        {% else %}
-        <p class="an-ep-empty">Список серий пуст.</p>
-        {% endif %}
-      </section>
-
-      {# Related Manga & Ranobe full vertical list in right rail (async from /anime/{alias}/relations) #}
-      <section class="an-rail-block hm-panel" data-role="anime-relations-rail" aria-labelledby="anime-relations-heading" hidden>
-        <div class="an-rail-block__head">
-          <h2 class="an-ep-panel__title" id="anime-relations-heading">Манга и ранобэ</h2>
-          <span class="an-ep-panel__count hm-num" data-role="anime-relations-count"></span>
-        </div>
-        <ul class="an-rel-rail-list" data-role="anime-relations-rail-list"></ul>
-      </section>
-
-      {# Anime Franchise / Seasons vertical list in right rail #}
-      {% if franchises %}
-      <section class="an-franchises" aria-label="Франшиза и сезоны" data-role="anime-franchises">
-        {% for franchise in franchises %}
-        <div class="an-franchise hm-panel">
-          <header class="an-franchise__head">
-            <h2 class="an-ep-panel__title">Франшиза: {{ franchise.name }}</h2>
-            <p class="an-franchise__meta hm-num">
-              {{ franchise.items | length }} {{ plural(franchise.items | length, "релиз", "релиза", "релизов") }}
-              {% if franchise.years_label %} · {{ franchise.years_label }}{% endif %}
-              {% if franchise.total_duration %} · {{ franchise.total_duration }}{% endif %}
-            </p>
-          </header>
-          <ol class="an-franchise__list">
-            {% for entry in franchise.items %}
-            <li class="an-franchise__item{% if entry.is_current %} is-current{% endif %}">
-              {% if entry.is_current %}
-              <div class="an-franchise__card" aria-current="page">
-              {% else %}
-              <a class="an-franchise__card" href="/anime/{{ entry.alias }}">
-              {% endif %}
-                <span class="an-franchise__order hm-num">#{{ entry.sort_order }}</span>
-                <span class="an-franchise__cover">
-                  {% if entry.cover_url %}<img src="{{ entry.cover_url }}" alt="" loading="lazy">{% endif %}
-                </span>
-                <span class="an-franchise__body">
-                  <span class="an-franchise__name">{{ entry.name }}</span>
-                  <span class="an-franchise__facts hm-num">
-                    {% if entry.type_label %}{{ entry.type_label }}{% endif %}
-                    {% if entry.type_label and entry.year %} · {% endif %}
-                    {% if entry.year %}{{ entry.year }}{% endif %}
-                    {% if entry.episodes_total %} · {{ entry.episodes_total }} эп.{% endif %}
+                <span class="an-ep-link__body">
+                  <span class="an-ep-link__ord-row">
+                    <span class="an-ep-link__ord hm-num">Серия {{ ep.ordinal_label }}</span>
+                    <span class="an-ep-link__check" data-role="anime-ep-check" aria-label="Просмотрено"{% if not ep.is_watched %} hidden{% endif %}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
                   </span>
-                  {% if entry.is_current %}<span class="an-franchise__now">Вы смотрите</span>{% endif %}
+                  {% if ep.name %}
+                  <span class="an-ep-link__name">{{ ep.name }}</span>
+                  {% else %}
+                  <span class="an-ep-link__name an-ep-link__name--muted">{{ release.name.main }}</span>
+                  {% endif %}
+                  {% if ep.is_current %}<span class="an-ep-link__now">Сейчас играет</span>{% endif %}
                 </span>
-              {% if entry.is_current %}</div>{% else %}</a>{% endif %}
+              </a>
             </li>
             {% endfor %}
           </ol>
+          {% else %}
+          <p class="an-ep-empty" data-feed-section="episodes">Список серий пуст.</p>
+          {% endif %}
+
+          {# 2. Interleaved Community-style Review Posts (populated live from scope=release) #}
+          <div class="an-feed-reviews" data-role="an-feed-reviews" data-feed-section="reviews" hidden></div>
+
+          {# 3. Franchise Seasons woven directly into the vertical video stream #}
+          {% if all_franchise_items | length > 1 %}
+          <div class="an-feed-group" data-role="anime-franchises" data-feed-section="seasons">
+            <h3 class="an-feed-group__label">Сезоны и фильмы</h3>
+            <ol class="an-ep-list an-feed-seasons">
+              {% for entry in all_franchise_items %}
+              <li class="an-ep-item an-feed-item--season{% if entry.is_current %} is-current{% endif %}">
+                {% if entry.is_current %}
+                <div class="an-ep-link" aria-current="page">
+                {% else %}
+                <a class="an-ep-link" href="/anime/{{ entry.alias }}">
+                {% endif %}
+                  <span class="an-ep-link__thumb an-feed-thumb--media">
+                    {% if entry.cover_url %}
+                    <img src="{{ entry.cover_url }}" alt="" loading="lazy">
+                    {% else %}
+                    <span class="an-ep-link__num-fallback hm-num">{{ entry.season_label }}</span>
+                    {% endif %}
+                    <span class="an-feed-badge an-feed-badge--season">{{ entry.season_label }}</span>
+                    {% if entry.episodes_total %}
+                    <span class="an-ep-link__dur hm-num">{{ entry.episodes_total }} эп.</span>
+                    {% endif %}
+                  </span>
+                  <span class="an-ep-link__body">
+                    <span class="an-ep-link__ord">{{ entry.season_label }}</span>
+                    <span class="an-ep-link__name">{{ entry.name }}</span>
+                    <span class="an-feed-meta hm-num">
+                      {% if entry.type_label %}{{ entry.type_label }}{% endif %}
+                      {% if entry.type_label and entry.year %} · {% endif %}
+                      {% if entry.year %}{{ entry.year }}{% endif %}
+                    </span>
+                    {% if entry.is_current %}<span class="an-ep-link__now">Вы смотрите</span>{% endif %}
+                  </span>
+                {% if entry.is_current %}</div>{% else %}</a>{% endif %}
+              </li>
+              {% endfor %}
+            </ol>
+          </div>
+          {% endif %}
+
+          {# 4. Related Manga & Ranobe woven directly into the vertical video stream #}
+          <div class="an-feed-group" data-role="anime-relations-rail" data-feed-section="relations" hidden>
+            <h3 class="an-feed-group__label">
+              <span>Манга и ранобэ</span>
+              <span class="an-ep-panel__count hm-num" data-role="anime-relations-count"></span>
+            </h3>
+            <ul class="an-ep-list an-rel-rail-list" data-role="anime-relations-rail-list"></ul>
+          </div>
         </div>
-        {% endfor %}
       </section>
-      {% endif %}
     </aside>
 
     {# ==================== 4. YOUTUBE-STYLE COMMENTS BELOW VIDEO ==================== #}
@@ -697,7 +806,7 @@
             data-role="ac-scope-tab"
             data-scope="release"
           >
-            <span>К релизу</span>
+            <span>Рецензии</span>
             <span class="an-seg__count hm-num" data-role="ac-count-release">0</span>
           </button>
         </div>
@@ -718,7 +827,7 @@
             name="body"
             rows="1"
             maxlength="2000"
-            placeholder="Введите комментарий… (можно вставить таймкод, например 12:34)"
+            placeholder="Введите текст"
             aria-label="Текст комментария"
             data-role="ac-input"
           ></textarea>

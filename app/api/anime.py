@@ -325,6 +325,7 @@ def _require_comment_author(request: Request, user: User | None) -> User:
 class FranchiseEntryItem:
     alias: str
     name: str
+    season_label: str
     cover_url: str | None
     year: int | None
     type_label: str | None
@@ -1159,6 +1160,32 @@ def _build_episode_items(
     return items
 
 
+_EXPLICIT_SEASON_RE = re.compile(
+    r"(?:(?P<num>\d+)\s*(?:-?[яйео]?[йе]?\s*)?сезон|season\s*(?P<en>\d+)|\s+(?P<tail>[2-9]|1[0-9])$)",
+    re.IGNORECASE,
+)
+
+
+def _season_label_for_entry(
+    name: str,
+    type_value: str | None,
+    type_desc: str | None,
+    tv_index: int,
+    movie_index: int,
+) -> str:
+    kind = (type_value or "").upper()
+    if kind == "MOVIE":
+        return f"Фильм {movie_index}" if movie_index > 1 else "Фильм"
+    if kind in {"OVA", "ONA", "SPECIAL", "OAD", "WEB"}:
+        return type_desc or kind
+    match = _EXPLICIT_SEASON_RE.search(name.strip())
+    if match:
+        num = match.group("num") or match.group("en") or match.group("tail")
+        if num:
+            return f"{int(num)} сезон"
+    return f"{tv_index} сезон"
+
+
 def _build_franchise_groups(
     franchises: list[Franchise], current_release_id: int
 ) -> list[FranchiseGroupView]:
@@ -1177,26 +1204,42 @@ def _build_franchise_groups(
             years_label = str(franchise.first_year or franchise.last_year)
         else:
             years_label = None
+        items: list[FranchiseEntryItem] = []
+        tv_count = 0
+        movie_count = 0
+        for entry in entries:
+            type_val = entry.release.type.value if entry.release.type else None
+            type_desc = entry.release.type.description if entry.release.type else None
+            if (type_val or "").upper() == "MOVIE":
+                movie_count += 1
+            elif (type_val or "").upper() not in {"OVA", "ONA", "SPECIAL", "OAD", "WEB"}:
+                tv_count += 1
+            season_label = _season_label_for_entry(
+                entry.release.name.main,
+                type_val,
+                type_desc,
+                max(1, tv_count),
+                max(1, movie_count),
+            )
+            items.append(
+                FranchiseEntryItem(
+                    alias=entry.release.alias,
+                    name=entry.release.name.main,
+                    season_label=season_label,
+                    cover_url=poster_url(entry.release.poster),
+                    year=entry.release.year,
+                    type_label=type_desc,
+                    episodes_total=entry.release.episodes_total,
+                    sort_order=entry.sort_order,
+                    is_current=(entry.release.id == current_release_id),
+                )
+            )
         groups.append(
             FranchiseGroupView(
                 name=franchise.name,
                 years_label=years_label,
                 total_duration=franchise.total_duration,
-                items=[
-                    FranchiseEntryItem(
-                        alias=entry.release.alias,
-                        name=entry.release.name.main,
-                        cover_url=poster_url(entry.release.poster),
-                        year=entry.release.year,
-                        type_label=(
-                            entry.release.type.description if entry.release.type else None
-                        ),
-                        episodes_total=entry.release.episodes_total,
-                        sort_order=entry.sort_order,
-                        is_current=(entry.release.id == current_release_id),
-                    )
-                    for entry in entries
-                ],
+                items=items,
             )
         )
     return groups

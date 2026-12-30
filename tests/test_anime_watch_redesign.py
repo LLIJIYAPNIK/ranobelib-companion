@@ -327,7 +327,12 @@ def test_redesigned_watch_page_renders_youtube_layout_and_migration_exists() -> 
     assert res.status_code == 200
     html = res.text
     for marker in (
+        'class="anime-watch-body"',
         'data-role="anime-watch-layout"',
+        'data-role="ap-settings-btn-top"',
+        'data-role="anime-feed"',
+        'data-role="an-feed-chips"',
+        'data-role="an-feed-reviews"',
         'data-role="anime-relations-quick"',
         'data-role="anime-relations-rail"',
         'data-role="anime-desc-box"',
@@ -339,9 +344,65 @@ def test_redesigned_watch_page_renders_youtube_layout_and_migration_exists() -> 
         'data-role="ac-sheet-close"',
         'data-role="anime-episode-sort"',
         'data-role="ac-sort-btn"',
+        "<span>Рецензии</span>",
     ):
         assert marker in html
+
+    assert "<span>К релизу</span>" not in html
 
     ddl = (ROOT / "app/db/migrations/0045_anime_comment_reactions.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE anime_comment_reactions" in ddl
     assert "REFERENCES anime_comments(id)" in ddl
+
+
+def test_franchise_season_label_formatting_and_seed_review_catalogue() -> None:
+    from app.api.anime import _season_label_for_entry
+    from app.db.seed_reviews import _SEED_REVIEWS
+
+    assert _season_label_for_entry("Эта фарфоровая кукла влюбилась", "TV", "ТВ", 1, 0) == "1 сезон"
+    assert (
+        _season_label_for_entry("Эта фарфоровая кукла влюбилась 2", "TV", "ТВ", 2, 0)
+        == "2 сезон"
+    )
+    assert _season_label_for_entry("Фрирен 2 сезон", "TV", "ТВ", 1, 0) == "2 сезон"
+    assert _season_label_for_entry("Фильм", "MOVIE", "Фильм", 1, 1) == "Фильм"
+    assert _season_label_for_entry("Спешл", "OVA", "OVA", 1, 0) == "OVA"
+
+    s1_reviews = [r for r in _SEED_REVIEWS if r.release_alias == "sono-bisque-doll-wa-koi-wo-suru"]
+    s2_reviews = [
+        r for r in _SEED_REVIEWS if r.release_alias == "sono-bisque-doll-wa-koi-wo-suru-season-2"
+    ]
+    assert len(s1_reviews) == 4
+    assert len(s2_reviews) == 2
+    assert all(len(r.body) > 120 for r in _SEED_REVIEWS)
+
+
+def test_anime_comment_composer_placeholder_is_simple() -> None:
+    rel = _sample_release()
+    viewer = _user(user_id=7, verified=True)
+
+    def _override_user(request: Request) -> User:
+        request.state.current_user = viewer
+        request.state.ban_notice = None
+        return viewer
+
+    @asynccontextmanager
+    async def _fake_conn_cm():
+        yield object()
+
+    app.dependency_overrides[get_current_user] = _override_user
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        with (
+            patch("app.api.anime.get_release", AsyncMock(return_value=rel)),
+            patch("app.api.anime.get_release_franchises", AsyncMock(return_value=[])),
+            patch("app.api.anime.connection", _fake_conn_cm),
+            patch("app.api.anime.list_release_progress", AsyncMock(return_value=[])),
+            patch("app.api.anime.get_anime_library_entry", AsyncMock(return_value=None)),
+        ):
+            res = client.get("/anime/sousou-no-frieren-2")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert res.status_code == 200
+    assert 'placeholder="Введите текст"' in res.text

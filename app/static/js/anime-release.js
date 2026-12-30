@@ -46,6 +46,44 @@
     });
   }
 
+  // 3b. Unified vertical feed filter chips ("Все" / "Серии" / "Рецензии" / "Сезоны" / "Манга и ранобэ").
+  const feedRoot = document.querySelector('[data-role="anime-feed"]');
+  const feedChips = Array.from(document.querySelectorAll('[data-role="an-feed-chip"]'));
+  const feedSections = Array.from(document.querySelectorAll("[data-feed-section]"));
+  let activeFeedFilter = "all";
+
+  function applyFeedFilter(next) {
+    activeFeedFilter = next || "all";
+    if (feedRoot) feedRoot.dataset.feedFilter = activeFeedFilter;
+    feedChips.forEach((chip) => {
+      const on = chip.dataset.feedFilter === activeFeedFilter;
+      chip.classList.toggle("is-active", on);
+      chip.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if (sortBtn) {
+      sortBtn.hidden = activeFeedFilter !== "all" && activeFeedFilter !== "episodes";
+    }
+    feedSections.forEach((sec) => {
+      const kind = sec.dataset.feedSection;
+      const isEmptySlot = sec.dataset.feedHasItems === "0";
+      if (isEmptySlot && activeFeedFilter !== "reviews") {
+        sec.hidden = true;
+        return;
+      }
+      if (activeFeedFilter === "all") {
+        sec.hidden = isEmptySlot;
+      } else {
+        sec.hidden = kind !== activeFeedFilter;
+      }
+    });
+  }
+
+  feedChips.forEach((chip) => {
+    chip.addEventListener("click", () => applyFeedFilter(chip.dataset.feedFilter));
+  });
+
+  window.addEventListener("wn:anime-feed-sync", () => applyFeedFilter(activeFeedFilter));
+
   // 4. YouTube-style collapsible description & structured metadata specification box.
   const descBox = document.querySelector('[data-role="anime-desc-box"]');
   const descToggle = document.querySelector('[data-role="anime-desc-toggle"]');
@@ -178,8 +216,9 @@
 
   function buildRailItem(item) {
     const li = document.createElement("li");
+    li.className = "an-ep-item an-feed-item--relation";
     const card = document.createElement(item.href ? "a" : "div");
-    card.className = "an-rel-card";
+    card.className = "an-ep-link";
     if (item.href) {
       card.href = item.href;
       if (item.external) {
@@ -188,27 +227,37 @@
       }
     }
 
-    const cover = document.createElement("span");
-    cover.className = "an-rel-card__cover";
+    const isRanobe = item.kind === "ranobe";
+    const thumb = document.createElement("span");
+    thumb.className = "an-ep-link__thumb an-feed-thumb--media";
     if (item.cover_url) {
       const img = document.createElement("img");
       img.src = item.cover_url;
       img.alt = "";
       img.loading = "lazy";
-      cover.appendChild(img);
+      thumb.appendChild(img);
+    } else {
+      const fb = document.createElement("span");
+      fb.className = "an-ep-link__num-fallback";
+      fb.textContent = isRanobe ? "Ранобэ" : "Манга";
+      thumb.appendChild(fb);
     }
-    card.appendChild(cover);
+    const badge = document.createElement("span");
+    badge.className = `an-feed-badge an-feed-badge--${isRanobe ? "ranobe" : "manga"}`;
+    badge.textContent = item.kind_label || (isRanobe ? "Ранобэ" : "Манга");
+    thumb.appendChild(badge);
+    card.appendChild(thumb);
 
     const body = document.createElement("span");
-    body.className = "an-rel-card__body";
+    body.className = "an-ep-link__body";
 
-    const badge = document.createElement("span");
-    badge.className = `an-rel-card__badge an-rel-card__badge--${item.kind === "ranobe" ? "ranobe" : "manga"}`;
-    badge.textContent = item.kind_label || (item.kind === "ranobe" ? "Ранобэ" : "Манга");
-    body.appendChild(badge);
+    const ord = document.createElement("span");
+    ord.className = "an-ep-link__ord";
+    ord.textContent = isRanobe ? "Читать ранобэ" : "Читать мангу";
+    body.appendChild(ord);
 
     const name = document.createElement("span");
-    name.className = "an-rel-card__name";
+    name.className = "an-ep-link__name";
     name.textContent = item.name;
     name.title = item.name;
     body.appendChild(name);
@@ -216,7 +265,7 @@
     const metaParts = [item.relation, item.status, item.site].filter(Boolean);
     if (metaParts.length) {
       const meta = document.createElement("span");
-      meta.className = "an-rel-card__meta";
+      meta.className = "an-feed-meta";
       meta.textContent = metaParts.join(" · ");
       body.appendChild(meta);
     }
@@ -225,6 +274,9 @@
     li.appendChild(card);
     return li;
   }
+
+  const relationsChip = document.querySelector('[data-role="an-feed-chip"][data-feed-filter="relations"]');
+  if (railSlot) railSlot.dataset.feedHasItems = "0";
 
   if (releaseAlias && (quickSlot || railSlot)) {
     fetch(`/anime/${encodeURIComponent(releaseAlias)}/relations`, {
@@ -238,7 +290,7 @@
         const allItems = [...manga, ...novels];
         if (!allItems.length) return;
 
-        // Instant quick bar directly under player: lead manga + lead ranobe.
+        // Instant quick chips in the horizontal action strip: lead manga + lead ranobe.
         if (quickSlot) {
           quickSlot.replaceChildren();
           const featured = [];
@@ -248,12 +300,14 @@
           if (featured.length) quickSlot.hidden = false;
         }
 
-        // Full vertical list in the right rail below episodes.
+        // Full vertical cards in the unified stream.
         if (railSlot && railList) {
           railList.replaceChildren();
           allItems.forEach((item) => railList.appendChild(buildRailItem(item)));
           if (railCount) railCount.textContent = String(allItems.length);
-          railSlot.hidden = false;
+          railSlot.dataset.feedHasItems = "1";
+          if (relationsChip) relationsChip.hidden = false;
+          applyFeedFilter(activeFeedFilter);
         }
       })
       .catch(() => {

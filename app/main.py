@@ -40,6 +40,7 @@ from app.config import get_settings
 from app.db import admin_audit
 from app.db import connection as db_connection
 from app.db.migrate import run_migrations
+from app.db.seed_reviews import seed_initial_anime_reviews
 from app.exceptions import register_exception_handlers
 from app.gzip_middleware import TemplateSafeGZipMiddleware
 from app.request_metrics import install_request_metrics
@@ -61,8 +62,11 @@ if sys.platform == "win32":
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await db_connection.open_pool()
+    settings = get_settings()
     async with db_connection.connection() as conn:
         await run_migrations(conn)
+        if settings.is_production and settings.app_role != "web":
+            await seed_initial_anime_reviews(conn)
     app.state.hls_http_client = anime.build_hls_proxy_http_client()
     app.state.image_http_client = images.build_image_proxy_http_client()
     app.state.anime_http_client = await open_anime_http_client()
@@ -70,7 +74,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # PR 343: the admin action log's retention - a cleanup now, then daily.
     # In split multi-worker deployments (APP_ROLE=web + dedicated APP_ROLE=jobs), only the
     # single-worker jobs service runs background maintenance so N web workers don't duplicate it.
-    settings = get_settings()
     retention: asyncio.Task[None] | None = None
     if settings.app_role != "web":
         retention = asyncio.create_task(

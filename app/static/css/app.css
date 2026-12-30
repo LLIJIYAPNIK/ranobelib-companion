@@ -35330,6 +35330,341 @@ a.an-franchise__card:hover {
   color: var(--wn-teal);
 }
 
+/* ==========================================================================
+   Unified Vertical Feed (.an-feed*) — Episodes + Reviews + Seasons + Relations
+   ========================================================================== */
+
+.an-feed__chips {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0;
+}
+
+.an-feed__chips::-webkit-scrollbar {
+  display: none;
+}
+
+.an-feed__chip {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 0;
+  background: rgb(255 255 255 / 8%);
+  color: var(--wn-text);
+  font: 700 13px / 1 var(--wn-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease), color var(--dur-base) var(--ease);
+}
+
+.an-feed__chip:hover {
+  background: rgb(255 255 255 / 14%);
+}
+
+.an-feed__chip.is-active {
+  background: #fff;
+  color: #0c0c12;
+}
+
+.an-feed__chip[hidden] {
+  display: none;
+}
+
+.an-feed__chip-count {
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.an-feed__chip-count[hidden] {
+  display: none;
+}
+
+.an-feed__stream {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+[data-feed-section][hidden] {
+  display: none !important;
+}
+
+.an-feed-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(255 255 255 / 7%);
+}
+
+.an-feed-group[hidden] {
+  display: none;
+}
+
+.an-feed[data-feed-filter="seasons"] .an-feed-group,
+.an-feed[data-feed-filter="relations"] .an-feed-group {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.an-feed-group__label {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 12px / 1.2 var(--wn-font-ui);
+  color: var(--wn-text-muted);
+}
+
+.an-feed-thumb--media {
+  background: #14141e;
+}
+
+.an-feed-thumb--media img {
+  object-position: center 22%;
+}
+
+.an-feed-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font: 800 10.5px / 1.25 var(--wn-font-ui);
+  letter-spacing: 0.01em;
+  background: rgb(10 10 16 / 84%);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+
+.an-feed-badge--season {
+  color: #fff;
+  border: 1px solid rgb(255 255 255 / 16%);
+}
+
+.an-feed-badge--manga {
+  color: #ddd0ff;
+  border: 1px solid rgb(122 82 244 / 48%);
+}
+
+.an-feed-badge--ranobe {
+  color: var(--wn-teal);
+  border: 1px solid rgb(61 214 195 / 44%);
+}
+
+.an-feed-meta {
+  font-size: 12px;
+  color: var(--wn-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Community-Post style Review Cards inside the vertical feed */
+.an-feed-reviews {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(255 255 255 / 7%);
+}
+
+.an-feed-reviews[hidden] {
+  display: none;
+}
+
+.an-feed[data-feed-filter="reviews"] .an-feed-reviews {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.an-feed-reviews__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.an-feed-reviews__write {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 6%);
+  color: var(--wn-text);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font: 700 12px / 1 var(--wn-font-ui);
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease);
+}
+
+.an-feed-reviews__write:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+.an-review-post {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 4%);
+}
+
+.an-feed:not([data-feed-filter="reviews"]) .an-review-post--extra {
+  display: none;
+}
+
+.an-feed[data-feed-filter="reviews"] .an-feed-reviews__all {
+  display: none;
+}
+
+.an-review-post__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.an-review-post__who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.an-review-post__name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.an-review-post__author {
+  font: 700 13px / 1.2 var(--wn-font-ui);
+  color: #fff;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.an-review-post__author:hover {
+  text-decoration: underline;
+}
+
+.an-review-post__badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 10.5px / 1.2 var(--wn-font-ui);
+  color: var(--wn-teal);
+  background: rgb(61 214 195 / 12%);
+  border: 1px solid rgb(61 214 195 / 28%);
+}
+
+.an-review-post__time {
+  font-size: 11.5px;
+  color: var(--wn-text-muted);
+}
+
+.an-review-post__body {
+  font: 400 13.5px / 1.55 var(--wn-font-ui);
+  color: var(--wn-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.an-review-post__body p {
+  margin: 0 0 8px;
+}
+
+.an-review-post__body p:last-child {
+  margin-bottom: 0;
+}
+
+.an-review-post__body.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.an-review-post__more {
+  align-self: flex-start;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: 700 12.5px / 1.2 var(--wn-font-ui);
+  color: var(--wn-text);
+  cursor: pointer;
+}
+
+.an-review-post__more:hover {
+  color: var(--wn-teal);
+}
+
+.an-review-post__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(255 255 255 / 6%);
+}
+
+.an-review-post__stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wn-text-muted);
+}
+
+.an-review-post__link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font: 700 12px / 1 var(--wn-font-ui);
+  color: var(--wn-teal);
+  cursor: pointer;
+}
+
+.an-review-post__link:hover {
+  background: rgb(61 214 195 / 12%);
+}
+
+.an-feed-reviews__all {
+  appearance: none;
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid rgb(255 255 255 / 9%);
+  background: rgb(255 255 255 / 4%);
+  color: var(--wn-text);
+  font: 700 13px / 1 var(--wn-font-ui);
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease);
+}
+
+.an-feed-reviews__all:hover {
+  background: rgb(255 255 255 / 9%);
+}
+
 @media (max-width: 1159px) {
   .an-stage.an-watch,
   .an-stage.an-watch.an-stage--theater {
@@ -35523,6 +35858,15 @@ a.an-franchise__card:hover {
 }
 
 @media (max-width: 767px) {
+  /* Hide the 56px fixed mobile top bar on Anime Watch; burger & bell live in video HUD */
+  body.anime-watch-body .sidebar__account {
+    display: none;
+  }
+
+  body.anime-watch-body .main {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
   .an-watch-crumb {
     display: none;
   }
@@ -35537,10 +35881,10 @@ a.an-franchise__card:hover {
     gap: 0;
   }
 
-  /* Edge-to-edge frameless sticky video player at the very top of the viewport */
+  /* Edge-to-edge frameless sticky video player pinned right at y=0 */
   .an-watch__player {
     position: sticky;
-    top: var(--mobile-account-height, 56px);
+    top: env(safe-area-inset-top, 0px);
     z-index: 30;
     background: #06060a;
     gap: 0;
@@ -35695,10 +36039,8 @@ a.an-franchise__card:hover {
   pointer-events: auto;
   appearance: none;
   border-radius: 50%;
-  border: 1px solid rgb(255 255 255 / 16%);
-  background: rgb(16 16 24 / 76%);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  border: 0;
+  background: rgb(0 0 0 / 52%);
   color: #fff;
   display: inline-flex;
   align-items: center;
@@ -35707,8 +36049,7 @@ a.an-franchise__card:hover {
   cursor: pointer;
   transition:
     transform var(--dur-press) var(--ease),
-    background-color var(--dur-base) var(--ease),
-    border-color var(--dur-base) var(--ease);
+    background-color var(--dur-base) var(--ease);
 }
 
 .an-player--hud-hidden .an-player__center-play,
@@ -35717,19 +36058,18 @@ a.an-franchise__card:hover {
 }
 
 .an-player__center-play {
-  width: 64px;
-  height: 64px;
+  width: 60px;
+  height: 60px;
 }
 
 .an-player__center-play:hover {
   transform: scale(1.06);
-  background: var(--wn-primary);
-  border-color: var(--wn-primary);
+  background: rgb(0 0 0 / 74%);
 }
 
 .an-player__center-play svg {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
 }
 
 .an-player__center-play .an-player__ico-play {
@@ -35738,12 +36078,12 @@ a.an-franchise__card:hover {
 
 .an-player__cbtn {
   position: relative;
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
 }
 
 .an-player__cbtn:hover {
-  background: rgb(255 255 255 / 18%);
+  background: rgb(0 0 0 / 72%);
 }
 
 .an-player__cbtn svg {
@@ -36016,45 +36356,88 @@ a.an-franchise__card:hover {
 }
 
 .an-player__top {
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px 26px;
-  background: linear-gradient(180deg, rgb(6 6 12 / 78%), transparent);
+  gap: 8px;
+  padding: 8px 8px 20px;
+  background: linear-gradient(180deg, rgb(0 0 0 / 64%) 0%, transparent 100%);
+  pointer-events: auto;
 }
 
-.an-player__top-title {
-  font: var(--wn-weight-bold) 13px/1.3 var(--wn-font-ui);
-  color: var(--wn-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.an-player__top--empty {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
 }
 
-.an-player__top-quality {
-  flex: none;
-  font-size: 11px;
-  padding: 3px 8px;
+.an-player--hud-hidden .an-player__top {
+  pointer-events: none;
+}
+
+.an-player__top-left,
+.an-player__top-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.an-player__top-btn {
+  position: relative;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  width: 40px;
+  height: 40px;
   border-radius: 999px;
-  color: var(--wn-teal);
-  background: rgb(12 12 18 / 72%);
-  border: 1px solid rgb(61 214 195 / 30%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--dur-press) var(--ease);
+}
+
+.an-player__top-btn:hover,
+.an-player__top-btn:active {
+  background: rgb(255 255 255 / 16%);
+}
+
+.an-player__bell-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--wn-primary);
+  color: #fff;
+  font: 800 9.5px / 15px var(--wn-font-ui);
+  text-align: center;
+}
+
+.an-player__bell-badge[hidden] {
+  display: none;
 }
 
 .an-player__bottom {
-  padding: 24px 14px 10px;
-  background: linear-gradient(0deg, rgb(6 6 12 / 90%) 0%, rgb(6 6 12 / 55%) 68%, transparent 100%);
+  margin-top: auto;
+  padding: 28px 12px 6px;
+  background: linear-gradient(0deg, rgb(0 0 0 / 78%) 0%, rgb(0 0 0 / 34%) 58%, transparent 100%);
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
-/* Timeline scrubber */
+/* YouTube-style razor-thin Timeline Scrubber */
 .an-player__timeline {
   position: relative;
-  height: 28px;
+  height: 18px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -36064,14 +36447,14 @@ a.an-franchise__card:hover {
 .an-player__track {
   position: relative;
   width: 100%;
-  height: 4px;
+  height: 3px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 22%);
-  transition: height 120ms var(--ease);
+  background: rgb(255 255 255 / 26%);
+  transition: height 110ms var(--ease);
 }
 
 .an-player__timeline:hover .an-player__track {
-  height: 6px;
+  height: 5px;
 }
 
 .an-player__buffered,
@@ -36086,12 +36469,12 @@ a.an-franchise__card:hover {
 
 .an-player__buffered {
   left: 0;
-  background: rgb(255 255 255 / 30%);
+  background: rgb(255 255 255 / 38%);
 }
 
 .an-player__marker--op,
 .an-player__marker--ed {
-  background: rgb(246 185 74 / 78%);
+  background: rgb(246 185 74 / 82%);
 }
 
 .an-player__played {
@@ -36102,7 +36485,7 @@ a.an-franchise__card:hover {
 .an-player__btn--rate {
   font-size: 12px;
   font-weight: 700;
-  color: var(--wn-text-secondary);
+  color: rgb(255 255 255 / 86%);
 }
 
 .an-player__btn--rate.is-boosted {
@@ -36113,47 +36496,49 @@ a.an-franchise__card:hover {
   position: absolute;
   top: 50%;
   left: 0;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  background: var(--wn-text);
-  border: 2px solid var(--wn-teal);
-  transform: translate(-50%, -50%) scale(0.85);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 50%);
-  transition: transform 120ms var(--ease);
+  background: var(--wn-teal);
+  border: 0;
+  transform: translate(-50%, -50%) scale(0);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 55%);
+  transition: transform 110ms var(--ease);
   pointer-events: none;
 }
 
-.an-player__timeline:hover .an-player__thumb {
-  transform: translate(-50%, -50%) scale(1.1);
+.an-player__timeline:hover .an-player__thumb,
+.an-player__timeline:focus-visible .an-player__thumb {
+  transform: translate(-50%, -50%) scale(1);
 }
 
 .an-player__tooltip {
   position: absolute;
-  bottom: 24px;
+  bottom: 22px;
   transform: translateX(-50%);
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 11px;
-  color: var(--wn-text);
-  background: rgb(12 12 18 / 92%);
-  border: 1px solid var(--wn-border-strong);
+  font-weight: 700;
+  color: #fff;
+  background: rgb(14 14 20 / 92%);
   pointer-events: none;
   white-space: nowrap;
 }
 
-/* Controls row */
+/* YouTube-style Controls Row */
 .an-player__controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-height: 40px;
 }
 
 .an-player__group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -36161,22 +36546,23 @@ a.an-franchise__card:hover {
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--wn-text);
-  min-width: 38px;
-  height: 38px;
+  color: rgb(255 255 255 / 92%);
+  min-width: 36px;
+  height: 36px;
   padding: 0 8px;
-  border-radius: var(--wn-radius-sm);
+  border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   text-decoration: none;
   transition: background var(--dur-press) var(--ease), color var(--dur-press) var(--ease);
 }
 
 .an-player__btn:hover {
-  background: rgb(255 255 255 / 12%);
+  color: #fff;
+  background: rgb(255 255 255 / 14%);
 }
 
 .an-player__btn:focus-visible {
@@ -36343,14 +36729,18 @@ a.an-franchise__card:hover {
 }
 
 @media (max-width: 767px) {
+  .an-player__top {
+    display: flex;
+  }
+
   .an-player__center {
-    gap: 14px;
-    padding-bottom: 34px;
+    gap: 28px;
+    padding-bottom: 0;
   }
 
   .an-player__center-play {
-    width: 52px;
-    height: 52px;
+    width: 54px;
+    height: 54px;
   }
 
   .an-player__cbtn {
@@ -36358,16 +36748,47 @@ a.an-franchise__card:hover {
     height: 42px;
   }
 
+  /* True YouTube Mobile layout: time + fullscreen row above, flush edge-to-edge scrubber at bottom */
+  .an-player__bottom {
+    flex-direction: column-reverse;
+    padding: 20px 0 0;
+    gap: 0;
+  }
+
+  .an-player__controls {
+    padding: 0 6px 2px 12px;
+    min-height: 34px;
+  }
+
   .an-player__timeline {
-    height: 36px;
+    height: 18px;
+    margin-bottom: -4px;
+  }
+
+  .an-player__track {
+    border-radius: 0;
+    height: 3px;
+  }
+
+  .an-player__buffered,
+  .an-player__played,
+  .an-player__marker {
+    border-radius: 0;
+  }
+
+  .an-player__thumb {
+    width: 11px;
+    height: 11px;
+    transform: translate(-50%, -50%) scale(1);
   }
 
   .an-player__btn {
-    min-width: 44px;
-    height: 44px;
+    min-width: 38px;
+    height: 36px;
   }
 
   .an-player__btn--desktop,
+  .an-player__volume--desktop,
   .an-player__vol-range {
     display: none;
   }
@@ -36383,11 +36804,14 @@ a.an-franchise__card:hover {
 
   .an-player__skip {
     right: 12px;
-    bottom: 72px;
+    bottom: 52px;
   }
 
   .an-player__time {
-    font-size: 11px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    padding: 0;
   }
 }
 
