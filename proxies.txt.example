@@ -1,0 +1,10 @@
+# Copy to proxies.txt (gitignored) if you prefer managing proxies in a separate file
+# instead of inline LIBSOCIAL_PROXIES in .env.
+#
+# One proxy URL per line; blank lines and lines starting with # are ignored.
+# Supported schemes: http://, https://, socks5://, socks5h://
+#
+# Examples (replace with your own proxy IPs, ports and credentials):
+# socks5h://user:password@203.0.113.10:1080
+# http://user:password@198.51.100.20:8080
+# http://192.0.2.30:8080

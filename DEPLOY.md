@@ -45,13 +45,19 @@ from ever sending the cookie back).
 | `CACHE_TTL_SECONDS` | no | 6 hours | How long a cached API response is trusted before being re-fetched. |
 | `MANGALIB_CACHE_DIR` | no | `.mangalib_cache` | MangaLib SDK's public response cache (manga metadata, chapter lists, page lists, image servers). Point at a persistent volume just like `CACHE_DIR`. |
 | `MANGALIB_CACHE_TTL_SECONDS` | no | 6 hours | How long a cached MangaLib API response is trusted before being re-fetched. |
-| `MANGA_EXPORT_MAX_CONCURRENT` | no | `1` | Max concurrent whole-title manga CBZ/PDF export jobs (protects the shared image host pacer). |
+| `MANGA_EXPORT_MAX_CONCURRENT` | no | `auto` | Max concurrent whole-title manga CBZ/PDF export jobs. `auto` uses `1` without `ProxyPool` and automatically scales to `2–4` jobs with multi-IP `ProxyPool`; set an explicit integer to override. |
 | `MANGA_EXPORT_MAX_QUEUED` | no | `5` | Max whole-title manga export jobs allowed to wait in queue before rejecting new requests with 429. |
 | `MANGA_EXPORT_CACHE_DIR` | no | `.mangalib_export_cache` | Short-term cache directory for finished whole-title manga CBZ/PDF archives (mounted on `manga_export_cache_data` volume). |
 | `MANGA_EXPORT_CACHE_TTL_SECONDS` | no | `7200` (2 hours) | TTL in seconds for cached whole-title manga archives (`0` disables export caching). |
 | `MANGA_EXPORT_CACHE_MAX_BYTES` | no | `2147483648` (2 GiB) | Hard disk budget for cached manga archives; oldest-used files are evicted automatically when exceeded. |
+| `LIBSOCIAL_PROXIES` | no | (unset) | Comma- or newline-separated HTTP/HTTPS/SOCKS5 proxy URLs for multi-IP `libsocial.ProxyPool` egress (`mangalib-python-sdk` & `ranobelib-python-sdk`). Credentials are never logged or shown in `/admin/system`. |
+| `LIBSOCIAL_PROXIES_FILE` | no | (unset) | Optional path to a file with one proxy URL per line (`#` comments and blank lines ignored), merged and deduplicated with `LIBSOCIAL_PROXIES`. |
+| `LIBSOCIAL_PROXY_INCLUDE_DIRECT` | no | `false` | If `true`, adds the server's own direct IP as an extra slot in `ProxyPool`. |
+| `LIBSOCIAL_PROXY_SCOPE` | no | `all` | `all` routes both interactive (QoS priority) and bulk traffic through `ProxyPool`; `bulk` uses proxies only for bulk downloads/exports while keeping live readers direct. |
+| `LIBSOCIAL_PROXY_REQUEST_DELAY` | no | `0.2` | Minimum per-`(proxy, host)` delay between request starts in seconds (`0.2` = safe 5 req/s per IP). |
 | `ANILIBERTY_BASE_URL` | no | `https://aniliberty.top/api/v1` | Optional mirror override for `py-aniliberty` (e.g. `https://anilibria.top/api/v1`). |
-| `ANILIBERTY_CACHE_TTL_SECONDS` | no | `1800` (30 minutes) | TTL in seconds for cached public AniLiberty catalog references (`0` disables caching). |
+| `ANILIBERTY_CACHE_DIR` | no | `.aniliberty_cache` | Persistent on-disk response cache for `py-aniliberty>=1.1.0` public GET endpoints (mounted on `aniliberty_cache_data` volume). |
+| `ANILIBERTY_CACHE_TTL_SECONDS` | no | `1800` (30 minutes) | TTL in seconds for `py-aniliberty` on-disk and in-memory public response caches (`0` disables caching). |
 | `DATABASE_URL` | no | `postgresql://postgres:postgres@localhost:5432/ranobelib_companion` | This app's own Postgres database (accounts, personal library, activity) - separate from `CACHE_DIR`. A real deploy should point this at a managed/persistent Postgres instance, not a container's own ephemeral storage. |
 | `AVATAR_DIR` | no | `.ranobelib_avatars` | Uploaded profile avatars. Needs the same persistent-volume treatment. |
 | `COMMENT_ATTACHMENT_DIR` | no | `.ranobelib_comment_attachments` | Converted comment attachments (GIF → silent looping mp4). Needs the same persistent-volume treatment. |

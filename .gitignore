@@ -13,9 +13,12 @@ build/
 .env
 .env.*
 !.env.example
+proxies.txt
+proxies.local.txt
 
 # app-managed SDK cache (dev only — prod cache_dir lives on a persistent volume)
 .cache/
+.aniliberty_cache/
 .mangalib_cache/
 .mangalib_export_cache/
 
