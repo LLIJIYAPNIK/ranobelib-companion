@@ -240,12 +240,14 @@ def test_reader_exposes_ai_panels_and_guided_view_elements() -> None:
     assert resp.status_code == 200
     html = resp.text
     assert 'data-has-ai-panels="1"' in html
-    assert "✨ Плавная" in html
+    assert "Плавная" in html
+    assert "✨" not in html
     assert 'data-role="mr-minimap"' in html
     assert 'data-role="mr-guided-bar"' in html
     assert 'data-role="mr-panel-dots"' in html
     assert 'data-role="mr-overview-quick"' in html
     assert 'data-role="mr-spotlight-toggle"' in html
+    assert 'data-role="mr-spotlight-dim"' in html
     assert 'data-role="mr-overview-first-toggle"' in html
 
     assert data_resp.status_code == 200
@@ -258,16 +260,19 @@ def test_reader_exposes_ai_panels_and_guided_view_elements() -> None:
         "isAiGuidedActive",
         "rebuildMinimapForPage",
         "ensureSpotlightOverlay",
+        "spotlightDim",
         "overviewFirst",
         "lastSwipeTs",
         "ResizeObserver",
     ):
         assert token in js
+    assert "mg-spotlight-svg__ring" not in js
 
     css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
     assert ".mg-paged__frame:not(.is-guided-ai) .mg-page-img" in css
     assert ".mg-webtoon[hidden]" in css
     assert ".mg-hud__btn[hidden]" in css
+    assert ".mg-spotlight-svg__ring" not in css
 
 
 def test_page_proxy_passes_fresh_on_retry_query() -> None:

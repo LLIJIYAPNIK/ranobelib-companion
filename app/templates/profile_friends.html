@@ -10,7 +10,7 @@
 #}
 {% from "_friend_row.html" import ui_friend_row %}
 <main class="profile-page profile-page--narrow">
-  <a class="profile-page__back" href="/profile/{{ profile_user.id }}">← Назад к профилю</a>
+  <a class="profile-page__back" href="/profile/{{ profile_user.id }}">Назад к профилю</a>
   <h1 class="profile-page__heading">Друзья — {{ profile_user.nickname or profile_user.email }}</h1>
   {% if friends %}
   <div class="friends-section__list friends-section__list--plain">

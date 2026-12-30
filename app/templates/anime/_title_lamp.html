@@ -17,7 +17,7 @@
       <p class="cg-lamp__facts">
         {{ facts }}
         {% if release.episodes_total %}<br><b>{{ release.episodes_total }} эп.</b>{% endif %}
-        {% if release.rating and release.rating.average %}{% if release.episodes_total %} · {% else %}<br>{% endif %}<b>★ {{ "%.1f" | format(release.rating.average) }}</b>{% endif %}
+        {% if release.rating and release.rating.average %}{% if release.episodes_total %} · {% else %}<br>{% endif %}<b class="an-rating-inline"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.3 6.1 20.5l1.2-6.5-4.8-4.6 6.6-.9z"/></svg>{{ "%.1f" | format(release.rating.average) }}</b>{% endif %}
       </p>
       {% if release.genres %}
       <ul class="cg-lamp__genres" aria-label="Жанры">

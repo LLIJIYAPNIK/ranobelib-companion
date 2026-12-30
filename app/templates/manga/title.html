@@ -36,7 +36,7 @@
         {% if title.age_restriction %}<span class="hm-num">{{ title.age_restriction.label }}</span>{% endif %}
         {% if total_chapters %}<span class="hm-num">{{ total_chapters }} {{ chapters_word(total_chapters) }}</span>{% endif %}
         <span>{% if is_webtoon %}Webtoon{% else %}Постраничная{% endif %}</span>
-        {% if has_ai_panels %}<span class="mg-tp-guided" data-role="manga-guided-badge">✨ Плавное чтение</span>{% endif %}
+        {% if has_ai_panels %}<span class="mg-tp-guided" data-role="manga-guided-badge">Плавное чтение</span>{% endif %}
       </p>
     </header>
 
@@ -292,7 +292,7 @@
               title="Скачать том {{ vol.number }}"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
-              <span>↓ {{ export_formats[0] | upper }}</span>
+              <span>{{ export_formats[0] | upper }}</span>
             </a>
             {% endif %}
           </div>
@@ -318,7 +318,7 @@
                       {{ ch.name or "" }}
                     </span>
                     <span class="mg-tp-row__meta">
-                      <span class="mg-tp-check" data-role="manga-ch-read-check" aria-label="Прочитано"{% if not is_read %} hidden{% endif %}>✓</span>
+                      <span class="mg-tp-check" data-role="manga-ch-read-check" aria-label="Прочитано"{% if not is_read %} hidden{% endif %}><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
                       {% if ch.open_branches_count > 1 %}
                       <span class="mg-ch-badge hm-num">{{ ch.open_branches_count }} пер.</span>
                       {% endif %}
@@ -344,7 +344,7 @@
                       </a>
                       {% else %}
                       <span class="mg-ch-branch is-closed" aria-disabled="true">
-                        <span>🔒 {{ b.label }}</span>
+                        <span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {{ b.label }}</span>
                         <span class="hm-num">{{ b.unlock_label or "Закрыта" }}</span>
                       </span>
                       {% endif %}
@@ -359,7 +359,7 @@
                 <span class="tp-node" aria-hidden="true"></span>
                 <span class="tp-row__main">
                   <span class="tp-row__name">
-                    <span class="tp-row__n hm-num">🔒 Глава {{ ch.number }}</span>
+                    <span class="tp-row__n hm-num"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Глава {{ ch.number }}</span>
                     {{ ch.name or "" }}
                   </span>
                   <span class="mg-ch-lock-note hm-num">{{ ch.unlock_label or "Закрыта" }}</span>

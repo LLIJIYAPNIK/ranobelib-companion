@@ -39,7 +39,7 @@
       sortBtn.dataset.order = nextOrder;
       sortBtn.setAttribute("aria-pressed", nextOrder === "desc" ? "true" : "false");
       if (sortLabel) {
-        sortLabel.textContent = nextOrder === "desc" ? `${totalCount} → 1` : `1 → ${totalCount}`;
+        sortLabel.textContent = nextOrder === "desc" ? `${totalCount}–1` : `1–${totalCount}`;
       }
       const children = Array.from(list.children);
       children.reverse().forEach((el) => list.appendChild(el));
@@ -170,12 +170,6 @@
     name.title = item.name;
     body.appendChild(name);
     el.appendChild(body);
-
-    const arrow = document.createElement("span");
-    arrow.className = "an-rel-quick__arrow";
-    arrow.setAttribute("aria-hidden", "true");
-    arrow.textContent = item.external ? "↗" : "→";
-    el.appendChild(arrow);
 
     return el;
   }

@@ -147,7 +147,9 @@
     volLinks.forEach((a) => {
       const vol = a.dataset.volume;
       a.href = `/manga/${encodeURIComponent(slug)}/volumes/${encodeURIComponent(vol)}/export?fmt=${encodeURIComponent(fmt)}`;
-      a.textContent = `↓ ${fmt.toUpperCase()}`;
+      const span = a.querySelector("span");
+      if (span) span.textContent = fmt.toUpperCase();
+      else a.textContent = fmt.toUpperCase();
     });
   }
 

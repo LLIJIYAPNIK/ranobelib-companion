@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -629,45 +629,66 @@ async def show_catalog(
 async def suggest_catalog_titles(
     query: str = "",
     limit: Annotated[int, Query(ge=1, le=10)] = 8,
+    kind: Literal["all", "ranobe", "manga", "anime"] = "all",
 ) -> JSONResponse:
     """Issue 394 + Unified Search: live suggestions across Ranobe, Manga, and Anime."""
-    titles, manga_items, anime_items = await asyncio.gather(
-        suggest_titles(query, limit),
-        suggest_manga_items(query, min(3, limit)),
-        suggest_anime_items(query, min(3, limit)),
-    )
-    has_other_kinds = bool(manga_items or anime_items)
-    ranobe_items = []
-    for title in titles:
-        name = title.rus_name or title.name
-        facts = [
-            title.status.label if title.status else None,
-            title.country.name if title.country else None,
-        ]
-        item_dict: dict[str, object] = {
-            "slug_url": title.slug_url,
-            "url": f"/titles/{title.slug_url}",
-            "name": name,
-            "alt_names": list(
-                dict.fromkeys(n for n in (title.eng_name, title.name) if n and n != name)
-            ),
-            "cover": title.cover.thumbnail or title.cover.md or title.cover.default,
-            "meta": " · ".join(f for f in facts if f),
-        }
-        if has_other_kinds:
-            item_dict["kind"] = "ranobe"
-            item_dict["kind_label"] = "Ранобэ"
-        ranobe_items.append(item_dict)
-    items = (
-        interleave_suggestions(ranobe_items, manga_items, anime_items, limit)
-        if has_other_kinds
-        else ranobe_items[:limit]
-    )
+    cleaned = query.strip()
+
+    def _build_ranobe_items(titles: list, *, include_kind: bool) -> list[dict[str, object]]:
+        out: list[dict[str, object]] = []
+        for title in titles:
+            name = title.rus_name or title.name
+            facts = [
+                title.status.label if title.status else None,
+                title.country.name if title.country else None,
+            ]
+            item_dict: dict[str, object] = {
+                "slug_url": title.slug_url,
+                "url": f"/titles/{title.slug_url}",
+                "name": name,
+                "alt_names": list(
+                    dict.fromkeys(n for n in (title.eng_name, title.name) if n and n != name)
+                ),
+                "cover": title.cover.thumbnail or title.cover.md or title.cover.default,
+                "meta": " · ".join(f for f in facts if f),
+            }
+            if include_kind:
+                item_dict["kind"] = "ranobe"
+                item_dict["kind_label"] = "Ранобэ"
+            out.append(item_dict)
+        return out
+
+    if kind == "manga":
+        items: list[dict[str, object]] = list(await suggest_manga_items(query, limit))
+        all_url = f"/catalog?{urlencode({'kind': 'manga', 'query': cleaned})}"
+    elif kind == "anime":
+        items = list(await suggest_anime_items(query, limit))
+        all_url = f"/catalog?{urlencode({'kind': 'anime', 'query': cleaned})}"
+    elif kind == "ranobe":
+        titles = await suggest_titles(query, limit)
+        items = _build_ranobe_items(titles, include_kind=False)[:limit]
+        all_url = f"/catalog?{urlencode({'kind': 'ranobe', 'query': cleaned})}"
+    else:
+        titles, manga_items, anime_items = await asyncio.gather(
+            suggest_titles(query, limit),
+            suggest_manga_items(query, min(4, limit)),
+            suggest_anime_items(query, min(4, limit)),
+        )
+        has_other_kinds = bool(manga_items or anime_items)
+        ranobe_items = _build_ranobe_items(titles, include_kind=has_other_kinds)
+        items = (
+            interleave_suggestions(ranobe_items, manga_items, anime_items, limit)
+            if has_other_kinds
+            else ranobe_items[:limit]
+        )
+        all_url = f"/catalog?{urlencode({'query': cleaned})}"
+
     return JSONResponse(
         {
-            "query": query.strip(),
+            "query": cleaned,
+            "kind": kind,
             "items": items,
-            "all_url": f"/catalog?{urlencode({'query': query.strip()})}",
+            "all_url": all_url,
         },
         headers={"Cache-Control": "private, max-age=60"},
     )

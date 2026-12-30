@@ -12,6 +12,12 @@
   document.querySelectorAll('[data-role="search-suggest"]').forEach((form, index) => {
     const input = form.querySelector('input[name="query"]');
     if (!input) return;
+    const ownerForm = form.matches("form") ? form : form.closest("form");
+    const suggestKind = (
+      form.dataset.suggestKind ||
+      ownerForm?.querySelector('input[name="kind"]')?.value ||
+      ""
+    ).trim();
 
     const listId = `search-suggest-${index}`;
     const list = document.createElement("div");
@@ -148,7 +154,7 @@
       link.href = url;
       link.tabIndex = -1;
       link.setAttribute("role", "option");
-      link.textContent = "Все результаты в каталоге →";
+      link.textContent = "Все результаты в каталоге";
       return link;
     }
 
@@ -206,6 +212,9 @@
       if (controller) controller.abort();
       controller = new AbortController();
       const params = new URLSearchParams({ query, limit: "8" });
+      if (suggestKind && suggestKind !== "all") {
+        params.set("kind", suggestKind);
+      }
       try {
         const response = await fetch(`/catalog/suggest?${params}`, {
           headers: { Accept: "application/json" },
@@ -287,7 +296,18 @@
     form.addEventListener("focusout", (event) => {
       if (!form.contains(event.relatedTarget)) setOpen(false);
     });
-    form.addEventListener("submit", () => setOpen(false));
+    if (ownerForm) {
+      ownerForm.addEventListener("submit", () => setOpen(false));
+    }
+    const clearBtn = form.querySelector('[data-role$="search-clear"]');
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        if (controller) controller.abort();
+        shownQuery = "";
+        status.textContent = "";
+        setOpen(false);
+      });
+    }
 
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", () => {

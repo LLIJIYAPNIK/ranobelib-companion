@@ -66,6 +66,9 @@
   const fitChips = root.querySelector('[data-role="mr-fit-chips"]');
   const brightnessRange = root.querySelector('[data-role="mr-brightness"]');
   const brightValEl = root.querySelector('[data-role="mr-bright-val"]');
+  const dimWrap = root.querySelector('[data-role="mr-guided-dim-wrap"]');
+  const dimRange = root.querySelector('[data-role="mr-spotlight-dim"]');
+  const dimValEl = root.querySelector('[data-role="mr-dim-val"]');
   const speedWrap = root.querySelector('[data-role="mr-autoscroll-speed-wrap"]');
   const speedRange = root.querySelector('[data-role="mr-autoscroll-speed"]');
   const speedValEl = root.querySelector('[data-role="mr-speed-val"]');
@@ -84,6 +87,7 @@
       fit: "width",
       tapPan: false,
       spotlight: true,
+      spotlightDim: 38,
       overviewFirst: false,
       minimap: true,
       brightness: 100,
@@ -112,12 +116,19 @@
         saved.autoScrollSpeed <= 5
           ? saved.autoScrollSpeed
           : defaults.autoScrollSpeed;
+      const spotlightDim =
+        typeof saved.spotlightDim === "number" &&
+        saved.spotlightDim >= 0 &&
+        saved.spotlightDim <= 80
+          ? saved.spotlightDim
+          : defaults.spotlightDim;
       return {
         mode,
         direction,
         fit,
         tapPan: Boolean(saved.tapPan),
         spotlight: saved.spotlight === undefined ? true : Boolean(saved.spotlight),
+        spotlightDim,
         overviewFirst: Boolean(saved.overviewFirst),
         minimap: saved.minimap === undefined ? true : Boolean(saved.minimap),
         brightness,
@@ -581,9 +592,8 @@
     svg.innerHTML =
       '<defs><mask id="mgSpotMask"><rect x="0" y="0" width="1000" height="1000" fill="white"/>' +
       '<rect data-role="mg-spot-hole" x="0" y="0" width="1000" height="1000" rx="8" fill="black"/>' +
-      '</mask></defs>' +
-      '<rect class="mg-spotlight-svg__shade" data-role="mg-spot-shade" x="0" y="0" width="1000" height="1000" fill="rgba(8,9,14,0.72)" mask="url(#mgSpotMask)"/>' +
-      '<rect class="mg-spotlight-svg__ring" data-role="mg-spot-ring" x="0" y="0" width="1000" height="1000" rx="8" hidden/>';
+      "</mask></defs>" +
+      '<rect class="mg-spotlight-svg__shade" data-role="mg-spot-shade" x="0" y="0" width="1000" height="1000" fill="#08090e" mask="url(#mgSpotMask)"/>';
     slot.appendChild(svg);
     return svg;
   }
@@ -740,50 +750,65 @@
 
       const boxW = Math.max(1, rw * iw);
       const boxH = Math.max(1, rh * ih);
-      const topSafe = isDesktop ? 68 : 58;
-      const bottomSafe = isDesktop ? 112 : 108;
-      const availW = Math.max(120, vw);
-      const availH = Math.max(120, vh - topSafe - bottomSafe);
-      let scale;
-      if (isOverview) {
-        scale = Math.min((availW * 0.96) / iw, (availH * 0.96) / ih, 1.5);
-      } else if (isDesktop) {
-        // Smart desktop zoom cap (~1.48x native pixels) keeps scans crisp with dimmed page context.
-        const targetW = Math.min(availW * 0.84, 960);
-        const targetH = Math.min(availH * 0.92, 740);
-        scale = Math.min(targetW / boxW, targetH / boxH, 1.48);
-      } else {
-        scale = Math.min((availW * 0.94) / boxW, (availH * 0.94) / boxH, 2.6);
-      }
-
       const cx = (rx + rw * 0.5) * iw;
       const cy = (ry + rh * 0.5) * ih;
-      const centerY = topSafe + availH * 0.5;
-      const tx = vw * 0.5 - cx * scale;
-      const ty = centerY - cy * scale;
+      let scale;
+      let tx;
+      let ty;
+
+      if (isDesktop) {
+        const topSafe = 68;
+        const bottomSafe = 112;
+        const availW = Math.max(120, vw);
+        const availH = Math.max(120, vh - topSafe - bottomSafe);
+        if (isOverview) {
+          scale = Math.min((availW * 0.96) / iw, (availH * 0.96) / ih, 1.5);
+        } else {
+          // Smart desktop zoom cap (~1.48x native pixels) keeps scans crisp with dimmed page context.
+          const targetW = Math.min(availW * 0.84, 960);
+          const targetH = Math.min(availH * 0.92, 740);
+          scale = Math.min(targetW / boxW, targetH / boxH, 1.48);
+        }
+        const centerY = topSafe + availH * 0.5;
+        tx = vw * 0.5 - cx * scale;
+        ty = centerY - cy * scale;
+      } else {
+        // Mobile / tablet: own 100% of the viewport without dead HUD padding, and edge-clamp
+        // the camera to the scaled page so tall/full-height panels fill the phone screen
+        // cleanly with real neighboring artwork instead of empty black sidebars.
+        const availW = Math.max(120, vw);
+        const availH = Math.max(120, vh);
+        if (isOverview) {
+          scale = Math.min(availW / iw, availH / ih, 2.0);
+        } else {
+          scale = Math.min(availW / boxW, availH / boxH, 3.0);
+        }
+        const scaledW = iw * scale;
+        const scaledH = ih * scale;
+        tx =
+          scaledW > availW
+            ? Math.min(0, Math.max(availW - scaledW, availW * 0.5 - cx * scale))
+            : (availW - scaledW) * 0.5;
+        ty =
+          scaledH > availH
+            ? Math.min(0, Math.max(availH - scaledH, availH * 0.5 - cy * scale))
+            : (availH - scaledH) * 0.5;
+      }
       frameEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
 
       const svg = ensureSpotlightOverlay(slot);
       const hole = svg.querySelector('[data-role="mg-spot-hole"]');
       const shade = svg.querySelector('[data-role="mg-spot-shade"]');
-      const ring = svg.querySelector('[data-role="mg-spot-ring"]');
-      if (isOverview || !prefs.spotlight) {
+      const dimAlpha = prefs.spotlight ? Math.max(0, Math.min(0.8, prefs.spotlightDim / 100)) : 0;
+      if (isOverview || dimAlpha <= 0) {
         if (shade) shade.style.opacity = "0";
-        if (ring) ring.setAttribute("hidden", "");
       } else {
-        if (shade) shade.style.opacity = "1";
+        if (shade) shade.style.opacity = String(dimAlpha);
         if (hole) {
           hole.setAttribute("x", (rx * 1000).toFixed(1));
           hole.setAttribute("y", (ry * 1000).toFixed(1));
           hole.setAttribute("width", (rw * 1000).toFixed(1));
           hole.setAttribute("height", (rh * 1000).toFixed(1));
-        }
-        if (ring) {
-          ring.removeAttribute("hidden");
-          ring.setAttribute("x", (rx * 1000).toFixed(1));
-          ring.setAttribute("y", (ry * 1000).toFixed(1));
-          ring.setAttribute("width", (rw * 1000).toFixed(1));
-          ring.setAttribute("height", (rh * 1000).toFixed(1));
         }
       }
 
@@ -1351,6 +1376,10 @@
     if (speedWrap) speedWrap.hidden = mode !== "webtoon";
     if (brightnessRange) brightnessRange.value = String(prefs.brightness);
     if (brightValEl) brightValEl.textContent = `${prefs.brightness}%`;
+    const effectiveDim = prefs.spotlight ? prefs.spotlightDim : 0;
+    if (dimWrap) dimWrap.hidden = mode === "webtoon" || !hasAiPanelsChapter;
+    if (dimRange) dimRange.value = String(effectiveDim);
+    if (dimValEl) dimValEl.textContent = `${effectiveDim}%`;
     if (speedRange) speedRange.value = String(prefs.autoScrollSpeed);
     if (speedValEl) speedValEl.textContent = `${prefs.autoScrollSpeed}×`;
     if (tapPanToggle) tapPanToggle.checked = prefs.tapPan;
@@ -1691,6 +1720,17 @@
     });
   }
 
+  if (dimRange) {
+    dimRange.addEventListener("input", () => {
+      const val = Number(dimRange.value);
+      prefs.spotlightDim = val;
+      prefs.spotlight = val > 0;
+      savePrefs();
+      syncSettingsUi();
+      applyFrameTransform();
+    });
+  }
+
   if (speedRange) {
     speedRange.addEventListener("input", () => {
       prefs.autoScrollSpeed = Number(speedRange.value);
@@ -1707,7 +1747,7 @@
       mountMode();
       showToast(
         hasAiPanelsChapter
-          ? "✨ Плавная манга включена"
+          ? "Плавная манга включена"
           : "Tap-Pan включён — тапайте по краям для обхода кадров"
       );
       return;
@@ -1722,7 +1762,7 @@
     showToast(
       prefs.tapPan
         ? hasAiPanelsChapter
-          ? "✨ Плавная манга: обход реальных кадров"
+          ? "Плавная манга: обход реальных кадров"
           : "Tap-Pan: тапайте для обхода кадров"
         : "Плавный обход выключен"
     );
@@ -1734,7 +1774,11 @@
   if (spotlightToggle) {
     spotlightToggle.addEventListener("change", () => {
       prefs.spotlight = spotlightToggle.checked;
+      if (prefs.spotlight && prefs.spotlightDim === 0) {
+        prefs.spotlightDim = 38;
+      }
       savePrefs();
+      syncSettingsUi();
       applyFrameTransform();
     });
   }
