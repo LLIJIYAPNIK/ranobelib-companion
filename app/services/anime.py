@@ -56,8 +56,9 @@ class CatalogReferences:
 class _AsyncTTLCache[V]:
     """Bounded in-memory LRU + TTL cache with per-key in-flight coalescing.
 
-    Temporary application-side cache until ``py-aniliberty`` ships built-in response
-    caching (https://github.com/LLIJIYAPNIK/py-aniliberty/issues/42).
+    Sits in front of ``py-aniliberty``'s on-disk response cache (``ANILIBERTY_CACHE_DIR``)
+    so hot requests skip disk I/O and Pydantic re-validation, matching the two-tier
+    caching used in ``app/services/titles.py`` and ``app/services/manga.py``.
     """
 
     def __init__(self, *, max_items: int, max_ttl: float) -> None:
@@ -133,9 +134,7 @@ class _AsyncTTLCache[V]:
                 bucket.pop(key, None)
 
 
-# TODO(py-aniliberty#42): remove these lightweight in-memory TTL caches once py-aniliberty
-# adds built-in response caching (cache_dir / cache_ttl) like ranobelib-python-sdk:
-# https://github.com/LLIJIYAPNIK/py-aniliberty/issues/42
+# Lightweight in-memory LRU/TTL layer over py-aniliberty's persistent on-disk cache.
 _references_cache: tuple[float, CatalogReferences] | None = None
 _references_lock = asyncio.Lock()
 _catalog_cache: _AsyncTTLCache[Page[Release]] = _AsyncTTLCache(max_items=128, max_ttl=300.0)

@@ -128,6 +128,7 @@ from app.admin_search import (
 from app.admin_system import (
     CACHE_COLUMNS,
     JOB_COLUMNS,
+    PROXY_POOL_COLUMNS,
     SDK_CACHE_CLEAR_ISSUE,
     app_service,
     cache_rows,
@@ -135,6 +136,7 @@ from app.admin_system import (
     disk_summary,
     job_rows,
     latency_chart,
+    proxy_pool_rows,
     ranobelib_service,
     request_kpis,
     storage_rows,
@@ -305,12 +307,18 @@ from app.db.users import (
     mark_email_verified,
     restore_profile,
 )
+from app.jobs.manga_export import (
+    effective_manga_export_max_concurrent,
+    get_manga_queue_position,
+    list_active_manga_jobs,
+)
 from app.jobs.store import list_active_jobs
 from app.request_metrics import MAX_SAMPLES as REQUEST_SAMPLES
 from app.request_metrics import per_minute, summarize
 from app.request_metrics import samples as request_samples
 from app.services.paragraphs import paragraph_text
 from app.services.probe import probe_ranobelib
+from app.services.proxy_pool import proxy_pool_snapshot
 from app.services.titles import (
     TitleSummary,
     tables_of_contents,
@@ -319,9 +327,12 @@ from app.services.titles import (
 )
 from app.system_info import (
     STARTED_AT,
+    aniliberty_sdk_version,
     app_version,
     directory_usage,
     disk_usage,
+    libsocial_core_version,
+    manga_sdk_version,
     python_version,
     sdk_version,
     uptime_seconds,
@@ -1888,10 +1899,14 @@ async def admin_system(request: Request, _: Admin) -> HTMLResponse:
     settings = get_settings()
     directories = [
         ("Кеш SDK", settings.cache_dir),
+        ("Кеш MangaLib", settings.manga_cache_dir),
+        ("Кеш экспорта манги", settings.manga_export_cache_dir),
+        ("Кеш AniLiberty", settings.aniliberty_cache_dir),
         ("Аватарки", settings.avatar_dir),
         ("Вложения комментариев", settings.comment_attachment_dir),
     ]
     usages = [(label, path, await directory_usage(path)) for label, path in directories]
+    proxy_slots = proxy_pool_rows(proxy_pool_snapshot())
     return _page(
         request,
         "admin/system.html",
@@ -1899,15 +1914,32 @@ async def admin_system(request: Request, _: Admin) -> HTMLResponse:
         timezone=tz,
         checked_at=f"{_server_now():%H:%M}",
         services=services,
-        versions=versions(app_version(), sdk_version(), python_version()),
+        versions=versions(
+            app_version(),
+            sdk_version(),
+            python_version(),
+            manga_sdk=manga_sdk_version(),
+            libsocial_core=libsocial_core_version(),
+            aniliberty_sdk=aniliberty_sdk_version(),
+        ),
         requests=requests,
         request_kpis=request_kpis(requests, tz),
         latency=latency_chart(per_minute(window, time.time()), tz),
         sample_limit=REQUEST_SAMPLES,
-        jobs=job_rows(list_active_jobs(), time.time()),
+        jobs=job_rows(
+            list_active_jobs(),
+            time.monotonic(),
+            manga_jobs=list_active_manga_jobs(),
+            queue_position=get_manga_queue_position,
+        ),
         job_columns=JOB_COLUMNS,
+        manga_export_limit=effective_manga_export_max_concurrent(),
+        manga_export_auto=settings.manga_export_max_concurrent is None,
         caches=_in_memory_cache_rows(),
         cache_columns=CACHE_COLUMNS,
+        proxy_slots=proxy_slots,
+        proxy_columns=PROXY_POOL_COLUMNS,
+        proxy_scope=settings.libsocial_proxy_scope,
         database_down=recent is None,
         download_errors=download_error_rows(recent.recent_download_errors, tz) if recent else [],
         error_columns=DOWNLOAD_ERROR_COLUMNS,

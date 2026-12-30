@@ -8,10 +8,14 @@ matters. No Redis, queues of thousands of jobs or terabytes either (ROADMAP.md, 
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
+
+from libsocial import ProxySlotSnapshot
 
 from app.admin_kit import Column, LineChart, format_number, line_chart
 from app.admin_overview import format_when
@@ -21,6 +25,9 @@ from app.request_metrics import MinuteBucket, RequestStats
 from app.services import probe
 from app.services.probe import ProbeResult
 from app.system_info import DirUsage, DiskUsage
+
+if TYPE_CHECKING:
+    from app.jobs.manga_export import MangaExportJob
 
 OK = "ok"
 WARNING = "warning"
@@ -96,12 +103,27 @@ class VersionItem:
     value: str
 
 
-def versions(app: str, sdk: str, python: str) -> list[VersionItem]:
-    return [
+def versions(
+    app: str,
+    sdk: str,
+    python: str,
+    *,
+    manga_sdk: str | None = None,
+    libsocial_core: str | None = None,
+    aniliberty_sdk: str | None = None,
+) -> list[VersionItem]:
+    items = [
         VersionItem("Приложение", app),
         VersionItem("ranobelib-python-sdk", sdk),
-        VersionItem("Python", python),
     ]
+    if manga_sdk is not None:
+        items.append(VersionItem("mangalib-python-sdk", manga_sdk))
+    if libsocial_core is not None:
+        items.append(VersionItem("libsocial-core", libsocial_core))
+    if aniliberty_sdk is not None:
+        items.append(VersionItem("py-aniliberty", aniliberty_sdk))
+    items.append(VersionItem("Python", python))
+    return items
 
 
 def database_service(
@@ -196,11 +218,13 @@ def latency_chart(buckets: list[MinuteBucket], tz: str) -> LineChart:
 JOB_STATUS_LABELS = {
     "queued": "в очереди",
     "running": "скачивается",
+    "downloading": "скачивается",
     "exporting": "собирается файл",
     "needs_translation": "ждёт выбора перевода",
 }
 
 JOB_COLUMNS = (
+    Column("kind", "Раздел", sortable=False),
     Column("slug_url", "Тайтл", "mono", sortable=False),
     Column("fmt", "Формат", sortable=False),
     Column("status", "Состояние", sortable=False),
@@ -209,19 +233,62 @@ JOB_COLUMNS = (
 )
 
 
-def job_rows(jobs: list[DownloadJob], now: float) -> list[dict[str, str]]:
-    """Active downloads, longest-running first."""
-    ordered = sorted(jobs, key=lambda job: job.started_at or now)
-    return [
-        {
-            "slug_url": job.slug_url,
-            "fmt": job.fmt,
-            "status": JOB_STATUS_LABELS.get(job.status, job.status),
-            "progress": f"{job.completed} из {job.total}" if job.total else "—",
-            "started": format_uptime(now - job.started_at) if job.started_at else "ещё не начата",
-        }
-        for job in ordered
-    ]
+def job_rows(
+    jobs: list[DownloadJob],
+    now: float,
+    *,
+    manga_jobs: Sequence[MangaExportJob] = (),
+    queue_position: Callable[[str], int] | None = None,
+) -> list[dict[str, str]]:
+    """Active ranobe & manga export jobs, longest-running first, queued after."""
+    combined: list[tuple[tuple[int, float], dict[str, str]]] = []
+    for job in jobs:
+        started_at = job.started_at
+        sort_key = (0, started_at) if started_at is not None else (1, now)
+        combined.append(
+            (
+                sort_key,
+                {
+                    "kind": "Ранобэ",
+                    "slug_url": job.slug_url,
+                    "fmt": job.fmt,
+                    "status": JOB_STATUS_LABELS.get(job.status, job.status),
+                    "progress": f"{job.completed} из {job.total}" if job.total else "—",
+                    "started": (
+                        format_uptime(max(0.0, now - started_at))
+                        if started_at is not None
+                        else "ещё не начата"
+                    ),
+                },
+            )
+        )
+    for mjob in manga_jobs:
+        started_at = mjob.started_at if mjob.started_at is not None else mjob.phase_started_at
+        status_label = JOB_STATUS_LABELS.get(mjob.status, mjob.status)
+        if mjob.status == "queued" and queue_position is not None:
+            pos = queue_position(mjob.id)
+            if pos > 0:
+                status_label = f"{status_label} (#{pos})"
+        sort_key = (0, started_at) if started_at is not None else (1, mjob.created_at)
+        combined.append(
+            (
+                sort_key,
+                {
+                    "kind": "Манга",
+                    "slug_url": mjob.slug_url,
+                    "fmt": mjob.fmt,
+                    "status": status_label,
+                    "progress": f"{mjob.completed} из {mjob.total}" if mjob.total else "—",
+                    "started": (
+                        format_uptime(max(0.0, now - started_at))
+                        if started_at is not None
+                        else "в очереди"
+                    ),
+                },
+            )
+        )
+    combined.sort(key=lambda item: item[0])
+    return [row for _, row in combined]
 
 
 @dataclass(frozen=True)
@@ -318,6 +385,45 @@ def cache_rows(entries: list[tuple[str, dict[str, int]]]) -> list[dict[str, str]
                 "hits": format_number(hits),
                 "misses": format_number(misses),
                 "rate": rate,
+            }
+        )
+    return rows
+
+
+PROXY_POOL_COLUMNS = (
+    Column("label", "Слот", "mono", sortable=False),
+    Column("status", "Состояние", sortable=False),
+    Column("in_flight", "В работе", "num", sortable=False),
+    Column("ok", "OK", "num", sortable=False),
+    Column("rate_limited", "429", "num", sortable=False),
+    Column("blocked", "WAF", "num", sortable=False),
+    Column("errors", "Ошибки", "num", sortable=False),
+)
+
+
+def proxy_pool_rows(snapshots: list[ProxySlotSnapshot]) -> list[dict[str, str]]:
+    """Format credential-free ``ProxyPool.snapshot()`` rows for /admin/system."""
+    rows: list[dict[str, str]] = []
+    for slot in snapshots:
+        if slot.cooldowns:
+            parts = [
+                f"{host}: {max(1, round(remaining))} с"
+                for host, remaining in sorted(slot.cooldowns.items())
+            ]
+            status = "cooldown (" + ", ".join(parts) + ")"
+        elif slot.healthy:
+            status = "работает"
+        else:
+            status = "недоступен"
+        rows.append(
+            {
+                "label": slot.label,
+                "status": status,
+                "in_flight": format_number(slot.in_flight),
+                "ok": format_number(slot.ok),
+                "rate_limited": format_number(slot.rate_limited),
+                "blocked": format_number(slot.blocked),
+                "errors": format_number(slot.errors),
             }
         )
     return rows

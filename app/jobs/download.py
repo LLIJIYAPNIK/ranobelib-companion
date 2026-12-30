@@ -23,6 +23,7 @@ from app.exceptions import build_error_response
 from app.jobs.models import DownloadJob, JobStatus
 from app.services.client import open_client
 from app.services.exports import temp_export_path
+from app.services.proxy_pool import has_active_proxy_pool, sdk_priority
 
 logger = logging.getLogger(__name__)
 
@@ -82,19 +83,20 @@ async def run_download_job(
             job.recent_ticks.pop(0)
 
     try:
-        async with open_client(job.slug_url) as lib:
-            volumes = await _download_title_riding_out_rate_limits(
-                lib,
-                slug_url=job.slug_url,
-                branch_id=branch_id,
-                translation_index=translation_index,
-                on_chapter=on_chapter,
-                sleep=sleep,
-            )
-            chapters = [chapter for volume in volumes for chapter in volume.chapters]
-            job.status = "exporting"
-            with temp_export_path(job.fmt) as path:
-                await lib.export(chapters, fmt=job.fmt, path=path)
+        with sdk_priority("bulk"):
+            async with open_client(job.slug_url) as lib:
+                volumes = await _download_title_riding_out_rate_limits(
+                    lib,
+                    slug_url=job.slug_url,
+                    branch_id=branch_id,
+                    translation_index=translation_index,
+                    on_chapter=on_chapter,
+                    sleep=sleep,
+                )
+                chapters = [chapter for volume in volumes for chapter in volume.chapters]
+                job.status = "exporting"
+                with temp_export_path(job.fmt) as path:
+                    await lib.export(chapters, fmt=job.fmt, path=path)
         job.result_path = Path(path)
         # Writes the history row (if any - see _record_history()'s own docstring) before
         # job.status ever reports "done" to an external poller (GET .../status): otherwise
@@ -173,12 +175,16 @@ async def _download_title_riding_out_rate_limits(
     """`lib.download_title(...)`, automatically retried when rate limiting interrupts it -
     see `_RATE_LIMIT_RETRIES`. The job stays "running" (not "error") while this waits and
     retries, so the user never has to notice or come back and restart it by hand."""
+    # When a multi-IP ProxyPool is active for bulk jobs, chapter_delay=0.0 lets the SDK's
+    # TitleClient.download_title() engage concurrent multi-proxy fetching while each slot
+    # keeps its own per-(proxy, host) pacing; direct single-IP mode keeps _CHAPTER_DELAY.
+    chapter_delay = 0.0 if has_active_proxy_pool(priority="bulk") else _CHAPTER_DELAY
     for attempt in range(_RATE_LIMIT_RETRIES + 1):
         try:
             return await lib.download_title(
                 branch_id=branch_id,
                 translation_index=translation_index,
-                chapter_delay=_CHAPTER_DELAY,
+                chapter_delay=chapter_delay,
                 on_chapter=on_chapter,
             )
         except DownloadTitleInterruptedError as exc:
