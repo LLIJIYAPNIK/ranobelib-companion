@@ -440,6 +440,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl", hash = "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", size = 73517, upload-time = "2024-12-06T15:37:21.509Z" },
 ]
 
+[package.optional-dependencies]
+socks = [
+    { name = "socksio" },
+]
+
 [[package]]
 name = "idna"
 version = "3.18"
@@ -494,16 +499,16 @@ wheels = [
 
 [[package]]
 name = "libsocial-core"
-version = "1.1.1"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "httpx" },
+    { name = "httpx", extra = ["socks"] },
     { name = "pydantic" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0f/61/d9cefb101e3d10d47a27bc1c27142a3938cff675d72f76dc177552372ff1/libsocial_core-1.1.1.tar.gz", hash = "sha256:f8f5b365b432abd5681c428acce35f358b4455e104d73564ba2f120bf9645a6f", size = 30987, upload-time = "2026-11-03T16:50:50.528Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/5f/917d728987fc795adc59a340fbe6960cde0ef45ccd0174fe5eb75c86a6b7/libsocial_core-1.2.0.tar.gz", hash = "sha256:1ef1d4e0575f7780baf20ca927404e79107dcd75f6f4509840aacd8ce8511700", size = 39777, upload-time = "2026-12-30T08:00:02.042Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5f/e4/b54370c55437eb15e56c7982f2f11becf15aa339b1e3574657ffb3fc37c9/libsocial_core-1.1.1-py3-none-any.whl", hash = "sha256:4eacab60c95f68d6f77796c68eec518db6f4b1a78b1824507bc253eecc7537a0", size = 37154, upload-time = "2026-11-03T16:50:49.524Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/36/f955377844deb7745d734758ff1e49f79fdbf37c8b5fe3332500c47f745b/libsocial_core-1.2.0-py3-none-any.whl", hash = "sha256:ada4cc8e98ddec93eb7f2c38a975bf626cfa93cecae3606470cecc724dccc209", size = 47806, upload-time = "2026-12-30T08:00:00.977Z" },
 ]
 
 [[package]]
@@ -588,16 +593,16 @@ wheels = [
 
 [[package]]
 name = "mangalib-python-sdk"
-version = "1.0.0"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "libsocial-core" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/26/84/c6fd5a5a406d888cbf332b6f4d42899787ce825bf1470cb85c6a23b39e19/mangalib_python_sdk-1.0.0.tar.gz", hash = "sha256:796d0a278720b9f35547fa4ace224ab95cca00a9be4ca7f54330b6c544dc10ab", size = 24868, upload-time = "2026-11-03T16:45:22.975Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5f/8d/cb262b6c3867d4e1087b0a5cbb1818437097504b0a7d501eef3ed9acfcf8/mangalib_python_sdk-1.1.0.tar.gz", hash = "sha256:a5095ad0a0ce49fd7a4e2e87965aaec120c85f87096c97439d854f6f034125e5", size = 26778, upload-time = "2026-12-30T08:09:22.728Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/6e/265c619831e5efe630ccb52ee4fd645db2f5cc428a6f4aae69b3672514fe/mangalib_python_sdk-1.0.0-py3-none-any.whl", hash = "sha256:c1ffe6b41250a120ace5f8fa0e0c59643ef778b8f5bd67052054650aa4b0984a", size = 30585, upload-time = "2026-11-03T16:45:22Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/18/0ee64d2020a74e207d6820ef325ad73b57e294f43d933175225592290c04/mangalib_python_sdk-1.1.0-py3-none-any.whl", hash = "sha256:0c251f7fa8c4e7b9461ac17441cbb2fada6370c4b3ab2e181ef7d1378d827c2b", size = 34099, upload-time = "2026-12-30T08:09:21.947Z" },
 ]
 
 [package.optional-dependencies]
@@ -935,15 +940,15 @@ wheels = [
 
 [[package]]
 name = "py-aniliberty"
-version = "1.0.0"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/85/a8/e4319e554a901a538c1c310804ac914cf5d041be3a931118ec1b4fcebe9c/py_aniliberty-1.0.0.tar.gz", hash = "sha256:931485bbdae1db1ea3e2d2f177f25ab77337fe870384e7fceced4921a1279673", size = 57329, upload-time = "2026-10-16T20:13:05.484Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/5f/d9438137264bb5c715b35f844ed1a1c4b3d5fa9f212028c39f412380e6ce/py_aniliberty-1.1.0.tar.gz", hash = "sha256:179d908b2b41497b220b68173a6ea5258bbec8702fd187a225d333d55ff34514", size = 57581, upload-time = "2026-12-30T07:56:41.927Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/2a/46f8539553c7544593ebacbf250027fa897ff165d9e75d0e7d53d5404073/py_aniliberty-1.0.0-py3-none-any.whl", hash = "sha256:8c6580e5b243e4bbb05c571715e8c95fa49f93d056c8c0587511d6f6d6ab0b01", size = 82979, upload-time = "2026-10-16T20:13:04.233Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/e7/7a11fd10521e4fd2784b09bc078a679fe6d2599dc8e861937c6e0601a8cf/py_aniliberty-1.1.0-py3-none-any.whl", hash = "sha256:37ad91ba71ce36a338c32d9c9ca4d8a0205833d4beb7435f2885a137ef8d2987", size = 87227, upload-time = "2026-12-30T07:56:40.981Z" },
 ]
 
 [[package]]
@@ -1198,13 +1203,13 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "itsdangerous", specifier = ">=2.2.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "mangalib-python-sdk", extras = ["pdf"], specifier = ">=1.0.0" },
+    { name = "mangalib-python-sdk", extras = ["pdf"], specifier = ">=1.1.0" },
     { name = "markdown-it-py", specifier = ">=4.2.0" },
     { name = "nh3", specifier = ">=0.3.6" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2.0" },
-    { name = "py-aniliberty", specifier = ">=1.0.0" },
+    { name = "py-aniliberty", specifier = ">=1.1.0" },
     { name = "python-multipart", specifier = ">=0.0.32" },
-    { name = "ranobelib-python-sdk", specifier = ">=1.0.0" },
+    { name = "ranobelib-python-sdk", specifier = ">=1.1.0" },
     { name = "tzdata", specifier = ">=2026.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.52.1" },
 ]
@@ -1218,7 +1223,7 @@ dev = [
 
 [[package]]
 name = "ranobelib-python-sdk"
-version = "1.0.0"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ebooklib" },
@@ -1227,9 +1232,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "weasyprint" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bb/68/f8de69794bd7d62a4e8da2b8a03fba6e03f59ea7550f2134bf88b2a160cc/ranobelib_python_sdk-1.0.0.tar.gz", hash = "sha256:df85079cd64d3561fc9b7775f72b93c381d8ab7f38f5d33ca99c6596e593560e", size = 29653, upload-time = "2026-11-03T16:45:21.488Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/9c/abe08d9d344c2259300b4f143562e25adb8aa78b938e693a0188503a5d65/ranobelib_python_sdk-1.1.0.tar.gz", hash = "sha256:219d4340d20c7de6c01d2a65bf871d525c8f122b318a4b78c0609a0f6cc2d3d8", size = 29707, upload-time = "2026-12-30T08:09:27.116Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/54/5f/54040017a2d1c2d22124b2059ff0a37a1186e5286cf4e2f87f7e43130016/ranobelib_python_sdk-1.0.0-py3-none-any.whl", hash = "sha256:0d2820668fbfab55ecd4c3394fd520cadd2cc7e54fd8993c25022fd4dbccff02", size = 39386, upload-time = "2026-11-03T16:45:20.427Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/ca/bc62af8ec1824fec73025bceff3212bd3734a2bee610cf26104c6e0adbb8/ranobelib_python_sdk-1.1.0-py3-none-any.whl", hash = "sha256:68179a7c395d65365026ea44c599e4f44c907ac8cf30a611a8cfa6fc48f37737", size = 41471, upload-time = "2026-12-30T08:09:26.343Z" },
 ]
 
 [[package]]
@@ -1277,6 +1282,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
+]
+
+[[package]]
+name = "socksio"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f8/5c/48a7d9495be3d1c651198fd99dbb6ce190e2274d0f28b9051307bdec6b85/socksio-1.0.0.tar.gz", hash = "sha256:f88beb3da5b5c38b9890469de67d0cb0f9d494b78b106ca1845f96c10b91c4ac", size = 19055, upload-time = "2020-04-17T15:50:34.664Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/37/c3/6eeb6034408dac0fa653d126c9204ade96b819c936e136c5e8a6897eee9c/socksio-1.0.0-py3-none-any.whl", hash = "sha256:95dc1f15f9b34e8d7b16f06d74b8ccf48f609af32ab33c608d08761c5dcbb1f3", size = 12763, upload-time = "2020-04-17T15:50:31.878Z" },
 ]
 
 [[package]]
