@@ -24842,7 +24842,7 @@ body.reader-page--offline-copy .reader-paragraph-more {
 .tp {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 384px;
-  grid-template-areas: "head lamp" "resume lamp" "about lamp" "rel lamp" "vols lamp" "chap lamp";
+  grid-template-areas: "head lamp" "resume lamp" "about lamp" "rel lamp" "vols lamp" "chap lamp" "reviews lamp";
   gap: 0 56px;
   align-items: start;
 }
@@ -25770,6 +25770,42 @@ body.reader-page--offline-copy .reader-paragraph-more {
   grid-area: chap;
   min-width: 0;
   margin-top: 28px;
+}
+
+.tp-reviews {
+  grid-area: reviews;
+  min-width: 0;
+  margin-top: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tp-reviews__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.tp-reviews__title-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.tp-reviews__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tp-reviews__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 
@@ -26864,7 +26900,7 @@ a.tp-rel__card:active .tp-rel__cover {
 @media (max-width: 1023px) {
   .tp {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "head" "lamp" "about" "rel" "vols" "chap";
+    grid-template-areas: "head" "lamp" "about" "rel" "vols" "chap" "reviews";
   }
 
   .tp-lamp {
@@ -26902,6 +26938,7 @@ a.tp-rel__card:active .tp-rel__cover {
       "rel rel"
       "vols vols"
       "chap chap"
+      "reviews reviews"
       "about about"
       "secs secs";
     column-gap: 16px;

@@ -118,3 +118,62 @@ def test_manga_comment_report_roundtrip(client: TestClient) -> None:
         data={"target_type": "manga_comment", "target_id": str(cid), "reason": "spoiler"},
     )
     assert report.status_code == 201
+
+
+def test_manga_panel_comments_reactions_and_reviews_roundtrip(client: TestClient) -> None:
+    register(client, "reviewer@example.com")
+
+    # Panel comment on page 5, frame index 2
+    p_res = client.post(
+        "/manga/7965--chainsaw-man/chapters/1/1/comments",
+        data={"page_number": "5", "panel_index": "2", "body": "Крутой разворот в 3-м кадре"},
+    )
+    assert p_res.status_code == 201
+    pcid = p_res.json()["comment"]["id"]
+    assert p_res.json()["comment"]["panel_index"] == 2
+
+    # Like & switch to dislike on panel comment
+    like_res = client.post(
+        f"/manga/7965--chainsaw-man/comments/{pcid}/reaction",
+        json={"value": 1},
+    )
+    assert like_res.status_code == 200
+    assert like_res.json()["likes"] == 1
+    assert like_res.json()["dislikes"] == 0
+
+    dislike_res = client.post(
+        f"/manga/7965--chainsaw-man/comments/{pcid}/reaction",
+        json={"value": -1},
+    )
+    assert dislike_res.status_code == 200
+    assert dislike_res.json()["likes"] == 0
+    assert dislike_res.json()["dislikes"] == 1
+
+    # Chapter-level comment with panel_index is rejected cleanly
+    bad_panel = client.post(
+        "/manga/7965--chainsaw-man/chapters/1/1/comments",
+        data={"page_number": "0", "panel_index": "1", "body": "Не должно пройти"},
+    )
+    assert bad_panel.status_code == 400
+
+    # Title-level review + dislike + reply
+    rev = client.post(
+        "/manga/7965--chainsaw-man/reviews",
+        data={"body": "Отличная динамика и запоминающиеся персонажи."},
+    )
+    assert rev.status_code == 201
+    rev_id = rev.json()["review"]["id"]
+
+    rev_vote = client.post(
+        f"/manga/7965--chainsaw-man/comments/{rev_id}/reaction",
+        json={"value": -1},
+    )
+    assert rev_vote.status_code == 200
+    assert rev_vote.json()["dislikes"] == 1
+
+    revs = client.get("/manga/7965--chainsaw-man/reviews")
+    assert revs.status_code == 200
+    data = revs.json()
+    assert data["count"] == 1
+    assert data["reviews"][0]["id"] == rev_id
+    assert data["reviews"][0]["dislikes"] == 1

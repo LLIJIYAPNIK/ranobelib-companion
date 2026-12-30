@@ -376,6 +376,39 @@
       <p class="tp-empty">Глав пока нет.</p>
       {% endif %}
     </section>
+
+    <section
+      class="tp-reviews hm-rise"
+      id="manga-reviews"
+      style="--i: 5"
+      aria-labelledby="manga-reviews-heading"
+      data-role="manga-reviews"
+      data-slug="{{ title.slug_url }}"
+      data-authenticated="{{ '1' if current_user else '' }}"
+      data-email-verified="{{ '1' if (current_user and current_user.is_email_verified) else '' }}"
+      data-viewer-avatar="{{ avatar_url(current_user) or '' if current_user else '' }}"
+      data-viewer-initials="{{ avatar_initials(current_user) if current_user else '' }}"
+    >
+      <div class="tp-reviews__head">
+        <div class="tp-reviews__title-row">
+          <h2 class="hm-h2" id="manga-reviews-heading">Рецензии</h2>
+          <span class="tp-vols__sum hm-num" data-role="mr-reviews-count">0</span>
+        </div>
+        <div class="tp-reviews__tools">
+          <div class="an-c-sort" data-role="mr-reviews-sort" role="group" aria-label="Сортировка рецензий">
+            <button type="button" class="an-c-sort__btn is-active" data-role="mr-reviews-sort-btn" data-sort="popular" aria-pressed="true">Популярные</button>
+            <button type="button" class="an-c-sort__btn" data-role="mr-reviews-sort-btn" data-sort="newest" aria-pressed="false">Новые</button>
+          </div>
+          <button type="button" class="an-feed-reviews__write" data-role="mr-reviews-write">Написать рецензию</button>
+        </div>
+      </div>
+
+      <div data-role="mr-reviews-composer-slot"></div>
+
+      <div class="tp-reviews__list" data-role="mr-reviews-list" aria-live="polite">
+        <p class="an-c-status">Загрузка рецензий…</p>
+      </div>
+    </section>
   </div>
 
   {# Mobile sticky «Продолжить» dock (identical to ranobe _title_content.html) #}
@@ -399,4 +432,5 @@
 <script src="{{ static_url('js/manga-title.js') }}" defer></script>
 <script src="{{ static_url('js/manga-progress.js') }}" defer></script>
 <script src="{{ static_url('js/manga-export.js') }}" defer></script>
+<script src="{{ static_url('js/manga-reviews.js') }}" defer></script>
 {% endblock %}
