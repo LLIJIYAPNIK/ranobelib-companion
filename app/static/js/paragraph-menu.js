@@ -1651,7 +1651,7 @@
       const back = document.createElement("button");
       back.type = "button";
       back.className = "paragraph-menu__back";
-      back.textContent = "← Назад";
+      back.textContent = "Назад";
       back.addEventListener("click", (event) => {
         event.stopPropagation();
         renderMenuItems(index);
