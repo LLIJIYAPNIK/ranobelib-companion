@@ -70,12 +70,14 @@ def store_cached_export(
     src_path: Path,
     *,
     now: float | None = None,
+    protected_paths: set[Path] | None = None,
 ) -> Path | None:
     """Move ``src_path`` into the bounded export cache and evict stale/oldest entries.
 
     Returns the cached ``Path`` on success, or ``None`` if caching is disabled or the
     file itself exceeds ``manga_export_cache_max_bytes`` (leaving ``src_path`` intact for
-    one-shot serving and deletion).
+    one-shot serving and deletion). Any paths in ``protected_paths`` (e.g. finished jobs
+    whose requester has not downloaded the archive yet) are never evicted.
     """
     settings = get_settings()
     ttl = settings.manga_export_cache_ttl
@@ -107,7 +109,14 @@ def store_cached_export(
     except OSError:
         pass
 
-    evict_export_cache(cache_dir, ttl=ttl, max_bytes=max_bytes, protect=dest, now=current)
+    evict_export_cache(
+        cache_dir,
+        ttl=ttl,
+        max_bytes=max_bytes,
+        protect=dest,
+        protected_paths=protected_paths,
+        now=current,
+    )
     return dest
 
 
@@ -117,6 +126,7 @@ def evict_export_cache(
     ttl: float,
     max_bytes: int,
     protect: Path | None = None,
+    protected_paths: set[Path] | None = None,
     now: float | None = None,
 ) -> None:
     """Remove expired entries and evict oldest-mtime files until total size <= ``max_bytes``."""
@@ -124,17 +134,34 @@ def evict_export_cache(
         return
 
     current = time.time() if now is None else now
-    protect_resolved = protect.resolve() if protect is not None else None
+    protected_resolved: set[Path] = set()
+    if protect is not None:
+        protected_resolved.add(protect.resolve())
+    if protected_paths:
+        for path in protected_paths:
+            try:
+                protected_resolved.add(path.resolve())
+            except OSError:
+                continue
     survivors: list[tuple[float, int, Path]] = []
 
     for entry in cache_dir.iterdir():
-        if entry.name.endswith(".tmp") or not entry.is_file():
+        if not entry.is_file():
+            continue
+        if entry.name.endswith(".tmp"):
+            # Reap orphaned partial temp exports left behind by an abrupt container restart.
+            if entry.name.startswith(".export-"):
+                try:
+                    if (current - entry.stat().st_mtime) > max(ttl, 3600.0):
+                        _safe_unlink(entry)
+                except OSError:
+                    pass
             continue
         try:
             st = entry.stat()
         except OSError:
             continue
-        is_protected = protect_resolved is not None and entry.resolve() == protect_resolved
+        is_protected = entry.resolve() in protected_resolved
         if not is_protected and ttl > 0 and (current - st.st_mtime) > ttl:
             _safe_unlink(entry)
             continue
@@ -144,12 +171,12 @@ def evict_export_cache(
     if total_bytes <= max_bytes:
         return
 
-    # Oldest mtime first (LRU eviction).
+    # Oldest mtime first (LRU eviction), skipping protected (undelivered) archives.
     survivors.sort(key=lambda item: item[0])
     for _mtime, size, path in survivors:
         if total_bytes <= max_bytes:
             break
-        if protect_resolved is not None and path.resolve() == protect_resolved:
+        if path.resolve() in protected_resolved:
             continue
         if _safe_unlink(path):
             total_bytes -= size
