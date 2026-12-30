@@ -88,3 +88,29 @@ async def test_db_anime_comments_lifecycle_and_moderation() -> None:
         assert await count_anime_comments(conn, "sousou-no-frieren", "") == 0
     finally:
         await conn.close()
+
+
+async def test_seed_initial_anime_reviews_is_idempotent() -> None:
+    from app.db.anime_comment_reactions import count_reactions_for_anime_target
+    from app.db.seed_reviews import seed_initial_anime_reviews
+
+    conn = await fresh_connection()
+    try:
+        await run_migrations(conn)
+        first = await seed_initial_anime_reviews(conn)
+        second = await seed_initial_anime_reviews(conn)
+
+        assert first == 6
+        assert second == 0
+
+        s1 = await list_anime_comments(conn, "sono-bisque-doll-wa-koi-wo-suru", "")
+        s2 = await list_anime_comments(conn, "sono-bisque-doll-wa-koi-wo-suru-season-2", "")
+        assert len(s1) == 4
+        assert len(s2) == 2
+
+        reactions = await count_reactions_for_anime_target(
+            conn, "sono-bisque-doll-wa-koi-wo-suru", ""
+        )
+        assert sum(r["like"] for r in reactions.values()) >= 7
+    finally:
+        await conn.close()

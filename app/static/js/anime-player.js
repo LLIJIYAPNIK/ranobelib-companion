@@ -61,6 +61,8 @@
   const timeEl = stage.querySelector('[data-role="ap-time"]');
   const qualityBadge = stage.querySelector('[data-role="ap-quality-badge"]');
   const settingsBtn = stage.querySelector('[data-role="ap-settings-btn"]');
+  const settingsTopBtn = stage.querySelector('[data-role="ap-settings-btn-top"]');
+  const settingsBtns = [settingsBtn, settingsTopBtn].filter(Boolean);
   const settingsTag = stage.querySelector('[data-role="ap-settings-tag"]');
   const popover = stage.querySelector('[data-role="ap-popover"]');
   const settingsContent = stage.querySelector('[data-role="ap-settings-content"]');
@@ -956,34 +958,37 @@
     if (!popoverOpen) return;
     popoverOpen = false;
     if (popover) popover.hidden = true;
-    if (settingsBtn) settingsBtn.setAttribute("aria-expanded", "false");
+    settingsBtns.forEach((btn) => btn.setAttribute("aria-expanded", "false"));
     showHud();
   }
 
-  if (settingsBtn && popover && settingsContent) {
-    settingsBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (mobileQuery.matches && !document.fullscreenElement && window.bottomSheet) {
-        window.bottomSheet.open({
-          title: "Настройки плеера",
-          content: settingsContent,
-          opener: settingsBtn,
-        });
-        return;
-      }
-      popoverOpen = !popoverOpen;
-      popover.hidden = !popoverOpen;
-      settingsBtn.setAttribute("aria-expanded", popoverOpen ? "true" : "false");
-      if (popoverOpen) {
-        stage.classList.remove("an-player--hud-hidden");
-        window.clearTimeout(hudTimer);
-      } else {
-        showHud();
-      }
+  if (settingsBtns.length && popover && settingsContent) {
+    settingsBtns.forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (mobileQuery.matches && !document.fullscreenElement && window.bottomSheet) {
+          window.bottomSheet.open({
+            title: "Настройки плеера",
+            content: settingsContent,
+            opener: btn,
+          });
+          return;
+        }
+        popoverOpen = !popoverOpen;
+        popover.hidden = !popoverOpen;
+        settingsBtns.forEach((b) => b.setAttribute("aria-expanded", popoverOpen ? "true" : "false"));
+        if (popoverOpen) {
+          stage.classList.remove("an-player--hud-hidden");
+          window.clearTimeout(hudTimer);
+        } else {
+          showHud();
+        }
+      });
     });
 
     document.addEventListener("click", (event) => {
-      if (popoverOpen && !popover.contains(event.target) && !settingsBtn.contains(event.target)) {
+      const hitSettings = settingsBtns.some((b) => b.contains(event.target));
+      if (popoverOpen && !popover.contains(event.target) && !hitSettings) {
         closePopover();
       }
     });

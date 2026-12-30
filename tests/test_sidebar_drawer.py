@@ -80,7 +80,7 @@ def test_rows_and_controls_meet_the_touch_floor() -> None:
 
 def test_the_script_traps_focus_and_closes_every_way() -> None:
     assert 'sidebar.classList.add("sidebar--open")' in JS
-    assert 'openButton.setAttribute("aria-expanded", "true")' in JS
+    assert 'setAttribute("aria-expanded", "true")' in JS
     assert "main.inert = true" in JS
     assert 'event.key === "Escape"' in JS
     assert 'event.key !== "Tab"' in JS

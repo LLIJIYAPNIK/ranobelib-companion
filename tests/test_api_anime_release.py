@@ -185,8 +185,10 @@ def test_release_page_renders_metadata_sorted_episodes_hls_and_franchises() -> N
     assert "24:00" in html
     assert "1:02:05" in html  # 3725s fractional episode 2.5
     assert "Серия 2.5" in html
-    # Franchise rendered in sort_order with current highlighted and season 2 linked
-    assert "Франшиза: Фрирен" in html
+    # Franchise rendered in sort_order with season labels, current highlighted and season 2 linked
+    assert "Сезоны и фильмы" in html
+    assert "1 сезон" in html
+    assert "2 сезон" in html
     assert "Вы смотрите" in html
     assert 'href="/anime/sousou-no-frieren-2"' in html
     # Torrents must never be exposed

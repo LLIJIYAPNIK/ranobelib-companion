@@ -25,10 +25,12 @@
   const mobileQuery = window.matchMedia("(max-width: 767px)");
 
   const sidebar = document.querySelector('[data-role="sidebar"]');
-  const trigger = document.querySelector('[data-role="notifications-trigger"]');
+  const triggers = Array.from(document.querySelectorAll('[data-role="notifications-trigger"]'));
+  const trigger = triggers[0] || null;
   const panel = document.querySelector('[data-role="notifications-panel"]');
-  const badge = document.querySelector('[data-role="notifications-badge"]');
+  const badges = Array.from(document.querySelectorAll('[data-role="notifications-badge"]'));
   if (!sidebar || !trigger || !panel) return;
+  let activeTrigger = trigger;
 
   const list = panel.querySelector('[data-role="notifications-list"]');
   const headerCount = panel.querySelector('[data-role="notifications-panel-count"]');
@@ -47,7 +49,11 @@
       panel.style.left = "";
       panel.style.bottom = "";
       panel.style.right = "12px";
-      panel.style.top = `calc(var(--mobile-account-height) + env(safe-area-inset-top, 0px) + ${GAP}px)`;
+      if (document.body.classList.contains("anime-watch-body")) {
+        panel.style.top = `calc(env(safe-area-inset-top, 0px) + 52px)`;
+      } else {
+        panel.style.top = `calc(var(--mobile-account-height) + env(safe-area-inset-top, 0px) + ${GAP}px)`;
+      }
       return;
     }
     // PR 249: the bell sits at the bottom of the rail, so the panel is anchored by its
@@ -69,12 +75,13 @@
     panel.style.bottom = `${Math.max(GAP, window.innerHeight - triggerRect.bottom)}px`;
   }
 
-  function open() {
+  function open(triggerEl) {
+    if (triggerEl instanceof HTMLElement) activeTrigger = triggerEl;
     document.body.appendChild(panel);
     panel.style.position = "fixed";
     panel.classList.add("notifications-panel--open");
     position();
-    trigger.setAttribute("aria-expanded", "true");
+    triggers.forEach((btn) => btn.setAttribute("aria-expanded", "true"));
     window.addEventListener("resize", closeOnLayoutChange);
     window.addEventListener("scroll", closeOnLayoutChange, true);
     // PR 311: focus moves into the panel (it's portaled to the end of <body>, so Tab
@@ -86,7 +93,7 @@
 
   function close(refocusTrigger = false) {
     panel.classList.remove("notifications-panel--open");
-    trigger.setAttribute("aria-expanded", "false");
+    triggers.forEach((btn) => btn.setAttribute("aria-expanded", "false"));
     window.removeEventListener("resize", closeOnLayoutChange);
     window.removeEventListener("scroll", closeOnLayoutChange, true);
     homeParent.insertBefore(panel, homeNextSibling);
@@ -95,7 +102,9 @@
     panel.style.bottom = "";
     panel.style.left = "";
     panel.style.right = "";
-    if (refocusTrigger) trigger.focus();
+    if (refocusTrigger && activeTrigger && activeTrigger.offsetParent !== null) {
+      activeTrigger.focus();
+    }
   }
 
   // PR 311: scrolling the panel's own list isn't a layout change - only a scroll of
@@ -110,10 +119,10 @@
   // PR 337: and the app icon's badge (app-badge.js), the same number.
   function applyUnreadCount(count) {
     window.appBadge?.update(count);
-    if (badge) {
+    badges.forEach((badge) => {
       badge.hidden = count === 0;
       if (count > 0) badge.textContent = count > 9 ? "9+" : String(count);
-    }
+    });
     if (headerCount) {
       headerCount.hidden = count === 0;
       headerCount.textContent = `${count} ${plural(count, "новое", "новых", "новых")}`;
@@ -178,7 +187,13 @@
     scheduleUnreadPoll();
   }
 
-  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
+  triggers.forEach((btn) => {
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (isOpen()) close();
+      else open(btn);
+    });
+  });
   window.addEventListener("sidebar:statechange", closeOnLayoutChange);
   window.addEventListener("notifications:unreadchange", (event) =>
     applyUnreadCount(event.detail.unreadCount)
@@ -190,14 +205,16 @@
     loadRecent();
   });
 
+  const isInsideAnyTrigger = (node) => Boolean(node && triggers.some((t) => t.contains(node)));
+
   // Tabbing out of the panel closes it, same as a click outside does.
   panel.addEventListener("focusout", (event) => {
     const next = event.relatedTarget;
-    if (isOpen() && next && !panel.contains(next) && !trigger.contains(next)) close();
+    if (isOpen() && next && !panel.contains(next) && !isInsideAnyTrigger(next)) close();
   });
 
   document.addEventListener("click", (event) => {
-    if (isOpen() && !trigger.contains(event.target) && !panel.contains(event.target)) {
+    if (isOpen() && !isInsideAnyTrigger(event.target) && !panel.contains(event.target)) {
       close();
     }
   });
