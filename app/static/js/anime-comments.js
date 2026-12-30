@@ -36,11 +36,14 @@
   const teaserCountEl = document.querySelector('[data-role="ac-teaser-count"]');
   const teaserAvatarEl = document.querySelector('[data-role="ac-teaser-avatar"]');
   const teaserTextEl = document.querySelector('[data-role="ac-teaser-text"]');
+  const sheetHead = root.querySelector('[data-role="ac-sheet-head"]');
   const sheetCloseBtn = root.querySelector('[data-role="ac-sheet-close"]');
   const feedReviewsSlot = document.querySelector('[data-role="an-feed-reviews"]');
   const feedReviewsCountEl = document.querySelector('[data-role="an-feed-reviews-count"]');
   const sheetMedia = window.matchMedia("(max-width: 1159px)");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let sheetOpen = false;
+  let sheetClosing = false;
 
   let currentScope = episodeId ? "episode" : "release";
   let currentSort = "popular";
@@ -267,6 +270,93 @@
     "M17 14V4M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
   const CHEVRON_DOWN_PATH = "m6 9 6 6 6-6";
 
+  function makeKebabIcon() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    [5, 12, 19].forEach((cy) => {
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      c.setAttribute("cx", "12");
+      c.setAttribute("cy", String(cy));
+      c.setAttribute("r", "1.7");
+      svg.appendChild(c);
+    });
+    return svg;
+  }
+
+  let activeKebabMenu = null;
+  function closeActiveKebabMenu() {
+    if (!activeKebabMenu) return;
+    activeKebabMenu.pop.hidden = true;
+    activeKebabMenu.trigger.setAttribute("aria-expanded", "false");
+    activeKebabMenu.wrap.classList.remove("is-open");
+    activeKebabMenu = null;
+  }
+
+  document.addEventListener("click", (event) => {
+    if (activeKebabMenu && !activeKebabMenu.wrap.contains(event.target)) {
+      closeActiveKebabMenu();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && activeKebabMenu) {
+      const trigger = activeKebabMenu.trigger;
+      closeActiveKebabMenu();
+      trigger.focus();
+    }
+  });
+
+  function buildCommentKebabMenu(items) {
+    if (!items.length) return null;
+    const wrap = document.createElement("div");
+    wrap.className = "an-c-menu";
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "an-c-menu__trigger";
+    trigger.setAttribute("aria-label", "Действия с комментарием");
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.appendChild(makeKebabIcon());
+
+    const pop = document.createElement("div");
+    pop.className = "an-c-menu__pop";
+    pop.setAttribute("role", "menu");
+    pop.hidden = true;
+
+    items.forEach((entry) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `an-c-menu__item${entry.danger ? " an-c-menu__item--danger" : ""}`;
+      btn.setAttribute("role", "menuitem");
+      btn.textContent = entry.label;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeActiveKebabMenu();
+        entry.onClick(btn);
+      });
+      pop.appendChild(btn);
+    });
+
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = pop.hidden;
+      closeActiveKebabMenu();
+      if (willOpen) {
+        pop.hidden = false;
+        trigger.setAttribute("aria-expanded", "true");
+        wrap.classList.add("is-open");
+        activeKebabMenu = { wrap, trigger, pop };
+      }
+    });
+
+    wrap.append(trigger, pop);
+    return wrap;
+  }
+
   function openInlineReply(mainCol, comment, rootId) {
     const existing = mainCol.querySelector(":scope > .an-c-inline-reply");
     if (existing) {
@@ -379,31 +469,35 @@
     const head = document.createElement("header");
     head.className = "an-c-item__head";
 
+    const who = document.createElement("div");
+    who.className = "an-c-item__who";
+
     const authorLink = document.createElement("a");
     authorLink.className = "an-c-author";
     authorLink.href = `/profile/${comment.user_id}`;
     authorLink.textContent = comment.author;
-    head.appendChild(authorLink);
+    who.appendChild(authorLink);
 
     const time = document.createElement("time");
     time.className = "an-c-time hm-num";
     time.dateTime = comment.created_at || "";
     time.title = formatExactDate(comment.created_at);
     time.textContent = formatRelativeDate(comment.created_at);
-    head.appendChild(time);
+    who.appendChild(time);
 
     if (comment.updated_at && !comment.is_deleted) {
       const edited = document.createElement("span");
       edited.className = "an-c-edited";
       edited.textContent = "(изменено)";
-      head.appendChild(edited);
+      who.appendChild(edited);
     }
     if (comment.is_hidden && comment.is_owner) {
       const hiddenMark = document.createElement("span");
       hiddenMark.className = "an-c-hidden-badge";
       hiddenMark.textContent = "скрыт модератором";
-      head.appendChild(hiddenMark);
+      who.appendChild(hiddenMark);
     }
+    head.appendChild(who);
     mainCol.appendChild(head);
 
     const bodyWrap = document.createElement("div");
@@ -429,6 +523,41 @@
     }
     mainCol.appendChild(bodyWrap);
 
+    // Kebab menu (⋮) in top-right of header: Изменить / Удалить / Пожаловаться
+    if (!comment.is_deleted && !comment.is_hidden) {
+      const menuItems = [];
+      if (comment.is_owner) {
+        menuItems.push({
+          label: "Изменить",
+          onClick: () => openInlineEdit(mainCol, bodyWrap, comment),
+        });
+        menuItems.push({
+          label: "Удалить",
+          danger: true,
+          onClick: async () => {
+            const res = await fetch(
+              `/anime/${encodeURIComponent(alias)}/comments/${comment.id}`,
+              { method: "DELETE" }
+            );
+            if (res.ok) await loadComments();
+          },
+        });
+      } else if (isAuthenticated && isEmailVerified) {
+        menuItems.push({
+          label: "Пожаловаться",
+          onClick: (openerBtn) => {
+            window.reportForm?.open({
+              targetType: "anime_comment",
+              targetId: String(comment.id),
+              opener: openerBtn,
+            });
+          },
+        });
+      }
+      const menuEl = buildCommentKebabMenu(menuItems);
+      if (menuEl) head.appendChild(menuEl);
+    }
+
     // Long comment collapse ("Читать дальше" like YouTube).
     if (!comment.is_deleted && !comment.is_hidden && (bodyWrap.textContent || "").length > 360) {
       bodyWrap.classList.add("an-c-body--clamped");
@@ -448,6 +577,7 @@
       actions.className = "an-c-actions";
 
       let likes = Number(comment.likes || 0);
+      let dislikes = Number(comment.dislikes || 0);
       let myReaction = comment.my_reaction ?? null;
 
       const likeBtn = document.createElement("button");
@@ -465,6 +595,9 @@
       dislikeBtn.dataset.role = "ac-dislike";
       dislikeBtn.setAttribute("aria-label", "Не нравится");
 
+      const dislikeCountSpan = document.createElement("span");
+      dislikeCountSpan.className = "hm-num";
+
       function syncVotes() {
         likeBtn.replaceChildren(
           makeSvgIcon(THUMB_UP_PATH, { size: 15, filled: myReaction === 1 }),
@@ -475,8 +608,10 @@
         likeBtn.setAttribute("aria-pressed", myReaction === 1 ? "true" : "false");
 
         dislikeBtn.replaceChildren(
-          makeSvgIcon(THUMB_DOWN_PATH, { size: 15, filled: myReaction === -1 })
+          makeSvgIcon(THUMB_DOWN_PATH, { size: 15, filled: myReaction === -1 }),
+          dislikeCountSpan
         );
+        dislikeCountSpan.textContent = dislikes > 0 ? String(dislikes) : "";
         dislikeBtn.classList.toggle("is-active", myReaction === -1);
         dislikeBtn.setAttribute("aria-pressed", myReaction === -1 ? "true" : "false");
       }
@@ -504,6 +639,7 @@
           if (res.ok) {
             const data = await res.json();
             likes = Number(data.likes || 0);
+            dislikes = Number(data.dislikes || 0);
             myReaction = data.my_reaction ?? null;
             syncVotes();
           }
@@ -527,48 +663,6 @@
         replyBtn.textContent = "Ответить";
         replyBtn.addEventListener("click", () => openInlineReply(mainCol, comment, rootId));
         actions.appendChild(replyBtn);
-      }
-
-      if (comment.is_owner && !comment.is_hidden) {
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "an-c-action an-c-action--subtle";
-        editBtn.textContent = "Редактировать";
-        editBtn.addEventListener("click", () => openInlineEdit(mainCol, bodyWrap, comment));
-        actions.appendChild(editBtn);
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "an-c-action an-c-action--subtle an-c-action--danger";
-        delBtn.textContent = "Удалить";
-        delBtn.addEventListener("click", async () => {
-          delBtn.disabled = true;
-          try {
-            const res = await fetch(
-              `/anime/${encodeURIComponent(alias)}/comments/${comment.id}`,
-              { method: "DELETE" }
-            );
-            if (res.ok) await loadComments();
-          } finally {
-            delBtn.disabled = false;
-          }
-        });
-        actions.appendChild(delBtn);
-      }
-
-      if (isAuthenticated && isEmailVerified && !comment.is_owner && !comment.is_hidden) {
-        const reportBtn = document.createElement("button");
-        reportBtn.type = "button";
-        reportBtn.className = "an-c-action an-c-action--subtle";
-        reportBtn.textContent = "Пожаловаться";
-        reportBtn.addEventListener("click", () => {
-          window.reportForm?.open({
-            targetType: "anime_comment",
-            targetId: String(comment.id),
-            opener: reportBtn,
-          });
-        });
-        actions.appendChild(reportBtn);
       }
 
       if (actions.childElementCount > 0) {
@@ -933,17 +1027,164 @@
 
   function setSheetOpen(open) {
     const next = Boolean(open && sheetMedia.matches);
-    sheetOpen = next;
-    root.classList.toggle("is-sheet-open", next);
-    document.documentElement.classList.toggle("an-comments-sheet-open", next);
-    if (teaserBtn) teaserBtn.setAttribute("aria-expanded", next ? "true" : "false");
     if (next) {
+      sheetClosing = false;
+      sheetOpen = true;
       syncSheetOffset();
+      root.classList.add("is-sheet-open");
+      document.documentElement.classList.add("an-comments-sheet-open");
+      if (teaserBtn) teaserBtn.setAttribute("aria-expanded", "true");
       root.scrollTop = 0;
-    } else {
+      if (!reducedMotion.matches) {
+        root.style.transition = "none";
+        root.style.transform = "translateY(100%)";
+        void root.offsetHeight;
+        root.style.transition = "transform 280ms cubic-bezier(.22,.9,.24,1)";
+        root.style.transform = "translateY(0)";
+      } else {
+        root.style.transition = "";
+        root.style.transform = "";
+      }
+      return;
+    }
+
+    if (!sheetOpen || sheetClosing) {
+      root.classList.remove("is-sheet-open");
+      document.documentElement.classList.remove("an-comments-sheet-open");
       root.style.removeProperty("--an-sheet-top");
+      root.style.transition = "";
+      root.style.transform = "";
+      if (teaserBtn) teaserBtn.setAttribute("aria-expanded", "false");
+      sheetOpen = false;
+      return;
+    }
+
+    sheetClosing = true;
+    closeActiveKebabMenu();
+    const finishClose = () => {
+      sheetClosing = false;
+      sheetOpen = false;
+      root.classList.remove("is-sheet-open");
+      document.documentElement.classList.remove("an-comments-sheet-open");
+      root.style.removeProperty("--an-sheet-top");
+      root.style.transition = "";
+      root.style.transform = "";
+      if (teaserBtn) teaserBtn.setAttribute("aria-expanded", "false");
+    };
+
+    if (reducedMotion.matches || !sheetMedia.matches) {
+      finishClose();
+      return;
+    }
+    root.style.transition = "transform 220ms cubic-bezier(.4,0,1,1)";
+    root.style.transform = "translateY(100%)";
+    window.setTimeout(finishClose, 225);
+  }
+
+  // Swipe-down-to-close gesture on mobile comments sheet (header drag + top-of-list pull).
+  let sheetDrag = null;
+  let sheetBodyTouch = null;
+
+  function sheetDragStart(y) {
+    sheetDrag = {
+      y0: y,
+      dy: 0,
+      height: Math.max(240, root.offsetHeight),
+      samples: [{ t: performance.now(), y }],
+    };
+    root.style.transition = "none";
+  }
+
+  function sheetDragMove(y) {
+    if (!sheetDrag) return;
+    sheetDrag.dy = Math.max(0, y - sheetDrag.y0);
+    sheetDrag.samples.push({ t: performance.now(), y });
+    if (sheetDrag.samples.length > 8) sheetDrag.samples.shift();
+    root.style.transform = `translateY(${sheetDrag.dy}px)`;
+  }
+
+  function sheetDragEnd() {
+    const d = sheetDrag;
+    sheetDrag = null;
+    if (!d) return;
+    const now = performance.now();
+    const last = d.samples[d.samples.length - 1];
+    const first = d.samples.find((s) => now - s.t <= 100) || d.samples[0];
+    const speed = now - last.t > 80 ? 0 : (last.y - first.y) / Math.max(16, last.t - first.t);
+    const far = d.dy > Math.min(140, d.height * 0.28);
+    if (far || (speed > 0.5 && d.dy > 16)) {
+      setSheetOpen(false);
+    } else {
+      root.style.transition = reducedMotion.matches
+        ? "none"
+        : "transform 220ms cubic-bezier(.22,.9,.24,1)";
+      root.style.transform = "translateY(0)";
     }
   }
+
+  if (sheetHead) {
+    sheetHead.addEventListener("pointerdown", (event) => {
+      if (!sheetOpen || sheetClosing || event.target.closest("button, a, input")) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      sheetDragStart(event.clientY);
+      try {
+        sheetHead.setPointerCapture(event.pointerId);
+      } catch (_err) {
+        // Ignore if pointer cannot be captured.
+      }
+      const onMove = (e) => sheetDragMove(e.clientY);
+      const onUp = () => {
+        sheetHead.removeEventListener("pointermove", onMove);
+        sheetHead.removeEventListener("pointerup", onUp);
+        sheetHead.removeEventListener("pointercancel", onUp);
+        sheetDragEnd();
+      };
+      sheetHead.addEventListener("pointermove", onMove);
+      sheetHead.addEventListener("pointerup", onUp);
+      sheetHead.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  root.addEventListener(
+    "touchstart",
+    (event) => {
+      if (!sheetOpen || sheetClosing || event.touches.length > 1) {
+        sheetBodyTouch = null;
+        return;
+      }
+      sheetBodyTouch = { y0: event.touches[0].clientY, top: root.scrollTop, on: false };
+    },
+    { passive: true }
+  );
+
+  root.addEventListener(
+    "touchmove",
+    (event) => {
+      const t = sheetBodyTouch;
+      if (!t) return;
+      const y = event.touches[0].clientY;
+      const dy = y - t.y0;
+      if (!t.on) {
+        if (dy > 8 && t.top <= 0 && root.scrollTop <= 0) {
+          t.on = true;
+          sheetDragStart(y);
+        } else {
+          if (Math.abs(dy) > 8) sheetBodyTouch = null;
+          return;
+        }
+      }
+      event.preventDefault();
+      sheetDragMove(y);
+    },
+    { passive: false }
+  );
+
+  const onSheetBodyTouchEnd = () => {
+    if (sheetBodyTouch?.on) sheetDragEnd();
+    sheetBodyTouch = null;
+  };
+  root.addEventListener("touchend", onSheetBodyTouchEnd);
+  root.addEventListener("touchcancel", onSheetBodyTouchEnd);
 
   if (teaserBtn) {
     teaserBtn.addEventListener("click", () => setSheetOpen(true));

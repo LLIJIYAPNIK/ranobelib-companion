@@ -805,7 +805,8 @@
       data-viewer-initials="{{ avatar_initials(current_user) if current_user else '' }}"
       aria-labelledby="anime-comments-heading"
     >
-      <header class="an-comments__head">
+      <header class="an-comments__head" data-role="ac-sheet-head">
+        <span class="an-c-sheet-grabber" data-role="ac-sheet-grabber" aria-hidden="true"></span>
         <div class="an-comments__title-row">
           <h2 class="hm-h2" id="anime-comments-heading" data-role="ac-total-heading">Комментарии</h2>
           <button type="button" class="an-c-sheet-close" data-role="ac-sheet-close" aria-label="Закрыть комментарии">
