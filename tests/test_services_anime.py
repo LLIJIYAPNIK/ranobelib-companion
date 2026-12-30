@@ -73,25 +73,33 @@ def _patch_open_client(fake_client: object):
 # --- anime_client.py ------------------------------------------------------------------
 
 
-def test_get_anime_client_uses_sdk_default_when_base_url_unset(monkeypatch) -> None:
+def test_get_anime_client_uses_sdk_default_when_base_url_unset(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("ANILIBERTY_BASE_URL", raising=False)
+    monkeypatch.setenv("ANILIBERTY_CACHE_DIR", str(tmp_path / "acache"))
+    monkeypatch.setenv("ANILIBERTY_CACHE_TTL_SECONDS", "900")
     get_settings.cache_clear()
 
     with patch("app.services.anime_client.AniLiberty") as mock_cls:
         get_anime_client()
 
-    mock_cls.assert_called_once_with()
+    mock_cls.assert_called_once_with(cache_dir=tmp_path / "acache", cache_ttl=900.0)
     get_settings.cache_clear()
 
 
-def test_get_anime_client_passes_configured_base_url(monkeypatch) -> None:
+def test_get_anime_client_passes_configured_base_url(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("ANILIBERTY_BASE_URL", "https://anilibria.top/api/v1")
+    monkeypatch.setenv("ANILIBERTY_CACHE_DIR", str(tmp_path / "acache"))
+    monkeypatch.setenv("ANILIBERTY_CACHE_TTL_SECONDS", "1800")
     get_settings.cache_clear()
 
     with patch("app.services.anime_client.AniLiberty") as mock_cls:
         get_anime_client()
 
-    mock_cls.assert_called_once_with(base_url="https://anilibria.top/api/v1")
+    mock_cls.assert_called_once_with(
+        base_url="https://anilibria.top/api/v1",
+        cache_dir=tmp_path / "acache",
+        cache_ttl=1800.0,
+    )
     get_settings.cache_clear()
 
 
