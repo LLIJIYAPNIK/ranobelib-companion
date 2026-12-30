@@ -87,7 +87,7 @@
   {% if proxy_slots %}
   {% call(row, column) kit.table("sys-proxy-pool", proxy_columns, proxy_slots, caption="Пул прокси libsocial") %}{{ kit.cell(row[column.key]) }}{% endcall %}
   {% else %}
-  {{ kit.empty_state("Пул прокси не настроен", "Запросы к ranobelib.me и mangalib.me идут напрямую с IP сервера. Чтобы ускорить скачивание, задайте LIBSOCIAL_PROXIES или LIBSOCIAL_PROXIES_FILE.", icon_name="server") }}
+  {{ kit.empty_state("Пул прокси не настроен", "Запросы к источникам ранобэ и манги идут напрямую с IP сервера. Чтобы ускорить скачивание, задайте LIBSOCIAL_PROXIES или LIBSOCIAL_PROXIES_FILE.", icon_name="server") }}
   {% endif %}
   {% endcall %}
 
