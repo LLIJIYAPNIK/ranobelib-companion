@@ -88,7 +88,7 @@
       tapPan: false,
       spotlight: true,
       spotlightDim: 38,
-      overviewFirst: false,
+      overviewFirst: true,
       minimap: true,
       brightness: 100,
       warm: false,
@@ -129,7 +129,7 @@
         tapPan: Boolean(saved.tapPan),
         spotlight: saved.spotlight === undefined ? true : Boolean(saved.spotlight),
         spotlightDim,
-        overviewFirst: Boolean(saved.overviewFirst),
+        overviewFirst: saved.overviewFirst === undefined ? true : Boolean(saved.overviewFirst),
         minimap: saved.minimap === undefined ? true : Boolean(saved.minimap),
         brightness,
         warm: Boolean(saved.warm),
@@ -175,11 +175,23 @@
   let panStep = 0;
   let hudVisible = true;
   let popoverOpen = false;
+  let autoZoomTimer = null;
+  let pageGhostTimer = null;
 
-  // Manual zoom / pan (paged/double when Tap-Pan is off)
+  // User zoom / pan (works both in normal paged mode and on top of Guided View frames)
   let zoomScale = 1;
   let panX = 0;
   let panY = 0;
+
+  const AUTO_OVERVIEW_MIN_PANELS = 3;
+  const AUTO_OVERVIEW_DELAY_MS = 420;
+
+  function cancelAutoOverview() {
+    if (autoZoomTimer !== null) {
+      window.clearTimeout(autoZoomTimer);
+      autoZoomTimer = null;
+    }
+  }
 
   // Seamless webtoon chapters
   const loadedChapters = new Set([`${activeChapter.volume}:${activeChapter.number}`]);
@@ -510,6 +522,38 @@
   }
 
   // --- Progress & event broadcasting (for PR 385) -------------------------------------
+  function currentPanelMeta() {
+    const sheet = sheets[currentSheetIdx];
+    if (!isAiGuidedActive(sheet)) {
+      return { panelIndex: null, panelCount: 0, panelBbox: null, pageUrl: sheet?.[0]?.url || "" };
+    }
+    const page = sheet[0];
+    const panels = Array.isArray(page?.panels) ? page.panels : [];
+    const idx = panStep >= 0 && panStep < panels.length ? panStep : null;
+    return {
+      panelIndex: idx,
+      panelCount: panels.length,
+      panelBbox: idx !== null ? panels[idx] : null,
+      pageUrl: page?.url || "",
+    };
+  }
+
+  function dispatchPanelChange() {
+    const meta = currentPanelMeta();
+    root.dispatchEvent(
+      new CustomEvent("mg:panelchange", {
+        detail: {
+          slugUrl: activeChapter.slugUrl,
+          volume: activeChapter.volume,
+          number: activeChapter.number,
+          page: currentPageNum,
+          totalPages: activeChapter.pages.length,
+          ...meta,
+        },
+      })
+    );
+  }
+
   function updateCounterUi(pageNum, total) {
     const safeTotal = Math.max(1, total);
     const clamped = Math.max(1, Math.min(safeTotal, pageNum));
@@ -524,6 +568,7 @@
     if (mobileSubEl) {
       mobileSubEl.textContent = `Стр. ${clamped} из ${safeTotal}`;
     }
+    const meta = currentPanelMeta();
     root.dispatchEvent(
       new CustomEvent("mg:pagechange", {
         detail: {
@@ -532,6 +577,7 @@
           number: activeChapter.number,
           page: clamped,
           totalPages: safeTotal,
+          ...meta,
         },
       })
     );
@@ -700,6 +746,33 @@
     });
   }
 
+  // Expand panel framing with a safety bleed and protect against tiny mis-detected boxes
+  // so protruding speech bubbles and edge lettering are never clipped off.
+  function computeSafePanelRect(rawPanel) {
+    const [rx, ry, rw, rh] = rawPanel;
+    const cx = rx + rw * 0.5;
+    const cy = ry + rh * 0.5;
+
+    // Guard against tiny false-positive boxes (SFX, corner captions, mis-split bubbles)
+    let effW = rw;
+    let effH = rh;
+    if (rw < 0.24 && rh < 0.18) {
+      effW = Math.max(rw, 0.42);
+      effH = Math.max(rh, 0.28);
+    } else if (rw < 0.2 || rh < 0.14) {
+      effW = Math.max(rw, 0.34);
+      effH = Math.max(rh, 0.22);
+    }
+
+    const padX = Math.max(0.028, effW * 0.075);
+    const padY = Math.max(0.024, effH * 0.075);
+    const x0 = Math.max(0, cx - effW * 0.5 - padX);
+    const y0 = Math.max(0, cy - effH * 0.5 - padY);
+    const x1 = Math.min(1, cx + effW * 0.5 + padX);
+    const y1 = Math.min(1, cy + effH * 0.5 + padY);
+    return [x0, y0, Math.max(0.05, x1 - x0), Math.max(0.05, y1 - y0)];
+  }
+
   function applyFrameTransform({ instant = false } = {}) {
     if (!frameEl) return;
     const mode = effectiveMode();
@@ -721,6 +794,7 @@
         frameEl.style.width = "";
         frameEl.style.height = "";
         frameEl.style.transform = "";
+        dispatchPanelChange();
         return;
       }
       frameEl.classList.remove("is-guided-pending");
@@ -744,17 +818,20 @@
       const panels = page.panels;
       const isOverview = panStep < 0 || !panels.length;
       let rx = 0, ry = 0, rw = 1, rh = 1;
+      let fx = 0, fy = 0, fw = 1, fh = 1;
       if (!isOverview) {
-        [rx, ry, rw, rh] = panels[Math.min(panStep, panels.length - 1)];
+        const raw = panels[Math.min(panStep, panels.length - 1)];
+        [rx, ry, rw, rh] = raw;
+        [fx, fy, fw, fh] = computeSafePanelRect(raw);
       }
 
-      const boxW = Math.max(1, rw * iw);
-      const boxH = Math.max(1, rh * ih);
-      const cx = (rx + rw * 0.5) * iw;
-      const cy = (ry + rh * 0.5) * ih;
-      let scale;
-      let tx;
-      let ty;
+      const boxW = Math.max(1, fw * iw);
+      const boxH = Math.max(1, fh * ih);
+      const cx = (fx + fw * 0.5) * iw;
+      const cy = (fy + fh * 0.5) * ih;
+      let baseScale;
+      let baseTx;
+      let baseTy;
 
       if (isDesktop) {
         const topSafe = 68;
@@ -762,39 +839,64 @@
         const availW = Math.max(120, vw);
         const availH = Math.max(120, vh - topSafe - bottomSafe);
         if (isOverview) {
-          scale = Math.min((availW * 0.96) / iw, (availH * 0.96) / ih, 1.5);
+          baseScale = Math.min((availW * 0.96) / iw, (availH * 0.96) / ih, 1.5);
         } else {
-          // Smart desktop zoom cap (~1.48x native pixels) keeps scans crisp with dimmed page context.
-          const targetW = Math.min(availW * 0.84, 960);
-          const targetH = Math.min(availH * 0.92, 740);
-          scale = Math.min(targetW / boxW, targetH / boxH, 1.48);
+          const targetW = Math.min(availW * 0.86, 980);
+          const targetH = Math.min(availH * 0.92, 760);
+          baseScale = Math.min(targetW / boxW, targetH / boxH, 1.48);
         }
         const centerY = topSafe + availH * 0.5;
-        tx = vw * 0.5 - cx * scale;
-        ty = centerY - cy * scale;
+        baseTx = vw * 0.5 - cx * baseScale;
+        baseTy = centerY - cy * baseScale;
       } else {
-        // Mobile / tablet: own 100% of the viewport without dead HUD padding, and edge-clamp
-        // the camera to the scaled page so tall/full-height panels fill the phone screen
-        // cleanly with real neighboring artwork instead of empty black sidebars.
+        // Mobile / tablet: fill 100% of viewport with edge clamping, safe panel bleed,
+        // and a comfortable zoom ceiling relative to fit-width so speech bubbles never clip.
         const availW = Math.max(120, vw);
         const availH = Math.max(120, vh);
+        const fitWidthScale = availW / iw;
+        const fitPageScale = Math.min(availW / iw, availH / ih);
         if (isOverview) {
-          scale = Math.min(availW / iw, availH / ih, 2.0);
+          baseScale = Math.min(fitPageScale, 2.0);
         } else {
-          scale = Math.min(availW / boxW, availH / boxH, 3.0);
+          const maxPanelScale = Math.min(2.35, Math.max(fitWidthScale * 1.95, fitPageScale * 2.15));
+          baseScale = Math.min((availW * 0.98) / boxW, (availH * 0.96) / boxH, maxPanelScale);
+          // Never zoom out smaller than the full page itself.
+          baseScale = Math.max(baseScale, fitPageScale);
         }
-        const scaledW = iw * scale;
-        const scaledH = ih * scale;
-        tx =
+        const scaledW = iw * baseScale;
+        const scaledH = ih * baseScale;
+        baseTx =
           scaledW > availW
-            ? Math.min(0, Math.max(availW - scaledW, availW * 0.5 - cx * scale))
+            ? Math.min(0, Math.max(availW - scaledW, availW * 0.5 - cx * baseScale))
             : (availW - scaledW) * 0.5;
-        ty =
+        baseTy =
           scaledH > availH
-            ? Math.min(0, Math.max(availH - scaledH, availH * 0.5 - cy * scale))
+            ? Math.min(0, Math.max(availH - scaledH, availH * 0.5 - cy * baseScale))
             : (availH - scaledH) * 0.5;
       }
-      frameEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+
+      // Apply optional user zoom/pan layer on top of the current frame.
+      let finalScale = baseScale;
+      let finalTx = baseTx;
+      let finalTy = baseTy;
+      if (zoomScale > 1.01) {
+        finalScale = baseScale * zoomScale;
+        finalTx = vw * 0.5 + (baseTx - vw * 0.5) * zoomScale + panX;
+        finalTy = vh * 0.5 + (baseTy - vh * 0.5) * zoomScale + panY;
+        const scaledW = iw * finalScale;
+        const scaledH = ih * finalScale;
+        const minTx = Math.min(0, vw - scaledW);
+        const maxTx = scaledW > vw ? 0 : (vw - scaledW) * 0.5;
+        const minTy = Math.min(0, vh - scaledH);
+        const maxTy = scaledH > vh ? 0 : (vh - scaledH) * 0.5;
+        if (scaledW > vw) finalTx = Math.min(maxTx, Math.max(minTx, finalTx));
+        if (scaledH > vh) finalTy = Math.min(maxTy, Math.max(minTy, finalTy));
+      } else {
+        zoomScale = 1;
+        panX = 0;
+        panY = 0;
+      }
+      frameEl.style.transform = `translate3d(${finalTx}px, ${finalTy}px, 0) scale(${finalScale})`;
 
       const svg = ensureSpotlightOverlay(slot);
       const hole = svg.querySelector('[data-role="mg-spot-hole"]');
@@ -805,10 +907,16 @@
       } else {
         if (shade) shade.style.opacity = String(dimAlpha);
         if (hole) {
-          hole.setAttribute("x", (rx * 1000).toFixed(1));
-          hole.setAttribute("y", (ry * 1000).toFixed(1));
-          hole.setAttribute("width", (rw * 1000).toFixed(1));
-          hole.setAttribute("height", (rh * 1000).toFixed(1));
+          // Slightly generous spotlight cutout so protruding speech bubbles stay bright.
+          const bleed = 0.014;
+          const hx0 = Math.max(0, rx - bleed);
+          const hy0 = Math.max(0, ry - bleed);
+          const hx1 = Math.min(1, rx + rw + bleed);
+          const hy1 = Math.min(1, ry + rh + bleed);
+          hole.setAttribute("x", (hx0 * 1000).toFixed(1));
+          hole.setAttribute("y", (hy0 * 1000).toFixed(1));
+          hole.setAttribute("width", ((hx1 - hx0) * 1000).toFixed(1));
+          hole.setAttribute("height", ((hy1 - hy0) * 1000).toFixed(1));
         }
       }
 
@@ -824,6 +932,7 @@
           : `${panStep + 1} / ${panels.length}`;
         zonePillEl.hidden = false;
       }
+      dispatchPanelChange();
       return;
     }
 
@@ -899,15 +1008,55 @@
     return idx >= 0 ? idx : 0;
   }
 
-  function renderCurrentSheet({ step = 0 } = {}) {
+  function spawnPageTurnGhost(dir) {
+    if (!viewportEl || !frameEl || !dir) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const prevImg = frameEl.querySelector(".mg-page-img");
+    if (!prevImg || !prevImg.complete || !prevImg.naturalWidth) return;
+
+    viewportEl.querySelectorAll(".mg-page-ghost").forEach((el) => el.remove());
+    if (pageGhostTimer !== null) {
+      window.clearTimeout(pageGhostTimer);
+      pageGhostTimer = null;
+    }
+
+    const ghost = document.createElement("div");
+    ghost.className = "mg-page-ghost";
+    const clone = frameEl.cloneNode(true);
+    clone.removeAttribute("data-role");
+    clone.classList.add("no-anim");
+    ghost.appendChild(clone);
+    viewportEl.appendChild(ghost);
+
+    // Reading-direction slide: forward slides left in LTR and right in RTL.
+    const visualSign = prefs.direction === "rtl" ? dir : -dir;
+    void ghost.offsetWidth;
+    ghost.style.transform = `translate3d(${visualSign * 32}px, 0, 0) scale(0.985)`;
+    ghost.style.opacity = "0";
+
+    pageGhostTimer = window.setTimeout(() => {
+      pageGhostTimer = null;
+      ghost.remove();
+    }, 260);
+  }
+
+  function renderCurrentSheet({ step = 0, dir = 0 } = {}) {
     if (!frameEl || !sheets.length) return;
+    cancelAutoOverview();
     currentSheetIdx = Math.max(0, Math.min(sheets.length - 1, currentSheetIdx));
     const sheet = sheets[currentSheetIdx];
     const aiGuided = isAiGuidedActive(sheet);
+    let shouldAutoZoomToFirst = false;
+
     if (aiGuided) {
       const panelCount = sheet[0].panels.length;
       if (step === "auto") {
-        panStep = prefs.overviewFirst ? -1 : 0;
+        if (prefs.overviewFirst && panelCount >= AUTO_OVERVIEW_MIN_PANELS) {
+          panStep = -1;
+          shouldAutoZoomToFirst = true;
+        } else {
+          panStep = 0;
+        }
       } else if (step < 0) {
         panStep = Math.max(0, panelCount - 1);
       } else {
@@ -915,11 +1064,18 @@
       }
     } else {
       const zones = tapPanZonesFor(sheet);
-      panStep = step < 0 ? zones.length - 1 : Math.min(typeof step === "number" ? step : 0, zones.length - 1);
+      panStep =
+        step < 0
+          ? zones.length - 1
+          : Math.min(typeof step === "number" ? step : 0, zones.length - 1);
     }
     zoomScale = 1;
     panX = 0;
     panY = 0;
+
+    if (dir !== 0) {
+      spawnPageTurnGhost(dir);
+    }
 
     cancelPendingPreloadTimer();
     runSlotCleanups(activeSheetCleanups);
@@ -928,30 +1084,52 @@
     frameEl.classList.toggle("is-spread", sheet.length === 1 && Boolean(sheet[0].is_spread));
     frameEl.classList.toggle("is-rtl", prefs.direction === "rtl");
 
-    if (aiGuided) {
+    const scheduleAutoOverviewZoom = () => {
+      if (!shouldAutoZoomToFirst) return;
+      cancelAutoOverview();
+      const targetSheet = currentSheetIdx;
+      autoZoomTimer = window.setTimeout(() => {
+        autoZoomTimer = null;
+        if (currentSheetIdx !== targetSheet || panStep !== -1 || !isAiGuidedActive()) return;
+        panStep = 0;
+        applyFrameTransform();
+      }, AUTO_OVERVIEW_DELAY_MS);
+    };
+
+    if (aiGuided || dir !== 0) {
       frameEl.classList.add("is-fading");
-      rebuildMinimapForPage(sheet[0]);
     } else {
       frameEl.classList.remove("is-fading", "is-guided-pending");
+    }
+    if (aiGuided) {
+      rebuildMinimapForPage(sheet[0]);
     }
 
     sheet.forEach((page) => {
       const slot = buildPageSlot(page, {
         eager: true,
-        onLoad: aiGuided
-          ? () => {
-              applyFrameTransform({ instant: true });
-              window.requestAnimationFrame(() => frameEl.classList.remove("is-fading"));
-            }
-          : null,
+        onLoad: () => {
+          if (aiGuided) {
+            applyFrameTransform({ instant: true });
+            window.requestAnimationFrame(() => {
+              frameEl.classList.remove("is-fading");
+              scheduleAutoOverviewZoom();
+            });
+          } else {
+            window.requestAnimationFrame(() => frameEl.classList.remove("is-fading"));
+          }
+        },
         onError: aiGuided
           ? () => {
+              cancelAutoOverview();
               frameEl.classList.remove("is-guided-ai", "is-guided-pending", "is-fading");
               frameEl.style.width = "";
               frameEl.style.height = "";
               frameEl.style.transform = "";
             }
-          : null,
+          : () => {
+              frameEl.classList.remove("is-fading");
+            },
       });
       if (typeof slot._mgCleanup === "function") {
         activeSheetCleanups.push(slot._mgCleanup);
@@ -960,12 +1138,13 @@
     });
 
     if (endCardEl) endCardEl.hidden = true;
-    applyFrameTransform({ instant: aiGuided });
-    if (aiGuided) {
-      const img = frameEl.querySelector(".mg-page-img");
-      if (img && img.complete && img.naturalWidth) {
+    applyFrameTransform({ instant: aiGuided || dir !== 0 });
+    const img = frameEl.querySelector(".mg-page-img");
+    if (img && img.complete && img.naturalWidth) {
+      window.requestAnimationFrame(() => {
         frameEl.classList.remove("is-fading", "is-guided-pending");
-      }
+        scheduleAutoOverviewZoom();
+      });
     }
 
     const firstPage = sheet[0];
@@ -984,6 +1163,13 @@
 
   function stepForward() {
     if (effectiveMode() === "webtoon") return;
+    cancelAutoOverview();
+    // Next navigation action while zoomed resets zoom to standard and moves to next frame.
+    if (zoomScale > 1.01) {
+      zoomScale = 1;
+      panX = 0;
+      panY = 0;
+    }
     const sheet = sheets[currentSheetIdx];
     if (isAiGuidedActive(sheet)) {
       const panels = sheet[0].panels;
@@ -994,7 +1180,7 @@
       }
       if (currentSheetIdx < sheets.length - 1) {
         currentSheetIdx += 1;
-        renderCurrentSheet({ step: "auto" });
+        renderCurrentSheet({ step: "auto", dir: 1 });
         return;
       }
     } else if (prefs.tapPan && sheet) {
@@ -1007,7 +1193,7 @@
     }
     if (currentSheetIdx < sheets.length - 1) {
       currentSheetIdx += 1;
-      renderCurrentSheet({ step: 0 });
+      renderCurrentSheet({ step: 0, dir: 1 });
     } else if (endCardEl) {
       // Show end-of-chapter card cleanly without accidental redirect on a stray tap
       setHudVisible(true);
@@ -1018,6 +1204,12 @@
 
   function stepBackward() {
     if (effectiveMode() === "webtoon") return;
+    cancelAutoOverview();
+    if (zoomScale > 1.01) {
+      zoomScale = 1;
+      panX = 0;
+      panY = 0;
+    }
     if (endCardEl && !endCardEl.hidden) {
       endCardEl.hidden = true;
       return;
@@ -1029,14 +1221,9 @@
         applyFrameTransform();
         return;
       }
-      if (panStep === 0 && prefs.overviewFirst) {
-        panStep = -1;
-        applyFrameTransform();
-        return;
-      }
       if (currentSheetIdx > 0) {
         currentSheetIdx -= 1;
-        renderCurrentSheet({ step: -1 });
+        renderCurrentSheet({ step: -1, dir: -1 });
         return;
       }
     } else if (prefs.tapPan && sheet && panStep > 0) {
@@ -1046,7 +1233,7 @@
     }
     if (currentSheetIdx > 0) {
       currentSheetIdx -= 1;
-      renderCurrentSheet({ step: prefs.tapPan ? -1 : 0 });
+      renderCurrentSheet({ step: prefs.tapPan ? -1 : 0, dir: -1 });
     } else if (root.dataset.prevUrl) {
       showToast("Это первая страница главы");
     }
@@ -1437,9 +1624,25 @@
     });
   });
 
-  function goToPage(pageNum) {
+  function goToPage(pageNum, { panelIndex = null } = {}) {
     const safe = Math.max(1, Math.min(activeChapter.pages.length || 1, Number(pageNum) || 1));
     currentPageNum = safe;
+    if (panelIndex !== null && Number.isInteger(panelIndex) && panelIndex >= 0 && hasAiPanelsChapter) {
+      if (effectiveMode() === "webtoon" || !prefs.tapPan) {
+        prefs.mode = "paged";
+        prefs.tapPan = true;
+        savePrefs();
+        root.dataset.activeMode = "paged";
+        applyVisualFilters();
+        syncSettingsUi();
+        if (webtoonEl) webtoonEl.hidden = true;
+        if (pagedEl) pagedEl.hidden = false;
+        sheets = buildSheets(activeChapter.pages, "paged");
+      }
+      currentSheetIdx = sheetIndexForPage(safe);
+      renderCurrentSheet({ step: panelIndex });
+      return;
+    }
     if (effectiveMode() === "webtoon") {
       const target = webtoonEl?.querySelector(`[data-page-number="${safe}"]`);
       if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1473,6 +1676,7 @@
     let pinchStartDist = 0;
     let pinchStartScale = 1;
     let isDraggingPan = false;
+    let panDidMove = false;
     let dragOriginX = 0;
     let dragOriginY = 0;
     let lastSwipeTs = 0;
@@ -1483,6 +1687,7 @@
 
     viewportEl.addEventListener("touchstart", (event) => {
       if (event.touches.length === 2) {
+        cancelAutoOverview();
         window.clearTimeout(centerTapTimer);
         pinchStartDist = dist(event.touches[0], event.touches[1]);
         pinchStartScale = zoomScale;
@@ -1493,6 +1698,7 @@
         touchStartX = t.clientX;
         touchStartY = t.clientY;
         touchStartTime = Date.now();
+        panDidMove = false;
         if (zoomScale > 1.01) {
           isDraggingPan = true;
           dragOriginX = t.clientX - panX;
@@ -1507,18 +1713,22 @@
         const scale = (dist(event.touches[0], event.touches[1]) / pinchStartDist) * pinchStartScale;
         zoomScale = Math.max(1, Math.min(3.2, scale));
         if (zoomScale <= 1.02) {
+          zoomScale = 1;
           panX = 0;
           panY = 0;
         }
-        applyFrameTransform();
+        applyFrameTransform({ instant: true });
         return;
       }
       if (event.touches.length === 1 && isDraggingPan && zoomScale > 1.01) {
-        event.preventDefault();
         const t = event.touches[0];
-        panX = t.clientX - dragOriginX;
-        panY = t.clientY - dragOriginY;
-        applyFrameTransform();
+        if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 6) {
+          panDidMove = true;
+          event.preventDefault();
+          panX = t.clientX - dragOriginX;
+          panY = t.clientY - dragOriginY;
+          applyFrameTransform({ instant: true });
+        }
       }
     }, { passive: false });
 
@@ -1526,7 +1736,9 @@
       if (event.touches.length < 2) pinchStartDist = 0;
       if (isDraggingPan) {
         isDraggingPan = false;
-        lastSwipeTs = Date.now();
+        if (panDidMove) {
+          lastSwipeTs = Date.now();
+        }
         return;
       }
       if (event.changedTouches.length !== 1 || zoomScale > 1.01) return;
@@ -1542,6 +1754,25 @@
       }
     }, { passive: true });
 
+    // Desktop Ctrl+Wheel zoom on frames & paged view
+    viewportEl.addEventListener(
+      "wheel",
+      (event) => {
+        if (!event.ctrlKey) return;
+        event.preventDefault();
+        cancelAutoOverview();
+        const delta = event.deltaY < 0 ? 0.2 : -0.2;
+        zoomScale = Math.max(1, Math.min(3.2, Math.round((zoomScale + delta) * 100) / 100));
+        if (zoomScale <= 1.02) {
+          zoomScale = 1;
+          panX = 0;
+          panY = 0;
+        }
+        applyFrameTransform({ instant: true });
+      },
+      { passive: false }
+    );
+
     viewportEl.addEventListener("click", (event) => {
       if (event.target.closest("button, a")) return;
       if (Date.now() - lastSwipeTs < 380) return;
@@ -1549,22 +1780,12 @@
         closePopover();
         return;
       }
-      if (zoomScale > 1.05) {
-        // Double-tap resets manual zoom anywhere.
-        const now = Date.now();
-        if (now - lastCenterTapTs < 300) {
-          lastCenterTapTs = 0;
-          resetManualZoom();
-        } else {
-          lastCenterTapTs = now;
-        }
-        return;
-      }
 
       const rect = viewportEl.getBoundingClientRect();
       const relX = (event.clientX - rect.left) / (rect.width || 1);
 
-      // Left (< 28%) and Right (> 72%) zones step IMMEDIATELY (0ms lag, supports rapid taps).
+      // Left (< 28%) and Right (> 72%) zones ALWAYS step immediately — even when the user
+      // zoomed into a frame, resetting zoom back to standard as we advance to the next frame.
       if (relX < 0.28 || relX > 0.72) {
         window.clearTimeout(centerTapTimer);
         lastCenterTapTs = 0;
@@ -1575,23 +1796,26 @@
         return;
       }
 
-      // Center zone (28%..72%): double-tap toggles full-page overview / manual zoom; single tap toggles HUD.
+      // Center zone (28%..72%): double-tap zooms into frame / resets zoom; single tap toggles HUD.
       const now = Date.now();
       if (now - lastCenterTapTs < 280) {
         window.clearTimeout(centerTapTimer);
         lastCenterTapTs = 0;
-        if (isAiGuidedActive()) {
-          panStep = panStep < 0 ? 0 : -1;
+        cancelAutoOverview();
+        if (zoomScale > 1.05) {
+          resetManualZoom();
+          return;
+        }
+        if (isAiGuidedActive() && panStep < 0) {
+          panStep = 0;
           applyFrameTransform();
           return;
         }
-        if (!prefs.tapPan) {
-          zoomScale = 2.1;
-          panX = (rect.left + rect.width / 2 - event.clientX) * 0.7;
-          panY = (rect.top + rect.height / 2 - event.clientY) * 0.7;
-          applyFrameTransform();
-          return;
-        }
+        zoomScale = isAiGuidedActive() ? 1.8 : 2.1;
+        panX = (rect.left + rect.width / 2 - event.clientX) * 0.65;
+        panY = (rect.top + rect.height / 2 - event.clientY) * 0.65;
+        applyFrameTransform();
+        return;
       }
       lastCenterTapTs = now;
       window.clearTimeout(centerTapTimer);
@@ -1910,17 +2134,25 @@
     }
   });
 
-  // Expose minimal API for PR 385 watch/reading progress sync
+  // Expose minimal API for watch/reading progress sync & frame-level comment jumps
   root._mangaReader = {
     goToPage,
+    jumpToPanel(pageNum, panelIndex) {
+      goToPage(pageNum, { panelIndex });
+    },
     getState() {
+      const meta = currentPanelMeta();
       return {
         slugUrl: activeChapter.slugUrl,
         volume: activeChapter.volume,
         number: activeChapter.number,
         page: currentPageNum,
         totalPages: activeChapter.pages.length,
+        ...meta,
       };
+    },
+    getPageInfo(pageNum) {
+      return activeChapter.pages.find((p) => p.number === Number(pageNum)) || null;
     },
   };
 
