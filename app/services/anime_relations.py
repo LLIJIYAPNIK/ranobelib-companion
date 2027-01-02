@@ -244,7 +244,7 @@ async def _search_ranobe(queries: list[str]) -> list[RanobeTitle]:
         try:
             async with get_catalog() as catalog:
                 page = await asyncio.wait_for(
-                    catalog.list_titles(page=1, per_page=8, query=query, sort="views"),
+                    catalog.list_titles(page=1, per_page=10, query=query, sort="views"),
                     timeout=_SEARCH_TIMEOUT_S,
                 )
             if page.items:
