@@ -27,6 +27,7 @@ from app.db.downloads import (
 )
 from app.db.library import list_entries
 from app.db.users import User
+from app.jobs.download import job_retry_in_seconds
 from app.jobs.eta import estimate_remaining_seconds
 from app.jobs.manga_export import (
     MangaExportJob,
@@ -34,6 +35,7 @@ from app.jobs.manga_export import (
     get_manga_queue_position,
     list_active_manga_jobs_for_user,
     list_ready_manga_jobs_for_user,
+    manga_job_retry_in_seconds,
     ready_manga_file_url,
 )
 from app.jobs.models import DownloadJob
@@ -49,6 +51,7 @@ from app.services.manga import get_manga_info
 from app.services.titles import TitleSummary, title_summaries
 from app.templating import templates
 from app.timezones import local_today, user_timezone
+from app.translations import summarize_ambiguous_chapters
 
 # «Скачать тайтл»: how many titles from the library are offered for a one-click pick.
 QUICK_PICKS = 6
@@ -128,6 +131,7 @@ async def show_downloads(
     active_job_kinds: dict[str, str] = {}
     active_job_links: dict[str, str] = {}
     active_job_cancel_urls: dict[str, str] = {}
+    active_job_retry_urls: dict[str, str] = {}
     history: list[DownloadHistoryEntry] = []
     ready_files: dict[int, str] = {}
     titles: dict[str, TitleSummary] = {}
@@ -142,12 +146,14 @@ async def show_downloads(
             active_job_kinds[job.id] = "ranobe"
             active_job_links[job.id] = f"/titles/{job.slug_url}/download/{job.id}"
             active_job_cancel_urls[job.id] = f"/titles/{job.slug_url}/download/{job.id}/cancel"
+            active_job_retry_urls[job.id] = f"/titles/{job.slug_url}/download/{job.id}/retry"
         for mjob in manga_active:
             slug_q = quote(mjob.slug_url, safe="")
             active_jobs.append(mjob)
             active_job_kinds[mjob.id] = "manga"
             active_job_links[mjob.id] = f"/manga/{slug_q}"
             active_job_cancel_urls[mjob.id] = f"/manga/{slug_q}/download/{mjob.id}/cancel"
+            active_job_retry_urls[mjob.id] = f"/manga/{slug_q}/download/{mjob.id}/retry"
         async with connection() as conn:
             history = await list_download_history(conn, user.id)
             # «Скачать тайтл» offers the library's latest reads for a one-click pick.
@@ -188,6 +194,7 @@ async def show_downloads(
             "active_job_kinds": active_job_kinds,
             "active_job_links": active_job_links,
             "active_job_cancel_urls": active_job_cancel_urls,
+            "active_job_retry_urls": active_job_retry_urls,
             "history": history,
             "history_groups": _group_history(history, tz),
             "history_summary": _summarize_history(history),
@@ -195,11 +202,17 @@ async def show_downloads(
             "ready_files": ready_files,
             "history_titles": titles,
             "manga_titles": manga_titles,
-            # A job waiting for a translation is answered right in its card.
+            # A job waiting for a translation is answered right in its card (by branch_id
+            # when at least one team covers every ambiguous chapter, else translation_index).
             "translation_variants": {
                 job.id: _translation_variants(job)
                 for job in active_jobs
-                if isinstance(job, DownloadJob) and job.status == "needs_translation"
+                if job.status == "needs_translation"
+            },
+            "translation_summaries": {
+                job.id: summarize_ambiguous_chapters(job.ambiguous_chapters)
+                for job in active_jobs
+                if job.status == "needs_translation"
             },
             "quick_picks": [slug for slug in picks if slug in titles],
             "export_formats": available_export_formats(),
@@ -329,7 +342,7 @@ def _summarize_history(entries: list[DownloadHistoryEntry]) -> DownloadHistorySu
 
 
 def _job_summary(job: DownloadJob) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "job_id": job.id,
         "slug_url": job.slug_url,
         "fmt": job.fmt,
@@ -338,6 +351,11 @@ def _job_summary(job: DownloadJob) -> dict[str, Any]:
         "total": job.total,
         "eta_seconds": estimate_remaining_seconds(job),
     }
+    retry_in = job_retry_in_seconds(job)
+    if retry_in is not None:
+        payload["retry_in_seconds"] = retry_in
+        payload["pause_reason"] = job.pause_reason
+    return payload
 
 
 def _ready_job_summary(job: DownloadJob) -> dict[str, Any]:
@@ -350,7 +368,7 @@ def _ready_job_summary(job: DownloadJob) -> dict[str, Any]:
 
 
 def _manga_job_summary(job: MangaExportJob) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "job_id": job.id,
         "slug_url": job.slug_url,
         "fmt": job.fmt,
@@ -361,6 +379,11 @@ def _manga_job_summary(job: MangaExportJob) -> dict[str, Any]:
         "queue_position": get_manga_queue_position(job.id),
         "eta_seconds": estimate_manga_eta_seconds(job),
     }
+    retry_in = manga_job_retry_in_seconds(job)
+    if retry_in is not None:
+        payload["retry_in_seconds"] = retry_in
+        payload["pause_reason"] = job.pause_reason
+    return payload
 
 
 def _ready_manga_job_summary(job: MangaExportJob) -> dict[str, Any]:

@@ -5,14 +5,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 import psycopg
-from mangalib import MangaLibError
+from libsocial.exceptions import AmbiguousChapter
+from mangalib import (
+    AccessBlockedError,
+    DownloadTitleInterruptedError,
+    MangaLibError,
+    MultipleTitleTranslationsError,
+    PageDownloadError,
+    RateLimitError,
+)
 from psycopg_pool import PoolTimeout
 
 from app.config import get_settings
@@ -29,6 +39,17 @@ logger = logging.getLogger(__name__)
 _TICK_HISTORY_SIZE = 10
 """How many recent on_chapter() ticks ETA estimation looks at within the current phase."""
 
+_RATE_LIMIT_RETRIES = 6
+_RATE_LIMIT_FALLBACK_BACKOFF = 30.0
+_BLOCKED_COOLDOWN_RETRIES = 6
+_BLOCKED_FALLBACK_BACKOFF = 30.0
+_MAX_BLOCKED_WAIT_SECONDS = 610.0
+_COOLDOWN_BUFFER_SECONDS = 2.0
+_PAGE_DOWNLOAD_RETRIES = 2
+_PAGE_DOWNLOAD_BACKOFF = 25.0
+_API_HOST = "api.cdnlibs.org"
+_ACTIVE_STATUSES = ("queued", "downloading", "exporting", "needs_translation")
+
 
 class MangaExportQueueFullError(RuntimeError):
     """Raised when the whole-title manga export waiting queue is at capacity."""
@@ -39,11 +60,14 @@ class MangaExportJob:
     id: str
     slug_url: str
     fmt: str
+    branch_id: int | None = None
     translation_index: int | None = None
-    status: str = "queued"  # queued | downloading | exporting | done | error | cancelled
+    # queued | downloading | exporting | needs_translation | done | error | cancelled
+    status: str = "queued"
     completed: int = 0
     total: int = 0
     error: str | None = None
+    ambiguous_chapters: list[AmbiguousChapter] = field(default_factory=list)
     result_path: Path | None = None
     cached: bool = False
     delete_after_serve: bool = True
@@ -54,6 +78,24 @@ class MangaExportJob:
     created_at: float = field(default_factory=time.monotonic)
     user_ids: set[int] = field(default_factory=set)
     delivered_user_ids: set[int] = field(default_factory=set)
+    pause_reason: Literal["rate_limit", "blocked", "page_error"] | None = None
+    retry_after_at: float | None = None
+
+
+def manga_job_retry_in_seconds(job: MangaExportJob, *, now: float | None = None) -> int | None:
+    """Remaining pause seconds while waiting out rate-limit/WAF/image cooldown, or None."""
+    if job.retry_after_at is None:
+        return None
+    current = time.monotonic() if now is None else now
+    remaining = job.retry_after_at - current
+    if remaining <= 0:
+        return None
+    return max(1, round(remaining))
+
+
+def _clear_manga_pause(job: MangaExportJob) -> None:
+    job.pause_reason = None
+    job.retry_after_at = None
 
 
 _jobs: dict[str, MangaExportJob] = {}
@@ -100,13 +142,9 @@ def _export_semaphore() -> asyncio.Semaphore:
 
 
 def list_active_manga_jobs() -> list[MangaExportJob]:
-    """Every manga export job still queued, downloading, or exporting (for /admin/system)."""
+    """Every manga export job still queued, downloading, exporting, or waiting for translation."""
     sweep_expired_manga_files()
-    return [
-        job
-        for job in _jobs.values()
-        if job.status in ("queued", "downloading", "exporting")
-    ]
+    return [job for job in _jobs.values() if job.status in _ACTIVE_STATUSES]
 
 
 def list_active_manga_jobs_for_user(user_id: int) -> list[MangaExportJob]:
@@ -115,7 +153,7 @@ def list_active_manga_jobs_for_user(user_id: int) -> list[MangaExportJob]:
     return [
         job
         for job in _jobs.values()
-        if user_id in job.user_ids and job.status in ("queued", "downloading", "exporting")
+        if user_id in job.user_ids and job.status in _ACTIVE_STATUSES
     ]
 
 
@@ -150,12 +188,12 @@ def ready_manga_file_url(job_id: str | None, user_id: int) -> str | None:
 
 
 def cancel_manga_export_job(job_id: str, user_id: int) -> bool:
-    """Cancel or unsubscribe ``user_id`` from a running/queued manga export job."""
+    """Cancel or unsubscribe ``user_id`` from a running/queued/waiting manga export job."""
     job = _jobs.get(job_id)
     if (
         job is None
         or user_id not in job.user_ids
-        or job.status not in ("queued", "downloading", "exporting")
+        or job.status not in _ACTIVE_STATUSES
     ):
         return False
     job.user_ids.discard(user_id)
@@ -290,6 +328,7 @@ def consume_manga_job_file(job: MangaExportJob) -> tuple[Path, bool] | None:
 def _find_reusable_job(
     slug_url: str,
     fmt: str,
+    branch_id: int | None,
     translation_index: int | None,
 ) -> MangaExportJob | None:
     """Return an existing active or ready job for the exact same export request."""
@@ -299,12 +338,13 @@ def _find_reusable_job(
         if (
             job.slug_url != slug_url
             or job.fmt.lower() != fmt_norm
+            or job.branch_id != branch_id
             or job.translation_index != translation_index
         ):
             continue
         if job.status == "done" and job.result_path is not None and job.result_path.exists():
             return job
-        if job.status in ("queued", "downloading", "exporting") and in_flight is None:
+        if job.status in _ACTIVE_STATUSES and in_flight is None:
             in_flight = job
     return in_flight
 
@@ -313,16 +353,18 @@ def start_manga_export_job(
     slug_url: str,
     fmt: str,
     *,
+    branch_id: int | None = None,
     translation_index: int | None = None,
     user_id: int | None = None,
 ) -> MangaExportJob:
     sweep_expired_manga_files()
-    cached_path = get_cached_export(slug_url, fmt, translation_index)
+    cached_path = get_cached_export(slug_url, fmt, translation_index, branch_id=branch_id)
     if cached_path is not None:
         job = MangaExportJob(
             id=str(uuid4()),
             slug_url=slug_url,
             fmt=fmt,
+            branch_id=branch_id,
             translation_index=translation_index,
             status="done",
             result_path=cached_path,
@@ -334,7 +376,7 @@ def start_manga_export_job(
         _jobs[job.id] = job
         return job
 
-    existing = _find_reusable_job(slug_url, fmt, translation_index)
+    existing = _find_reusable_job(slug_url, fmt, branch_id, translation_index)
     if existing is not None:
         if user_id is not None:
             existing.user_ids.add(user_id)
@@ -352,13 +394,52 @@ def start_manga_export_job(
         id=str(uuid4()),
         slug_url=slug_url,
         fmt=fmt,
+        branch_id=branch_id,
         translation_index=translation_index,
         status="queued",
         user_ids={user_id} if user_id is not None else set(),
     )
     _jobs[job.id] = job
     _waiting_ids.append(job.id)
-    task = asyncio.create_task(_run_manga_export(job, translation_index=translation_index))
+    task = asyncio.create_task(
+        _run_manga_export(job, branch_id=branch_id, translation_index=translation_index)
+    )
+    _tasks[job.id] = task
+    task.add_done_callback(lambda _t, jid=job.id: _tasks.pop(jid, None))
+    return job
+
+
+def retry_manga_export_job(
+    job: MangaExportJob,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+) -> MangaExportJob:
+    """Resume a ``needs_translation`` manga export job in place with the chosen translation."""
+    sweep_expired_manga_files()
+    job.branch_id = branch_id
+    job.translation_index = translation_index
+    job.ambiguous_chapters = []
+    job.error = None
+    _clear_manga_pause(job)
+
+    cached_path = get_cached_export(
+        job.slug_url, job.fmt, translation_index, branch_id=branch_id
+    )
+    if cached_path is not None:
+        job.result_path = cached_path
+        job.cached = True
+        job.delete_after_serve = False
+        job.finished_at = time.monotonic()
+        job.status = "done"
+        return job
+
+    job.status = "queued"
+    if job.id not in _waiting_ids:
+        _waiting_ids.append(job.id)
+    task = asyncio.create_task(
+        _run_manga_export(job, branch_id=branch_id, translation_index=translation_index)
+    )
     _tasks[job.id] = task
     task.add_done_callback(lambda _t, jid=job.id: _tasks.pop(jid, None))
     return job
@@ -434,10 +515,151 @@ def _metadata_download_kwargs() -> dict[str, object]:
     return {"concurrency": min(len(pool), _METADATA_CONCURRENCY_CAP)}
 
 
-async def _run_manga_export(job: MangaExportJob, *, translation_index: int | None = None) -> None:
+async def _pause_manga_before_retry(
+    job: MangaExportJob,
+    reason: Literal["rate_limit", "blocked", "page_error"],
+    delay: float,
+    sleep: Callable[[float], Awaitable[None]],
+) -> None:
+    job.pause_reason = reason
+    job.retry_after_at = time.monotonic() + delay
+    try:
+        await sleep(delay)
+    finally:
+        _clear_manga_pause(job)
+
+
+def _manga_blocked_cooldown_delay(pool: object) -> float:
+    min_remaining = getattr(pool, "min_cooldown_remaining", None)
+    remaining = min_remaining(_API_HOST) if callable(min_remaining) else None
+    if isinstance(remaining, (int, float)) and remaining > 0:
+        return min(float(remaining) + _COOLDOWN_BUFFER_SECONDS, _MAX_BLOCKED_WAIT_SECONDS)
+    return _BLOCKED_FALLBACK_BACKOFF
+
+
+def _manga_page_cooldown_delay(pool: object) -> float:
+    if pool is None:
+        return _PAGE_DOWNLOAD_BACKOFF
+    snapshot_fn = getattr(pool, "snapshot", None)
+    if callable(snapshot_fn):
+        img_cooldowns: list[float] = []
+        for slot in snapshot_fn():
+            for host, rem in (getattr(slot, "cooldowns", None) or {}).items():
+                if host != _API_HOST and rem > 0:
+                    img_cooldowns.append(float(rem))
+        if img_cooldowns:
+            return min(min(img_cooldowns) + _COOLDOWN_BUFFER_SECONDS, _MAX_BLOCKED_WAIT_SECONDS)
+    return _PAGE_DOWNLOAD_BACKOFF
+
+
+async def _download_manga_riding_out_limits(
+    lib: object,
+    *,
+    job: MangaExportJob,
+    branch_id: int | None,
+    translation_index: int | None,
+    on_chapter: Callable[[int, int], None],
+    sleep: Callable[[float], Awaitable[None]],
+) -> list[object]:
+    pool = get_proxy_pool(priority="bulk")
+    download_fn = lib.download_title  # type: ignore[attr-defined]
+    kwargs: dict[str, object] = {
+        "translation_index": translation_index,
+        "on_chapter": on_chapter,
+        **_metadata_download_kwargs(),
+    }
+    if branch_id is not None:
+        kwargs["branch_id"] = branch_id
+
+    rate_limit_attempts = 0
+    blocked_attempts = 0
+    while True:
+        try:
+            return await download_fn(**kwargs)
+        except DownloadTitleInterruptedError as exc:
+            cause = exc.__cause__
+            if isinstance(cause, RateLimitError) and rate_limit_attempts < _RATE_LIMIT_RETRIES:
+                rate_limit_attempts += 1
+                delay = (
+                    _RATE_LIMIT_FALLBACK_BACKOFF
+                    if cause.retry_after is None
+                    else float(cause.retry_after)
+                )
+                logger.info(
+                    "Rate limited downloading manga %s (%d/%d chapters), retrying in %.0fs "
+                    "(attempt %d/%d)",
+                    job.slug_url,
+                    exc.completed,
+                    exc.total,
+                    delay,
+                    rate_limit_attempts,
+                    _RATE_LIMIT_RETRIES,
+                )
+                await _pause_manga_before_retry(job, "rate_limit", delay, sleep)
+                continue
+            if (
+                isinstance(cause, AccessBlockedError)
+                and pool is not None
+                and blocked_attempts < _BLOCKED_COOLDOWN_RETRIES
+            ):
+                blocked_attempts += 1
+                delay = _manga_blocked_cooldown_delay(pool)
+                logger.info(
+                    "Proxy pool cooled down downloading manga %s (%d/%d chapters), "
+                    "resuming in %.0fs (attempt %d/%d)",
+                    job.slug_url,
+                    exc.completed,
+                    exc.total,
+                    delay,
+                    blocked_attempts,
+                    _BLOCKED_COOLDOWN_RETRIES,
+                )
+                await _pause_manga_before_retry(job, "blocked", delay, sleep)
+                continue
+            raise
+        except RateLimitError as exc:
+            if rate_limit_attempts >= _RATE_LIMIT_RETRIES:
+                raise
+            rate_limit_attempts += 1
+            delay = (
+                _RATE_LIMIT_FALLBACK_BACKOFF
+                if exc.retry_after is None
+                else float(exc.retry_after)
+            )
+            logger.info(
+                "Rate limited fetching manga %s, retrying in %.0fs (attempt %d/%d)",
+                job.slug_url,
+                delay,
+                rate_limit_attempts,
+                _RATE_LIMIT_RETRIES,
+            )
+            await _pause_manga_before_retry(job, "rate_limit", delay, sleep)
+        except AccessBlockedError:
+            if pool is None or blocked_attempts >= _BLOCKED_COOLDOWN_RETRIES:
+                raise
+            blocked_attempts += 1
+            delay = _manga_blocked_cooldown_delay(pool)
+            logger.info(
+                "Proxy pool cooled down fetching manga %s, resuming in %.0fs (attempt %d/%d)",
+                job.slug_url,
+                delay,
+                blocked_attempts,
+                _BLOCKED_COOLDOWN_RETRIES,
+            )
+            await _pause_manga_before_retry(job, "blocked", delay, sleep)
+
+
+async def _run_manga_export(
+    job: MangaExportJob,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
     global _active_count
 
     def _record_tick(completed: int, total: int) -> None:
+        _clear_manga_pause(job)
         job.completed = completed
         job.total = total
         job.recent_ticks.append((time.monotonic(), completed))
@@ -456,7 +678,9 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
     try:
         async with sem:
             _leave_waiting(job.id)
-            cached_path = get_cached_export(job.slug_url, job.fmt, translation_index)
+            cached_path = get_cached_export(
+                job.slug_url, job.fmt, translation_index, branch_id=branch_id
+            )
             if cached_path is not None:
                 job.result_path = cached_path
                 job.cached = True
@@ -472,6 +696,7 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                 job.started_at = now
                 job.phase_started_at = now
                 job.recent_ticks.clear()
+                _clear_manga_pause(job)
                 temp_dir = _temp_export_dir()
                 temp_suffix = f".{job.fmt}.tmp" if temp_dir is not None else None
                 with (
@@ -479,26 +704,47 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                     sdk_priority("bulk"),
                 ):
                     async with open_manga_client(job.slug_url) as lib:
-                        volumes = await lib.download_title(
+                        volumes = await _download_manga_riding_out_limits(
+                            lib,
+                            job=job,
+                            branch_id=branch_id,
                             translation_index=translation_index,
                             on_chapter=_on_download,
-                            **_metadata_download_kwargs(),
+                            sleep=sleep,
                         )
-                        chapters = [ch for vol in volumes for ch in vol.chapters]
+                        chapters = [ch for vol in volumes for ch in vol.chapters]  # type: ignore[attr-defined]
                         if not chapters:
                             job.error = "Нет доступных открытых глав для скачивания"
                             job.finished_at = time.monotonic()
                             await record_manga_export_history(job, "error")
                             job.status = "error"
                             return
+                        _clear_manga_pause(job)
                         job.status = "exporting"
                         job.completed = 0
                         job.total = len(chapters)
                         job.phase_started_at = time.monotonic()
                         job.recent_ticks.clear()
-                        await lib.export(
-                            chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
-                        )
+                        pool = get_proxy_pool(priority="bulk")
+                        for page_attempt in range(_PAGE_DOWNLOAD_RETRIES + 1):
+                            try:
+                                await lib.export(
+                                    chapters, fmt=job.fmt, path=out_path, on_chapter=_on_export
+                                )
+                                break
+                            except PageDownloadError:
+                                if page_attempt >= _PAGE_DOWNLOAD_RETRIES:
+                                    raise
+                                delay = _manga_page_cooldown_delay(pool)
+                                logger.info(
+                                    "PageDownloadError exporting manga %s, retrying in %.0fs "
+                                    "(attempt %d/%d)",
+                                    job.slug_url,
+                                    delay,
+                                    page_attempt + 1,
+                                    _PAGE_DOWNLOAD_RETRIES,
+                                )
+                                await _pause_manga_before_retry(job, "page_error", delay, sleep)
                     produced = Path(out_path)
                     protected = _undelivered_job_paths()
                     stored = await asyncio.to_thread(
@@ -507,6 +753,7 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                         job.fmt,
                         translation_index,
                         produced,
+                        branch_id=branch_id,
                         protected_paths=protected,
                     )
                     if stored is not None:
@@ -515,6 +762,7 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                     else:
                         job.result_path = produced
                         job.delete_after_serve = True
+                    _clear_manga_pause(job)
                     job.finished_at = time.monotonic()
                     await record_manga_export_history(job, "done", chapter_count=len(chapters))
                     job.status = "done"
@@ -522,11 +770,40 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
                 _active_count = max(0, _active_count - 1)
     except asyncio.CancelledError:
         _leave_waiting(job.id)
+        _clear_manga_pause(job)
         job.finished_at = time.monotonic()
         job.status = "cancelled"
         raise
+    except MultipleTitleTranslationsError as exc:
+        _leave_waiting(job.id)
+        _clear_manga_pause(job)
+        job.ambiguous_chapters = exc.chapters
+        job.error = None
+        job.status = "needs_translation"
+    except DownloadTitleInterruptedError as exc:
+        _leave_waiting(job.id)
+        _clear_manga_pause(job)
+        cause = exc.__cause__
+        logger.warning(
+            "Manga export job %s (%s) interrupted after %d/%d chapters",
+            job.id,
+            job.slug_url,
+            exc.completed,
+            exc.total,
+            exc_info=exc,
+        )
+        detail = (
+            build_error_response(cause).content["detail"]
+            if isinstance(cause, MangaLibError)
+            else "Внутренняя ошибка, попробуйте позже"
+        )
+        job.error = f"{detail} (скачано {exc.completed} из {exc.total} глав)"
+        job.finished_at = time.monotonic()
+        await record_manga_export_history(job, "error", chapter_count=exc.completed or None)
+        job.status = "error"
     except MangaLibError as exc:
         _leave_waiting(job.id)
+        _clear_manga_pause(job)
         logger.warning("Manga export job %s failed: %s", job.id, type(exc).__name__, exc_info=exc)
         job.error = build_error_response(exc).content["detail"]
         job.finished_at = time.monotonic()
@@ -534,6 +811,7 @@ async def _run_manga_export(job: MangaExportJob, *, translation_index: int | Non
         job.status = "error"
     except Exception:
         _leave_waiting(job.id)
+        _clear_manga_pause(job)
         logger.exception("Unexpected error in manga export job %s", job.id)
         job.error = "Не удалось собрать файл, попробуйте позже"
         job.finished_at = time.monotonic()

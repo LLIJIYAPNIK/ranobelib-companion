@@ -145,15 +145,26 @@
         }
 
         const text = row.querySelector('[data-role="status-text"]');
+        const isPaused = typeof job.retry_in_seconds === "number" && job.retry_in_seconds > 0;
         const label = STATUS_LABELS[job.status];
-        if (text && label) text.textContent = label(job);
+        if (text) {
+          if (isPaused) {
+            text.textContent =
+              job.pause_reason === "page_error"
+                ? `Пауза перед повтором загрузки страниц · ~${formatEta(job.retry_in_seconds)}`
+                : `Пауза из-за ограничений источника · продолжим через ~${formatEta(job.retry_in_seconds)}`;
+          } else if (label) {
+            text.textContent = label(job);
+          }
+        }
 
         const etaText = row.querySelector('[data-role="eta-text"]');
         if (etaText) {
           const showEta =
-            job.status === "running" ||
-            job.status === "downloading" ||
-            job.status === "exporting";
+            !isPaused &&
+            (job.status === "running" ||
+              job.status === "downloading" ||
+              job.status === "exporting");
           etaText.textContent =
             showEta && job.eta_seconds != null ? `≈ ${formatEta(job.eta_seconds)}` : "";
         }

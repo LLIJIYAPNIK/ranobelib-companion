@@ -40274,3 +40274,91 @@ a.lb-kinds__btn {
   content-visibility: auto;
   contain-intrinsic-size: auto 220px auto 340px;
 }
+
+/* Pre-download translation picker on ranobe/manga title pages and /downloads. */
+.tp-dl-tr {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tp-dl-tr__label {
+  color: var(--wn-text-secondary);
+  font: 600 12px/1.2 var(--wn-font-ui);
+}
+
+.tp-dl-tr__select.ui-select {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--hm-glass-edge);
+  border-radius: 12px;
+  background: var(--hm-glass);
+  color: var(--wn-text);
+  font: 600 13px/1.2 var(--wn-font-ui);
+}
+
+.tp-dl-tr__select select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.mg-export-tr-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hm-glass-edge);
+  border-radius: 12px;
+  background: var(--hm-glass);
+}
+
+.mg-export-tr-prompt[hidden] {
+  display: none;
+}
+
+.mg-export-tr-prompt__text {
+  margin: 0;
+  color: var(--wn-text-secondary);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.dl-chosen__tr {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dl-chosen__tr[hidden] {
+  display: none;
+}
+
+.dl-chosen__tr-label {
+  color: var(--wn-text-secondary);
+  font: 600 12px/1.2 var(--wn-font-ui);
+}
+
+.dl-chosen__tr-select.ui-select {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--hm-glass-edge);
+  border-radius: 12px;
+  background: var(--hm-glass);
+  color: var(--wn-text);
+  font: 600 13px/1.2 var(--wn-font-ui);
+}
+
+.dl-chosen__tr-select select {
+  width: 100%;
+  min-width: 0;
+}
+
+.dl-chosen__tr-note {
+  color: var(--wn-text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}

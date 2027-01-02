@@ -130,6 +130,30 @@
 
       {% if export_formats and open_chapters_count %}
       <div class="mg-tp-export-meta">
+        {% if download_translations and download_translations.ambiguous_count %}
+        <div class="tp-dl-tr" data-role="manga-download-translation">
+          <label class="tp-dl-tr__label" for="mg-download-translation">Перевод для скачивания</label>
+          <span class="ui-select ui-select--sm tp-dl-tr__select">
+            <select id="mg-download-translation" class="toc__export-format" aria-label="Перевод для скачивания" data-role="manga-export-translation">
+              <option value="">Выберите перевод</option>
+              {% if download_translations.has_complete %}
+              {% for opt in download_translations.options %}
+              {% if opt.covers_all %}
+              <option value="branch:{{ opt.branch_id }}">{{ opt.label }} · все {{ opt.total_ambiguous }} гл.</option>
+              {% else %}
+              <option value="" disabled>{{ opt.label }} · {{ opt.ambiguous_chapters }} из {{ opt.total_ambiguous }} гл. (неполный)</option>
+              {% endif %}
+              {% endfor %}
+              {% else %}
+              {% for variant in download_translations.fallback_variants %}
+              <option value="index:{{ variant.index }}">Вариант {{ variant.index + 1 }}{% if variant.who %} — {{ variant.who }}{% endif %}</option>
+              {% endfor %}
+              {% endif %}
+            </select>
+          </span>
+        </div>
+        {% endif %}
+        <div class="mg-export-tr-prompt" data-role="manga-translation-prompt" hidden></div>
         <button type="button" class="hm-link mg-tp-estimate" data-role="manga-estimate-size">Оценить вес архива</button>
         <span class="mg-export-bar__status hm-num" data-role="manga-export-status" role="status" aria-live="polite" hidden></span>
         {% if open_chapters_count >= 50 %}
