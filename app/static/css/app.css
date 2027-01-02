@@ -40362,3 +40362,106 @@ a.lb-kinds__btn {
   font-size: 12px;
   line-height: 1.35;
 }
+
+/* ==========================================================================
+   Related titles hover Lamp popover (relations-lamp.js)
+   ========================================================================== */
+.rel-lamp-pop {
+  --hm-glass: rgb(255 255 255 / 4%);
+  --hm-glass-raised: rgb(255 255 255 / 10%);
+  --hm-glass-edge: rgb(255 255 255 / 12%);
+  --hm-glass-blur: blur(20px) saturate(140%);
+  --hm-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  position: fixed;
+  z-index: 65;
+  top: 0;
+  left: 0;
+  width: 356px;
+  max-width: calc(100vw - 32px);
+  max-height: min(500px, calc(100dvh - 32px));
+  padding: 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--hm-glass-edge);
+  border-radius: 22px;
+  background: #14141c;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 72%);
+  animation: rel-lamp-in 0.16s var(--hm-ease);
+}
+
+.rel-lamp-pop[hidden] {
+  display: none;
+}
+
+.rel-lamp-pop .cg-lamp__top {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.rel-lamp-pop .cg-lamp__name {
+  font-size: 19px;
+}
+
+.rel-lamp-pop .cg-lamp__summary {
+  font-size: 13px;
+  -webkit-line-clamp: 5;
+}
+
+.rel-lamp-pop .cg-lamp__actions .hm-go {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+.rel-lamp-pop .cg-lamp__lib {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+}
+
+.rel-lamp-pop__skel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tp-rel__item.is-lamp-active .tp-rel__cover {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 26%),
+    0 14px 30px rgb(0 0 0 / 55%);
+}
+
+@keyframes rel-lamp-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rel-lamp-pop {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   Global mouse horizontal drag-to-scroll (drag-scroll.js)
+   ========================================================================== */
+@media (hover: hover) and (pointer: fine) {
+  .wn-drag-scroll {
+    cursor: grab;
+  }
+}
+
+html.wn-drag-scrolling,
+html.wn-drag-scrolling * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}

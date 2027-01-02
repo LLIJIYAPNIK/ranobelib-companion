@@ -274,6 +274,7 @@
       event.stopPropagation();
     };
     genreRow.addEventListener("pointerdown", (event) => {
+      if (window.__wnDragScrollActive) return;
       if (event.pointerType !== "mouse" || event.button !== 0) return;
       drag = { x: event.clientX, left: genreRow.scrollLeft, moved: false, id: event.pointerId };
     });

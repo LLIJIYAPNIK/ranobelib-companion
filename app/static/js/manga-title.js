@@ -155,14 +155,29 @@
     io.observe(primaryCta);
   }
 
-  // --- Related releases tabs (same markup as _title_relations.html) -------------------
+  // --- Related releases tabs & arrows (same markup as _title_relations.html) ----------
   const relRoot = page.querySelector('[data-role="manga-relations"] [data-role="title-relations"]');
   if (relRoot) {
     const tabsWrap = relRoot.querySelector('[data-role="relations-tabs"]');
     const tabs = Array.from(relRoot.querySelectorAll('[data-role="relations-tab"]'));
     const panels = Array.from(relRoot.querySelectorAll('[data-role="relations-panel"]'));
+    const prevRel = relRoot.querySelector('[data-role="relations-prev"]');
+    const nextRel = relRoot.querySelector('[data-role="relations-next"]');
+    let activeStrip = panels[0]?.querySelector('[data-role="relations-strip"]') || null;
+
+    const syncRelOverflow = () => {
+      if (!activeStrip) return;
+      const over = activeStrip.scrollWidth > activeStrip.clientWidth + 2;
+      relRoot.classList.toggle("tp-rel--overflow", over);
+      if (prevRel) prevRel.disabled = activeStrip.scrollLeft <= 2;
+      if (nextRel) {
+        nextRel.disabled = activeStrip.scrollLeft + activeStrip.clientWidth >= activeStrip.scrollWidth - 2;
+      }
+    };
+
     if (tabsWrap && tabs.length > 1) {
       tabsWrap.hidden = false;
+      relRoot.classList.add("tp-rel--tabbed");
       const activate = (group) => {
         tabs.forEach((tab) => {
           const on = tab.dataset.group === group;
@@ -170,11 +185,27 @@
           tab.setAttribute("aria-selected", on ? "true" : "false");
         });
         panels.forEach((panel) => {
-          panel.hidden = panel.dataset.group !== group;
+          const visible = panel.dataset.group === group;
+          panel.hidden = !visible;
+          if (visible) activeStrip = panel.querySelector('[data-role="relations-strip"]');
         });
+        syncRelOverflow();
       };
       tabs.forEach((tab) => tab.addEventListener("click", () => activate(tab.dataset.group)));
       activate(tabs[0].dataset.group);
     }
+
+    prevRel?.addEventListener("click", () => {
+      activeStrip?.scrollBy({ left: -(activeStrip.clientWidth * 0.8), behavior: "smooth" });
+    });
+    nextRel?.addEventListener("click", () => {
+      activeStrip?.scrollBy({ left: activeStrip.clientWidth * 0.8, behavior: "smooth" });
+    });
+    panels.forEach((panel) => {
+      const strip = panel.querySelector('[data-role="relations-strip"]');
+      strip?.addEventListener("scroll", syncRelOverflow, { passive: true });
+    });
+    window.addEventListener("resize", syncRelOverflow);
+    syncRelOverflow();
   }
 })();

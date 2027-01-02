@@ -117,6 +117,7 @@
     let swallowClick = false;
 
     strip.addEventListener("pointerdown", (event) => {
+      if (window.__wnDragScrollActive) return;
       if (event.pointerType !== "mouse" || event.button !== 0) return;
       if (strip.scrollWidth <= strip.clientWidth + 2) return;
       drag = { x: event.clientX, left: strip.scrollLeft, moved: false, id: event.pointerId };

@@ -49,7 +49,19 @@
     <ul class="tp-rel__strip" data-role="relations-strip">
       {% for release in items %}
       {% set kind = release.relation if key == "novels" else (release.format or release.relation) %}
-      <li class="tp-rel__item">
+      {% set lamp_url = (release.href ~ '/lamp') if (not release.external and release.href and (release.href.startswith('/titles/') or release.href.startswith('/manga/'))) else '' %}
+      <li
+        class="tp-rel__item"
+        data-role="relation-card"
+        data-lamp-url="{{ lamp_url }}"
+        data-rel-name="{{ release.name }}"
+        data-rel-kind="{{ kind }}"
+        data-rel-status="{{ release.status or '' }}"
+        data-rel-site="{{ release.site or '' }}"
+        data-rel-cover="{{ release.cover_url or '' }}"
+        data-rel-href="{{ release.href or '' }}"
+        data-rel-external="{{ '1' if release.external else '' }}"
+      >
         {% if release.href %}
         <a class="tp-rel__card" href="{{ release.href }}"{% if release.external %} target="_blank" rel="noopener noreferrer"{% endif %}>
         {% else %}
