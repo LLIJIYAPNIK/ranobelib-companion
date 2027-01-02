@@ -154,7 +154,7 @@
     {{ reading_month(reading, weekdays, calendar_base, reading.time_label, reading.chapters, fallback_art=art, rise=1, show_titles=is_own_profile or profile_user.show_currently_reading, show_continue=false, total_episodes=reading.episodes) }}
   </div>
 
-  {% if published_user_titles %}
+  {% if user_titles_enabled and published_user_titles %}
   <section class="hm-block ut-strip hm-rise" style="--i: 2" aria-labelledby="profile-published-titles-title" data-role="profile-published-titles">
     <div class="ac-block-head">
       <h2 class="hm-h2" id="profile-published-titles-title">Опубликованные книги</h2>

@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 from app.admin_kit import admin_query, filter_state, page_range, page_window
 from app.auth.avatar import avatar_initials, avatar_url
+from app.config import get_settings
 from app.cookie_consent import read_consent
 from app.reports import DETAILS_LIMIT, REPORT_REASONS
 from app.static_assets import asset_hash
@@ -48,6 +49,7 @@ def _inject_current_user(request: Request) -> dict:
         # PR 349: a blocked account's notice (app/auth/dependencies.py) - the strip in
         # base.html. getattr: a page rendered before the dependency ran has none.
         "ban_notice": getattr(request.state, "ban_notice", None),
+        "user_titles_enabled": get_settings().user_titles_enabled,
     }
 
 

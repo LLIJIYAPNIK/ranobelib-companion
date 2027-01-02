@@ -198,6 +198,7 @@ data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-media-ki
     {% endif %}
   </div>
 
+  {% if user_titles_enabled %}
   <section class="ut-strip hm-rise" aria-labelledby="user-titles-strip-heading" data-role="library-user-titles">
     <div class="ut-strip__head">
       <div class="ut-strip__title-group">
@@ -236,6 +237,7 @@ data-role="library-item" data-slug-url="{{ item.entry.slug_url }}" data-media-ki
     <p class="ut-strip__note">Есть собственный файл EPUB? Загрузите его в раздел «Мои книги», чтобы читать в ридере сайта отдельно от общего каталога.</p>
     {% endif %}
   </section>
+  {% endif %}
   {% else %}
   {% from "_locked_feature.html" import locked_feature %}
   {% call locked_feature("Список читаемого скрыт", "/catalog", "Смотреть каталог") %}

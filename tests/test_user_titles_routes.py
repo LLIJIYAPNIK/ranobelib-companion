@@ -23,6 +23,7 @@ from tests.epub_helpers import TINY_JPEG, TINY_PNG, ChapterSpec, build_epub_byte
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret")
+    monkeypatch.setenv("USER_TITLES_ENABLED", "1")
     monkeypatch.setenv("USER_TITLES_DIR", str(tmp_path / "user_titles"))
     monkeypatch.setenv("USER_EPUB_MAX_SIZE_BYTES", str(2 * 1024 * 1024))
     reset_app_database(monkeypatch)

@@ -362,6 +362,7 @@ async def test_publish_community_access_progress_download_and_unpublish_flow(
     from app.main import app
 
     monkeypatch.setenv("SESSION_SECRET_KEY", "test-secret")
+    monkeypatch.setenv("USER_TITLES_ENABLED", "1")
     monkeypatch.setenv("USER_TITLES_DIR", str(tmp_path / "ut_store"))
     monkeypatch.setenv("USER_EPUB_MAX_SIZE_BYTES", str(2 * 1024 * 1024))
     get_settings.cache_clear()
