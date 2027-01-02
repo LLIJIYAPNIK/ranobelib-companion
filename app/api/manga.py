@@ -59,8 +59,10 @@ from app.jobs.manga_export import (
     get_manga_job,
     get_manga_job_file,
     get_manga_queue_position,
+    manga_job_retry_in_seconds,
     mark_manga_job_delivered,
     record_manga_export_history,
+    retry_manga_export_job,
     start_manga_export_job,
 )
 from app.markdown_render import render_comment_body
@@ -85,6 +87,7 @@ from app.services.manga_client import open_manga_client
 from app.services.proxy_pool import sdk_priority
 from app.services.relations import RelatedRelease, TitleRelations, manga_relations
 from app.templating import templates
+from app.translations import summarize_ambiguous_chapters, summarize_title_translations
 
 router = APIRouter(prefix="/manga")
 
@@ -924,6 +927,7 @@ async def manga_title_page(
             "continue_href": continue_href,
             "continue_label": continue_label,
             "export_formats": available_manga_export_formats(),
+            "download_translations": summarize_title_translations(volumes, open_only=True),
             "has_ai_panels": has_ai_panels,
         },
     )
@@ -1332,7 +1336,30 @@ async def export_manga_volume(slug_url: str, volume: int, fmt: str = "cbz") -> F
 
 class _MangaDownloadPayload(BaseModel):
     fmt: str = "cbz"
+    branch_id: int | None = Field(default=None, ge=1)
     translation_index: int | None = Field(default=None, ge=0)
+
+
+def _parse_manga_translation_int(raw: object, *, name: str, min_value: int) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise HTTPException(status_code=400, detail=f"Некорректный параметр {name}")
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, str):
+        cleaned = raw.strip()
+        if not cleaned:
+            return None
+        try:
+            value = int(cleaned)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Некорректный параметр {name}") from exc
+    else:
+        raise HTTPException(status_code=400, detail=f"Некорректный параметр {name}")
+    if value < min_value:
+        raise HTTPException(status_code=400, detail=f"Некорректный параметр {name}")
+    return value
 
 
 @router.post("/{slug_url}/download")
@@ -1343,11 +1370,16 @@ async def start_manga_title_download(
 ) -> JSONResponse:
     """Start a background job exporting all open chapters of a manga to CBZ or PDF."""
     chosen_fmt = _require_manga_export_format(payload.fmt)
+    if payload.branch_id is not None and payload.translation_index is not None:
+        raise HTTPException(
+            status_code=400, detail="Укажите либо перевод (branch_id), либо вариант перевода"
+        )
     user_id = current_user.id if current_user is not None else None
     try:
         job = start_manga_export_job(
             slug_url,
             chosen_fmt,
+            branch_id=payload.branch_id,
             translation_index=payload.translation_index,
             user_id=user_id,
         )
@@ -1368,6 +1400,60 @@ async def start_manga_title_download(
             "ready": job.status == "done" and job.result_path is not None,
             "status_url": f"/manga/{slug_q}/download/{job.id}/status",
             "file_url": f"/manga/{slug_q}/download/{job.id}/file",
+            "retry_url": f"/manga/{slug_q}/download/{job.id}/retry",
+        },
+        status_code=202,
+    )
+
+
+@router.post("/{slug_url}/download/{job_id}/retry")
+async def retry_manga_title_download(
+    request: Request,
+    slug_url: str,
+    job_id: str,
+    current_user: Annotated[User | None, Depends(get_current_user)] = None,
+) -> JSONResponse:
+    """Resume a ``needs_translation`` manga export job in place with a chosen translation."""
+    job = get_manga_job(job_id)
+    if job is None or job.slug_url != slug_url:
+        raise HTTPException(status_code=404, detail="Задача скачивания не найдена")
+    if job.user_ids and (current_user is None or current_user.id not in job.user_ids):
+        raise HTTPException(status_code=403, detail="Эта задача принадлежит другому пользователю")
+    if job.status != "needs_translation":
+        raise HTTPException(status_code=409, detail="Задача не ожидает выбора перевода")
+
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        raw_body = await request.json()
+        raw_data = raw_body if isinstance(raw_body, dict) else {}
+    else:
+        form = await request.form()
+        raw_data = dict(form)
+
+    branch_id = _parse_manga_translation_int(
+        raw_data.get("branch_id"), name="branch_id", min_value=1
+    )
+    translation_index = _parse_manga_translation_int(
+        raw_data.get("translation_index"), name="translation_index", min_value=0
+    )
+    if (branch_id is None) == (translation_index is None):
+        raise HTTPException(status_code=400, detail="Выберите один перевод")
+
+    retry_manga_export_job(job, branch_id=branch_id, translation_index=translation_index)
+    if job.cached and current_user is not None:
+        await record_manga_export_history(job, "done", user_ids={current_user.id})
+
+    slug_q = quote(slug_url, safe="")
+    return JSONResponse(
+        {
+            "job_id": job.id,
+            "status": job.status,
+            "queue_position": get_manga_queue_position(job.id),
+            "cached": job.cached,
+            "ready": job.status == "done" and job.result_path is not None,
+            "status_url": f"/manga/{slug_q}/download/{job.id}/status",
+            "file_url": f"/manga/{slug_q}/download/{job.id}/file",
+            "retry_url": f"/manga/{slug_q}/download/{job.id}/retry",
         },
         status_code=202,
     )
@@ -1379,20 +1465,28 @@ async def manga_download_status(slug_url: str, job_id: str) -> JSONResponse:
     if job is None or job.slug_url != slug_url:
         raise HTTPException(status_code=404, detail="Задача скачивания не найдена")
     slug_q = quote(slug_url, safe="")
-    return JSONResponse(
-        {
-            "job_id": job.id,
-            "status": job.status,
-            "queue_position": get_manga_queue_position(job.id),
-            "completed": job.completed,
-            "total": job.total,
-            "eta_seconds": estimate_manga_eta_seconds(job),
-            "error": job.error,
-            "cached": job.cached,
-            "ready": job.status == "done" and job.result_path is not None,
-            "file_url": f"/manga/{slug_q}/download/{job.id}/file",
-        }
-    )
+    payload: dict[str, object] = {
+        "job_id": job.id,
+        "status": job.status,
+        "queue_position": get_manga_queue_position(job.id),
+        "completed": job.completed,
+        "total": job.total,
+        "eta_seconds": estimate_manga_eta_seconds(job),
+        "error": job.error,
+        "cached": job.cached,
+        "ready": job.status == "done" and job.result_path is not None,
+        "file_url": f"/manga/{slug_q}/download/{job.id}/file",
+    }
+    retry_in = manga_job_retry_in_seconds(job)
+    if retry_in is not None:
+        payload["retry_in_seconds"] = retry_in
+        payload["pause_reason"] = job.pause_reason
+    if job.status == "needs_translation":
+        payload["translations"] = summarize_ambiguous_chapters(
+            job.ambiguous_chapters
+        ).to_json_dict()
+        payload["retry_url"] = f"/manga/{slug_q}/download/{job.id}/retry"
+    return JSONResponse(payload)
 
 
 @router.post("/{slug_url}/download/{job_id}/cancel")

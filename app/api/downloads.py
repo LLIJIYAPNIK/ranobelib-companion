@@ -12,14 +12,40 @@ from app.auth.dependencies import get_current_user, require_current_user
 from app.db.connection import get_connection
 from app.db.library import get_entry
 from app.db.users import User
-from app.jobs.download import run_download_job
+from app.jobs.download import job_retry_in_seconds, run_download_job
 from app.jobs.eta import estimate_remaining_seconds
 from app.jobs.models import DownloadJob
-from app.jobs.store import cancel_job, create_job, delete_result_file, get_job, track_task
+from app.jobs.store import (
+    cancel_job,
+    create_job,
+    delete_result_file,
+    find_active_job,
+    get_job,
+    track_task,
+)
 from app.services.exports import require_known_format
 from app.templating import templates
+from app.translations import summarize_ambiguous_chapters
 
 router = APIRouter(prefix="/titles/{slug_url}/download")
+
+
+def _parse_optional_int(raw: str | int | None, *, name: str, min_value: int) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, int):
+        value = raw
+    else:
+        cleaned = raw.strip()
+        if not cleaned:
+            return None
+        try:
+            value = int(cleaned)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Некорректный параметр {name}") from exc
+    if value < min_value:
+        raise HTTPException(status_code=400, detail=f"Некорректный параметр {name}")
+    return value
 
 
 @router.post("")
@@ -28,10 +54,19 @@ async def start_download(
     current_user: Annotated[User, Depends(require_current_user)],
     conn: Annotated[AsyncConnection, Depends(get_connection)],
     fmt: Annotated[str, Form()],
-    translation_index: Annotated[int | None, Form()] = None,
+    branch_id: Annotated[str | None, Form()] = None,
+    translation_index: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
     require_known_format(fmt)
-    if translation_index is None:
+    parsed_branch_id = _parse_optional_int(branch_id, name="branch_id", min_value=1)
+    parsed_translation_index = _parse_optional_int(
+        translation_index, name="translation_index", min_value=0
+    )
+    if parsed_branch_id is not None and parsed_translation_index is not None:
+        raise HTTPException(
+            status_code=400, detail="Укажите либо перевод (branch_id), либо вариант перевода"
+        )
+    if parsed_branch_id is None and parsed_translation_index is None:
         # PR 205: a translation already saved for this title (default_translation_index,
         # library_entries) is applied automatically, so this doesn't ask again every time.
         # If a chapter added since the default was saved doesn't resolve at that index
@@ -41,10 +76,31 @@ async def start_download(
         # silently pick the wrong translation, it just stops covering every chapter.
         entry = await get_entry(conn, current_user.id, slug_url)
         if entry is not None:
-            translation_index = entry.default_translation_index
-    job = create_job(slug_url, fmt, user_id=current_user.id)
+            parsed_translation_index = entry.default_translation_index
+
+    existing = find_active_job(
+        slug_url,
+        fmt,
+        current_user.id,
+        branch_id=parsed_branch_id,
+        translation_index=parsed_translation_index,
+    )
+    if existing is not None:
+        return RedirectResponse(f"/titles/{slug_url}/download/{existing.id}", status_code=303)
+
+    job = create_job(
+        slug_url,
+        fmt,
+        user_id=current_user.id,
+        branch_id=parsed_branch_id,
+        translation_index=parsed_translation_index,
+    )
     task = asyncio.create_task(
-        run_download_job(job, translation_index=translation_index)
+        run_download_job(
+            job,
+            branch_id=parsed_branch_id,
+            translation_index=parsed_translation_index,
+        )
     )
     track_task(job.id, task)
     return RedirectResponse(f"/titles/{slug_url}/download/{job.id}", status_code=303)
@@ -55,18 +111,34 @@ async def retry_download_with_translation(
     slug_url: str,
     job_id: str,
     current_user: Annotated[User, Depends(require_current_user)],
-    translation_index: Annotated[int, Form()],
+    branch_id: Annotated[str | None, Form()] = None,
+    translation_index: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
     """The needs_translation retry form on download_status.html (PR 208) - resumes THIS
     job in place rather than start_download() creating a second, separate one: that used
     to leave the original stuck in "needs_translation" forever (nothing ever moved it out
-    of that status) while a brand new job actually did the downloading, so "Загрузки →
+    of that status) while a brand new job actually did the downloading, so "Загрузки ->
     Текущие" showed two entries for the same title after every translation choice."""
     job = _get_job_or_404(slug_url, job_id, current_user)
     if job.status != "needs_translation":
         raise HTTPException(status_code=409, detail="Задача не ожидает выбора перевода")
+    parsed_branch_id = _parse_optional_int(branch_id, name="branch_id", min_value=1)
+    parsed_translation_index = _parse_optional_int(
+        translation_index, name="translation_index", min_value=0
+    )
+    if (parsed_branch_id is None) == (parsed_translation_index is None):
+        raise HTTPException(status_code=400, detail="Выберите один перевод")
+    job.ambiguous_chapters = []
+    job.branch_id = parsed_branch_id
+    job.translation_index = parsed_translation_index
     job.status = "queued"
-    task = asyncio.create_task(run_download_job(job, translation_index=translation_index))
+    task = asyncio.create_task(
+        run_download_job(
+            job,
+            branch_id=parsed_branch_id,
+            translation_index=parsed_translation_index,
+        )
+    )
     track_task(job.id, task)
     return RedirectResponse(f"/titles/{slug_url}/download/{job.id}", status_code=303)
 
@@ -97,10 +169,17 @@ async def show_download_status(
 ) -> HTMLResponse:
     job = _get_job_or_404(slug_url, job_id, current_user)
     max_branches = max((len(chapter.branches) for chapter in job.ambiguous_chapters), default=0)
+    translations = summarize_ambiguous_chapters(job.ambiguous_chapters)
     return templates.TemplateResponse(
         request,
         "download_status.html",
-        {"slug_url": slug_url, "job": job, "max_branches": max_branches},
+        {
+            "slug_url": slug_url,
+            "job": job,
+            "max_branches": max_branches,
+            "translations": translations,
+            "retry_in_seconds": job_retry_in_seconds(job),
+        },
     )
 
 
@@ -151,10 +230,15 @@ def _get_job_or_404(slug_url: str, job_id: str, current_user: User | None) -> Do
 
 
 def _job_status_payload(job: DownloadJob) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "status": job.status,
         "completed": job.completed,
         "total": job.total,
         "error": job.error,
         "eta_seconds": estimate_remaining_seconds(job),
     }
+    retry_in = job_retry_in_seconds(job)
+    if retry_in is not None:
+        payload["retry_in_seconds"] = retry_in
+        payload["pause_reason"] = job.pause_reason
+    return payload

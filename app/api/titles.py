@@ -4,7 +4,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from ranobelib import RanobeLibError
 
 from app.auth.dependencies import get_current_user
@@ -20,6 +20,7 @@ from app.services.relations import title_relations
 from app.services.titles import cached_title_info, cached_title_info_and_toc
 from app.templating import templates
 from app.title_contents import translators, volume_views
+from app.translations import summarize_title_translations
 
 router = APIRouter(prefix="/titles")
 
@@ -136,6 +137,7 @@ async def title_data(
             ),
             "ambiguous_chapter_count": len(ambiguous_branch_counts),
             "max_branches": max(ambiguous_branch_counts, default=0),
+            "download_translations": summarize_title_translations(volumes),
             "default_translation_index": (
                 library_entry.default_translation_index if library_entry is not None else None
             ),
@@ -228,6 +230,18 @@ async def title_relations_fragment(request: Request, slug_url: str) -> HTMLRespo
         if items
     ]
     return templates.TemplateResponse(request, "_title_relations.html", {"groups": groups})
+
+
+@router.get("/{slug_url}/translations")
+async def title_translations(slug_url: str) -> JSONResponse:
+    """Available translation branches for pre-download selection on /downloads."""
+    if open_client is _default_open_client:
+        _, volumes = await cached_title_info_and_toc(slug_url)
+    else:
+        async with open_client(slug_url) as lib:
+            volumes = await lib.get_table_of_contents()
+    summary = summarize_title_translations(volumes)
+    return JSONResponse(summary.to_json_dict())
 
 
 @router.get("/{slug_url}/size-estimate")
