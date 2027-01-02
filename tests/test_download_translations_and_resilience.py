@@ -264,20 +264,30 @@ async def test_ranobe_download_resumes_after_pooled_waf_cooldown(
     assert job.retry_after_at is None
 
 
-def test_find_active_job_deduplicates_matching_ranobe_downloads(
+async def test_find_active_job_deduplicates_matching_ranobe_downloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(store, "_jobs", {})
+    monkeypatch.setattr(store, "_tasks", {})
     job = store.create_job("122448--shadow-slave", "epub", user_id=5, branch_id=13947)
     job.status = "running"
 
-    assert store.find_active_job("122448--shadow-slave", "epub", 5, branch_id=13947) is job
-    # Different branch_id, format, or user must NOT collide.
-    assert store.find_active_job("122448--shadow-slave", "epub", 5, branch_id=99999) is None
-    assert store.find_active_job("122448--shadow-slave", "fb2", 5, branch_id=13947) is None
-    assert store.find_active_job("122448--shadow-slave", "epub", 6, branch_id=13947) is None
+    # Without a live tracked task, an orphaned job is not reused.
+    assert store.find_active_job("122448--shadow-slave", "epub", 5, branch_id=13947) is None
 
-    job.status = "done"
+    gate = asyncio.Event()
+    task = asyncio.create_task(gate.wait())
+    store.track_task(job.id, task)
+    try:
+        assert store.find_active_job("122448--shadow-slave", "epub", 5, branch_id=13947) is job
+        # Different branch_id, format, or user must NOT collide.
+        assert store.find_active_job("122448--shadow-slave", "epub", 5, branch_id=99999) is None
+        assert store.find_active_job("122448--shadow-slave", "fb2", 5, branch_id=13947) is None
+        assert store.find_active_job("122448--shadow-slave", "epub", 6, branch_id=13947) is None
+    finally:
+        gate.set()
+        await task
+
     assert store.find_active_job("122448--shadow-slave", "epub", 5, branch_id=13947) is None
 
 

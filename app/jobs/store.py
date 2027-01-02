@@ -76,18 +76,22 @@ def find_active_job(
     branch_id: int | None = None,
     translation_index: int | None = None,
 ) -> DownloadJob | None:
-    """Return an existing in-flight job for the same user/title/format/translation so
-    accidental double-clicks don't spawn duplicate downloads hitting the same proxy pool."""
+    """Return an existing running job (with a live asyncio task) for the same
+    user/title/format/translation so accidental double-clicks don't spawn duplicate
+    downloads hitting the same proxy pool."""
     fmt_norm = fmt.lower()
     for job in reversed(list(_jobs.values())):
         if (
-            job.user_id == user_id
-            and job.slug_url == slug_url
-            and job.fmt.lower() == fmt_norm
-            and job.branch_id == branch_id
-            and job.translation_index == translation_index
-            and job.status in ("queued", "running", "exporting", "needs_translation")
+            job.user_id != user_id
+            or job.slug_url != slug_url
+            or job.fmt.lower() != fmt_norm
+            or job.branch_id != branch_id
+            or job.translation_index != translation_index
+            or job.status not in ("queued", "running", "exporting")
         ):
+            continue
+        task = _tasks.get(job.id)
+        if task is not None and not task.done():
             return job
     return None
 
