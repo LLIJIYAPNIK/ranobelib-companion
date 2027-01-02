@@ -44,7 +44,7 @@
       <h2 class="hm-h2" id="dl-start-title">Скачать тайтл</h2>
       {# Without JS the field is the catalog's own search. #}
       <form class="dl-search" action="/catalog" method="get" role="search" data-role="download-start-search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input type="search" name="query" placeholder="Название тайтла" aria-label="Найти тайтл по названию" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="dl-suggest" aria-autocomplete="list" data-role="download-start-query">
         <ul class="dl-suggest" id="dl-suggest" role="listbox" aria-label="Найденные тайтлы" data-role="download-start-suggest" hidden></ul>
       </form>
@@ -88,7 +88,7 @@
         </div>
         <div class="dl-chosen__actions">
           <button type="submit" class="dl-go" data-role="download-start-submit">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
             Скачать
           </button>
           <button type="button" class="dl-chosen__reset" data-role="download-start-reset" aria-label="Выбрать другой тайтл">
@@ -197,7 +197,7 @@
 
     <div class="dl-history__tools" data-role="download-history-tools">
       <label class="dl-history__search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input type="search" placeholder="Название или файл" aria-label="Поиск по названию или файлу" data-role="download-history-search">
       </label>
       <div class="dl-segments" role="group" aria-label="Фильтр истории">
@@ -231,13 +231,13 @@
               </div>
               <div class="dl-row__actions">
                 {% if ready %}
-                <a class="dl-row__file" href="{{ ready_files[entry.id] }}" aria-label="Скачать файл {{ file_name }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Файл</a>
+                <a class="dl-row__file" href="{{ ready_files[entry.id] }}" aria-label="Скачать файл {{ file_name }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Файл</a>
                 {% elif is_manga_entry %}
                 <a class="dl-icon-btn" href="{{ entry_href }}" aria-label="Открыть мангу" title="Открыть мангу"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></a>
                 {% else %}
                 <a class="dl-icon-btn" href="{{ entry_href }}" data-role="download-pick" data-slug="{{ entry.slug_url }}" data-name="{{ title.name if title else entry.slug_url }}" data-cover="{{ title.cover_url if title and title.cover_url else '' }}" data-fmt="{{ entry.fmt }}" aria-label="Скачать снова" title="Скачать снова"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></a>
                 {% endif %}
-                <button type="button" class="dl-icon-btn dl-row__delete" data-role="delete-history-entry" data-entry-id="{{ entry.id }}" aria-label="Удалить из истории" title="Удалить запись"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M9 6V4h6v2M7 6l1 14h8l1-14"/></svg></button>
+                <button type="button" class="dl-icon-btn dl-row__delete" data-role="delete-history-entry" data-entry-id="{{ entry.id }}" aria-label="Удалить из истории" title="Удалить запись"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>
               </div>
             </li>
             {% endfor %}

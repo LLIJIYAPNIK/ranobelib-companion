@@ -1274,6 +1274,15 @@ body:has(.sidebar--expanded) {
     height: 44px;
   }
 
+  html[data-nav="top"] .sidebar__me .sidebar__link {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    gap: 0;
+  }
+
   html[data-nav="top"] .sidebar__account-trigger {
     display: grid;
     grid-template-columns: 1fr;
