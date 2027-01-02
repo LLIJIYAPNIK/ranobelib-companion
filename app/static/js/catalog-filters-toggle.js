@@ -78,6 +78,17 @@
   toggle.addEventListener("click", () => (isOpen() ? close() : open()));
   closeButton?.addEventListener("click", close);
   scrim?.addEventListener("click", close);
+  document.addEventListener("click", (event) => {
+    if (!isOpen()) return;
+    if (
+      panel.contains(event.target) ||
+      toggle.contains(event.target) ||
+      event.target.closest?.('[data-role="catalog-genre-bar-all"]')
+    ) {
+      return;
+    }
+    close();
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && isOpen()) close();
   });

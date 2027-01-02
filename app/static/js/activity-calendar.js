@@ -202,6 +202,7 @@
   var swallowClick = false;
 
   document.addEventListener("pointerdown", function (event) {
+    if (window.__wnDragScrollActive) return;
     if (event.pointerType !== "mouse" || event.button !== 0) return;
     var list = event.target.closest('[data-role="title-strip"]');
     if (!list) return;

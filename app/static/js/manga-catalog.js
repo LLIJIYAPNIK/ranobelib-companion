@@ -275,6 +275,7 @@
       e.stopPropagation();
     };
     genreRow.addEventListener("pointerdown", (event) => {
+      if (window.__wnDragScrollActive) return;
       if (event.pointerType !== "mouse" || event.button !== 0) return;
       drag = { x: event.clientX, left: genreRow.scrollLeft, moved: false, id: event.pointerId };
     });
@@ -369,34 +370,82 @@
     });
   }
 
-  if (toggleBtn && drawer && scrim) {
+  if (toggleBtn && drawer) {
+    const CLOSE_TRANSITION_MS = 140;
+    const desktopQuery = window.matchMedia("(min-width: 768px)");
+    const backToTop = document.querySelector('[data-role="catalog-back-to-top"]');
+
+    function placeDrawer() {
+      if (!desktopQuery.matches || drawer.hidden) {
+        drawer.style.removeProperty("top");
+        drawer.style.removeProperty("right");
+        drawer.style.removeProperty("max-height");
+        return;
+      }
+      const rect = toggleBtn.getBoundingClientRect();
+      const top = Math.round(rect.bottom + 8);
+      drawer.style.top = `${top}px`;
+      drawer.style.right = `${Math.max(16, Math.round(window.innerWidth - rect.right))}px`;
+      drawer.style.maxHeight = `${Math.max(240, window.innerHeight - top - 16)}px`;
+    }
+
+    const isDrawerOpen = () => !drawer.hidden;
+
     const openDrawer = () => {
-      drawer.classList.add("catalog-filters--open");
-      scrim.hidden = false;
+      drawer.hidden = false;
+      placeDrawer();
+      drawer.classList.remove("catalog-filters--closing");
       toggleBtn.setAttribute("aria-expanded", "true");
-      closeBtn?.focus();
+      backToTop?.classList.add("back-to-top--filters-open");
+      if (scrim) scrim.hidden = false;
+      document.body.classList.add("catalog-filters-open");
     };
-    const closeDrawer = ({ restoreFocus = true } = {}) => {
-      if (!drawer.classList.contains("catalog-filters--open")) return;
-      drawer.classList.remove("catalog-filters--open");
-      scrim.hidden = true;
+
+    const closeDrawer = ({ restoreFocus = false } = {}) => {
+      if (drawer.hidden) return;
+      drawer.classList.add("catalog-filters--closing");
       toggleBtn.setAttribute("aria-expanded", "false");
+      backToTop?.classList.remove("back-to-top--filters-open");
+      document.body.classList.remove("catalog-filters-open");
+      window.setTimeout(() => {
+        drawer.hidden = true;
+        drawer.classList.remove("catalog-filters--closing");
+        if (scrim) scrim.hidden = true;
+      }, CLOSE_TRANSITION_MS);
       if (restoreFocus) toggleBtn.focus();
     };
 
+    drawer.hidden = true;
+    drawer.classList.add("catalog-filters--enhanced");
+
     toggleBtn.addEventListener("click", () => {
       if (mobile.matches && openMobileFilterSheet(toggleBtn)) return;
-      if (drawer.classList.contains("catalog-filters--open")) closeDrawer();
+      if (isDrawerOpen()) closeDrawer();
       else openDrawer();
     });
-    closeBtn?.addEventListener("click", () => closeDrawer());
-    scrim.addEventListener("click", () => closeDrawer());
+    closeBtn?.addEventListener("click", () => closeDrawer({ restoreFocus: true }));
+    scrim?.addEventListener("click", () => closeDrawer());
+    document.addEventListener("click", (event) => {
+      if (!isDrawerOpen()) return;
+      if (
+        drawer.contains(event.target) ||
+        toggleBtn.contains(event.target) ||
+        event.target.closest?.('[data-role="manga-genre-bar-all"]')
+      ) {
+        return;
+      }
+      closeDrawer();
+    });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && drawer.classList.contains("catalog-filters--open")) {
+      if (event.key === "Escape" && isDrawerOpen()) {
         event.preventDefault();
-        closeDrawer();
+        closeDrawer({ restoreFocus: true });
       }
     });
+    window.addEventListener("scroll", placeDrawer, { passive: true });
+    window.addEventListener("resize", placeDrawer);
+    desktopQuery.addEventListener("change", placeDrawer);
+    toolbarEl?.addEventListener("transitionend", placeDrawer);
   }
 
   page.querySelector('[data-role="manga-genre-bar-all"]')?.addEventListener("click", (e) => {
