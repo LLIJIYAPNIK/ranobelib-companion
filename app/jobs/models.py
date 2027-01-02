@@ -21,6 +21,8 @@ class DownloadJob:
     slug_url: str
     fmt: str
     user_id: int | None = None
+    branch_id: int | None = None
+    translation_index: int | None = None
     status: JobStatus = "queued"
     completed: int = 0
     total: int = 0
@@ -40,3 +42,7 @@ class DownloadJob:
     """`time.monotonic()` timestamp set when `status` becomes a terminal state (done or
     error) - the basis for app/jobs/store.py's sweep_expired_result_files(), which deletes
     an exported file nobody came back to download within the configured TTL."""
+    pause_reason: Literal["rate_limit", "blocked"] | None = None
+    retry_after_at: float | None = None
+    """`time.monotonic()` deadline while waiting out a transient rate-limit or proxy-pool
+    WAF cooldown before automatically resuming from the SDK disk cache."""

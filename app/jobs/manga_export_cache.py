@@ -22,9 +22,17 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-def cache_key_path(cache_dir: Path, slug_url: str, fmt: str, translation_index: int | None) -> Path:
+def cache_key_path(
+    cache_dir: Path,
+    slug_url: str,
+    fmt: str,
+    translation_index: int | None,
+    *,
+    branch_id: int | None = None,
+) -> Path:
     """Deterministic safe filename inside ``cache_dir`` for a whole-title export."""
-    key_raw = f"{slug_url}\0{fmt.lower()}\0{translation_index}".encode()
+    suffix = f"\0b:{branch_id}" if branch_id is not None else ""
+    key_raw = f"{slug_url}\0{fmt.lower()}\0{translation_index}{suffix}".encode()
     digest = hashlib.sha256(key_raw).hexdigest()[:32]
     safe_fmt = "".join(ch for ch in fmt.lower() if ch.isalnum()) or "bin"
     return cache_dir / f"{digest}.{safe_fmt}"
@@ -35,6 +43,7 @@ def get_cached_export(
     fmt: str,
     translation_index: int | None = None,
     *,
+    branch_id: int | None = None,
     now: float | None = None,
 ) -> Path | None:
     """Return a fresh cached export archive if present and within TTL, else ``None``."""
@@ -44,7 +53,9 @@ def get_cached_export(
     if ttl <= 0 or max_bytes <= 0:
         return None
 
-    path = cache_key_path(settings.manga_export_cache_dir, slug_url, fmt, translation_index)
+    path = cache_key_path(
+        settings.manga_export_cache_dir, slug_url, fmt, translation_index, branch_id=branch_id
+    )
     try:
         st = path.stat()
     except OSError:
@@ -69,6 +80,7 @@ def store_cached_export(
     translation_index: int | None,
     src_path: Path,
     *,
+    branch_id: int | None = None,
     now: float | None = None,
     protected_paths: set[Path] | None = None,
 ) -> Path | None:
@@ -95,7 +107,7 @@ def store_cached_export(
 
     cache_dir = settings.manga_export_cache_dir
     cache_dir.mkdir(parents=True, exist_ok=True)
-    dest = cache_key_path(cache_dir, slug_url, fmt, translation_index)
+    dest = cache_key_path(cache_dir, slug_url, fmt, translation_index, branch_id=branch_id)
 
     try:
         _move_atomic(src_path, dest)

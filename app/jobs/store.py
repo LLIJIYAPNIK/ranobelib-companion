@@ -43,15 +43,53 @@ def _prune_terminal_jobs(now: float, *, job_ttl_seconds: float = _TERMINAL_JOB_T
             _jobs.pop(job_id, None)
 
 
-def create_job(slug_url: str, fmt: str, user_id: int | None = None) -> DownloadJob:
+def create_job(
+    slug_url: str,
+    fmt: str,
+    user_id: int | None = None,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+) -> DownloadJob:
     """Register a new job in the "queued" state and return it. `user_id` is None for an
     anonymous visitor - downloading has never required an account, it just means this job
     won't show up in anyone's "Загрузки" list (see app/api/downloads_section.py)."""
     if len(_jobs) >= _MAX_TERMINAL_JOBS:
         _prune_terminal_jobs(time.monotonic())
-    job = DownloadJob(id=str(uuid4()), slug_url=slug_url, fmt=fmt, user_id=user_id)
+    job = DownloadJob(
+        id=str(uuid4()),
+        slug_url=slug_url,
+        fmt=fmt,
+        user_id=user_id,
+        branch_id=branch_id,
+        translation_index=translation_index,
+    )
     _jobs[job.id] = job
     return job
+
+
+def find_active_job(
+    slug_url: str,
+    fmt: str,
+    user_id: int,
+    *,
+    branch_id: int | None = None,
+    translation_index: int | None = None,
+) -> DownloadJob | None:
+    """Return an existing in-flight job for the same user/title/format/translation so
+    accidental double-clicks don't spawn duplicate downloads hitting the same proxy pool."""
+    fmt_norm = fmt.lower()
+    for job in reversed(list(_jobs.values())):
+        if (
+            job.user_id == user_id
+            and job.slug_url == slug_url
+            and job.fmt.lower() == fmt_norm
+            and job.branch_id == branch_id
+            and job.translation_index == translation_index
+            and job.status in ("queued", "running", "exporting", "needs_translation")
+        ):
+            return job
+    return None
 
 
 def get_job(job_id: str) -> DownloadJob | None:

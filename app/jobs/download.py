@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ranobelib import (
+    AccessBlockedError,
     DownloadTitleInterruptedError,
     MultipleTitleTranslationsError,
     RanobeLibError,
@@ -23,7 +25,7 @@ from app.exceptions import build_error_response
 from app.jobs.models import DownloadJob, JobStatus
 from app.services.client import open_client
 from app.services.exports import temp_export_path
-from app.services.proxy_pool import has_active_proxy_pool, sdk_priority
+from app.services.proxy_pool import get_proxy_pool, has_active_proxy_pool, sdk_priority
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,43 @@ even for a title long enough to need every one of these retries."""
 _RATE_LIMIT_FALLBACK_BACKOFF = 30.0
 """Backoff, in seconds, before retrying a RateLimitError with no `Retry-After` header."""
 
+_BLOCKED_COOLDOWN_RETRIES = 6
+"""How many times a pooled bulk download waits out a temporary WAF cooldown across all
+proxy slots before giving up. Only engaged when a ProxyPool is active; single-IP direct
+mode never retries AccessBlockedError."""
+
+_BLOCKED_FALLBACK_BACKOFF = 30.0
+_MAX_BLOCKED_WAIT_SECONDS = 610.0
+_COOLDOWN_BUFFER_SECONDS = 2.0
+_BULK_CONCURRENCY_CAP = 3
+_API_HOST = "api.cdnlibs.org"
+
+
+def job_retry_in_seconds(job: DownloadJob, *, now: float | None = None) -> int | None:
+    """Remaining pause seconds while waiting out rate-limit/WAF cooldown, or None."""
+    if job.retry_after_at is None:
+        return None
+    current = time.monotonic() if now is None else now
+    remaining = job.retry_after_at - current
+    if remaining <= 0:
+        return None
+    return max(1, round(remaining))
+
+
+def _clear_pause(job: DownloadJob) -> None:
+    job.pause_reason = None
+    job.retry_after_at = None
+
+
+def _supports_concurrency(lib: object) -> bool:
+    try:
+        params = inspect.signature(lib.download_title).parameters  # type: ignore[attr-defined]
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return "concurrency" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
 
 class _DownloadTitleClient(Protocol):
     async def download_title(
@@ -74,8 +113,12 @@ async def run_download_job(
     `job` in place as it goes - this is what the status endpoint polls."""
     job.status = "running"
     job.started_at = time.monotonic()
+    job.branch_id = branch_id
+    job.translation_index = translation_index
+    _clear_pause(job)
 
     def on_chapter(completed: int, total: int) -> None:
+        _clear_pause(job)
         job.completed = completed
         job.total = total
         job.recent_ticks.append((time.monotonic(), completed))
@@ -87,6 +130,7 @@ async def run_download_job(
             async with open_client(job.slug_url) as lib:
                 volumes = await _download_title_riding_out_rate_limits(
                     lib,
+                    job=job,
                     slug_url=job.slug_url,
                     branch_id=branch_id,
                     translation_index=translation_index,
@@ -94,6 +138,7 @@ async def run_download_job(
                     sleep=sleep,
                 )
                 chapters = [chapter for volume in volumes for chapter in volume.chapters]
+                _clear_pause(job)
                 job.status = "exporting"
                 with temp_export_path(job.fmt) as path:
                     await lib.export(chapters, fmt=job.fmt, path=path)
@@ -108,6 +153,7 @@ async def run_download_job(
         await _record_history(job, "done", chapter_count=len(chapters))
         job.status = "done"
     except asyncio.CancelledError:
+        _clear_pause(job)
         # PR 226: app/jobs/store.py's cancel_job() cancels this task from outside - without
         # this handler the CancelledError would just propagate straight out (it's a
         # BaseException, not caught by `except Exception` below), leaving job.status stuck
@@ -123,11 +169,13 @@ async def run_download_job(
         job.status = "cancelled"
         raise
     except MultipleTitleTranslationsError as exc:
+        _clear_pause(job)
         # Not a terminal state - the retry form on download_status.html re-POSTs with a
-        # translation_index, so no history entry yet.
+        # branch_id / translation_index, so no history entry yet.
         job.status = "needs_translation"
         job.ambiguous_chapters = exc.chapters
     except DownloadTitleInterruptedError as exc:
+        _clear_pause(job)
         # Only reached once _download_title_riding_out_rate_limits() has given up - either
         # the cause wasn't rate limiting (nothing an automatic retry would fix) or
         # _RATE_LIMIT_RETRIES whole-call retries weren't enough. job.completed/job.total
@@ -152,11 +200,13 @@ async def run_download_job(
         await _record_history(job, "error", chapter_count=exc.completed)
         job.status = "error"
     except RanobeLibError as exc:
+        _clear_pause(job)
         logger.warning("%s downloading %s", type(exc).__name__, job.slug_url, exc_info=exc)
         job.error = build_error_response(exc).content["detail"]
         await _record_history(job, "error")
         job.status = "error"
     except Exception:
+        _clear_pause(job)
         logger.exception("Unexpected error downloading %s", job.slug_url)
         job.error = "Внутренняя ошибка, попробуйте позже"
         await _record_history(job, "error")
@@ -166,58 +216,127 @@ async def run_download_job(
 async def _download_title_riding_out_rate_limits(
     lib: _DownloadTitleClient,
     *,
+    job: DownloadJob | None = None,
     slug_url: str,
     branch_id: int | None,
     translation_index: int | None,
     on_chapter: Callable[[int, int], None],
     sleep: Callable[[float], Awaitable[None]],
 ) -> list[Volume]:
-    """`lib.download_title(...)`, automatically retried when rate limiting interrupts it -
-    see `_RATE_LIMIT_RETRIES`. The job stays "running" (not "error") while this waits and
-    retries, so the user never has to notice or come back and restart it by hand."""
+    """`lib.download_title(...)`, automatically retried when rate limiting or pooled WAF
+    cooldown interrupts it. The job stays "running" (with pause metadata) while this waits
+    and retries from the SDK disk cache, so the user never has to restart by hand."""
     # When a multi-IP ProxyPool is active for bulk jobs, chapter_delay=0.0 lets the SDK's
     # TitleClient.download_title() engage concurrent multi-proxy fetching while each slot
     # keeps its own per-(proxy, host) pacing; direct single-IP mode keeps _CHAPTER_DELAY.
+    pool = get_proxy_pool(priority="bulk")
     chapter_delay = 0.0 if has_active_proxy_pool(priority="bulk") else _CHAPTER_DELAY
-    for attempt in range(_RATE_LIMIT_RETRIES + 1):
+    extra_kwargs: dict[str, object] = {}
+    if pool is not None and len(pool) > 1 and _supports_concurrency(lib):
+        # Cap concurrency to the proxy count (up to _BULK_CONCURRENCY_CAP) rather than
+        # 2x pool size, so long novels don't trip DDoS-Guard as easily.
+        extra_kwargs["concurrency"] = min(len(pool), _BULK_CONCURRENCY_CAP)
+
+    rate_limit_attempts = 0
+    blocked_attempts = 0
+    while True:
         try:
             return await lib.download_title(
                 branch_id=branch_id,
                 translation_index=translation_index,
                 chapter_delay=chapter_delay,
                 on_chapter=on_chapter,
+                **extra_kwargs,
             )
         except DownloadTitleInterruptedError as exc:
             cause = exc.__cause__
-            if not isinstance(cause, RateLimitError) or attempt >= _RATE_LIMIT_RETRIES:
-                raise
-            delay = _rate_limit_delay(cause)
-            logger.info(
-                "Rate limited downloading %s (%d/%d chapters), retrying in %.0fs "
-                "(attempt %d/%d)",
-                slug_url,
-                exc.completed,
-                exc.total,
-                delay,
-                attempt + 1,
-                _RATE_LIMIT_RETRIES,
-            )
-            await sleep(delay)
+            if isinstance(cause, RateLimitError) and rate_limit_attempts < _RATE_LIMIT_RETRIES:
+                rate_limit_attempts += 1
+                delay = _rate_limit_delay(cause)
+                logger.info(
+                    "Rate limited downloading %s (%d/%d chapters), retrying in %.0fs "
+                    "(attempt %d/%d)",
+                    slug_url,
+                    exc.completed,
+                    exc.total,
+                    delay,
+                    rate_limit_attempts,
+                    _RATE_LIMIT_RETRIES,
+                )
+                await _pause_before_retry(job, "rate_limit", delay, sleep)
+                continue
+            if (
+                isinstance(cause, AccessBlockedError)
+                and pool is not None
+                and blocked_attempts < _BLOCKED_COOLDOWN_RETRIES
+            ):
+                blocked_attempts += 1
+                delay = _blocked_cooldown_delay(pool)
+                logger.info(
+                    "Proxy pool cooled down downloading %s (%d/%d chapters), resuming in %.0fs "
+                    "(attempt %d/%d)",
+                    slug_url,
+                    exc.completed,
+                    exc.total,
+                    delay,
+                    blocked_attempts,
+                    _BLOCKED_COOLDOWN_RETRIES,
+                )
+                await _pause_before_retry(job, "blocked", delay, sleep)
+                continue
+            raise
         except RateLimitError as exc:
             # Rate limited before the per-chapter loop even started (e.g. fetching the
             # chapter list itself), so there's no DownloadTitleInterruptedError to unwrap.
-            if attempt >= _RATE_LIMIT_RETRIES:
+            if rate_limit_attempts >= _RATE_LIMIT_RETRIES:
                 raise
+            rate_limit_attempts += 1
             delay = _rate_limit_delay(exc)
             logger.info(
                 "Rate limited fetching %s, retrying in %.0fs (attempt %d/%d)",
                 slug_url,
                 delay,
-                attempt + 1,
+                rate_limit_attempts,
                 _RATE_LIMIT_RETRIES,
             )
-            await sleep(delay)
-    raise AssertionError("unreachable")  # pragma: no cover
+            await _pause_before_retry(job, "rate_limit", delay, sleep)
+        except AccessBlockedError:
+            if pool is None or blocked_attempts >= _BLOCKED_COOLDOWN_RETRIES:
+                raise
+            blocked_attempts += 1
+            delay = _blocked_cooldown_delay(pool)
+            logger.info(
+                "Proxy pool cooled down fetching %s, resuming in %.0fs (attempt %d/%d)",
+                slug_url,
+                delay,
+                blocked_attempts,
+                _BLOCKED_COOLDOWN_RETRIES,
+            )
+            await _pause_before_retry(job, "blocked", delay, sleep)
+
+
+async def _pause_before_retry(
+    job: DownloadJob | None,
+    reason: str,
+    delay: float,
+    sleep: Callable[[float], Awaitable[None]],
+) -> None:
+    if job is not None:
+        job.pause_reason = reason  # type: ignore[assignment]
+        job.retry_after_at = time.monotonic() + delay
+    try:
+        await sleep(delay)
+    finally:
+        if job is not None:
+            _clear_pause(job)
+
+
+def _blocked_cooldown_delay(pool: object) -> float:
+    min_remaining = getattr(pool, "min_cooldown_remaining", None)
+    remaining = min_remaining(_API_HOST) if callable(min_remaining) else None
+    if isinstance(remaining, (int, float)) and remaining > 0:
+        return min(float(remaining) + _COOLDOWN_BUFFER_SECONDS, _MAX_BLOCKED_WAIT_SECONDS)
+    return _BLOCKED_FALLBACK_BACKOFF
 
 
 def _rate_limit_delay(exc: RateLimitError) -> float:
