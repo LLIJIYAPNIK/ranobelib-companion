@@ -28,7 +28,7 @@
     <form class="catalog-toolbar__form" id="manga-search-form" method="get" action="/catalog">
       <input type="hidden" name="kind" value="manga">
       <label class="ui-input-group catalog-toolbar__search" data-role="search-suggest" data-suggest-kind="manga">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input
           class="ui-input"
           type="text"
@@ -65,7 +65,7 @@
       aria-expanded="false"
       aria-controls="manga-filters-panel"
     >
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
       Фильтры
       {% if filter_count %}<span class="ui-badge ui-badge--accent" aria-label="выбрано: {{ filter_count }}">{{ filter_count }}</span>{% endif %}
     </button>
@@ -90,7 +90,7 @@
       aria-haspopup="dialog"
       hidden
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
       Фильтры
       {% if filter_count %}<span class="catalog-toolbar__sheet-count" aria-label="выбрано: {{ filter_count }}">{{ filter_count }}</span>{% endif %}
     </button>
