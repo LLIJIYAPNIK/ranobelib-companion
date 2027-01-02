@@ -28,17 +28,24 @@ def _entry(entry_id: int, finished_at: str, status: str = "done") -> DownloadHis
 
 
 def test_download_history_is_grouped_by_iso_date_in_original_order() -> None:
+    from app.timezones import local_today
+
+    today = local_today("UTC")
+    # Pick two consecutive days in the current year that are never "Сегодня"/"Вчера".
+    month, month_name = (6, "июня") if today.month == 10 else (10, "октября")
+    d1 = f"{today.year}-{month:02d}-15"
+    d2 = f"{today.year}-{month:02d}-14"
     groups = _group_history(
         [
-            _entry(1, "2026-10-01T18:20:00+00:00"),
-            _entry(2, "2026-10-01T12:10:00+00:00"),
-            _entry(3, "2026-09-30T22:00:00+00:00", "error"),
+            _entry(1, f"{d1}T18:20:00+00:00"),
+            _entry(2, f"{d1}T12:10:00+00:00"),
+            _entry(3, f"{d2}T22:00:00+00:00", "error"),
         ]
     )
 
     assert [(group.date, group.label) for group in groups] == [
-        ("2026-10-01", "1 октября"),
-        ("2026-09-30", "30 сентября"),
+        (d1, f"15 {month_name}"),
+        (d2, f"14 {month_name}"),
     ]
     assert [[entry.id for entry in group.entries] for group in groups] == [[1, 2], [3]]
 
