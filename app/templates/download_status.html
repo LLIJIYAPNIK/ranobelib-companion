@@ -27,11 +27,23 @@
     <div class="download-status__actions">
       <form method="post" action="/titles/{{ slug_url }}/download/{{ job.id }}/retry" class="download-status__retry">
         <span class="ui-select">
+          {% if translations and translations.has_complete %}
+          <select name="branch_id" class="toc__export-format" aria-label="Перевод">
+            {% for opt in translations.options %}
+            {% if opt.covers_all %}
+            <option value="{{ opt.branch_id }}">{{ opt.label }} · все {{ opt.total_ambiguous }} гл.</option>
+            {% else %}
+            <option value="" disabled>{{ opt.label }} · {{ opt.ambiguous_chapters }} из {{ opt.total_ambiguous }} гл. (неполный)</option>
+            {% endif %}
+            {% endfor %}
+          </select>
+          {% else %}
           <select name="translation_index" class="toc__export-format" aria-label="Вариант перевода">
             {% for index in range(max_branches) %}
             <option value="{{ index }}">Вариант {{ index + 1 }}</option>
             {% endfor %}
           </select>
+          {% endif %}
         </span>
         <button type="submit" class="ui-btn ui-btn--primary">Скачать с этим переводом</button>
       </form>

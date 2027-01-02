@@ -79,6 +79,13 @@
           <label class="dl-format"><input type="radio" name="fmt" value="{{ fmt }}"{% if loop.first %} checked{% endif %}><span>{{ fmt | upper }}</span></label>
           {% endfor %}
         </fieldset>
+        <div class="dl-chosen__tr" data-role="download-start-translation" hidden>
+          <label class="dl-chosen__tr-label" for="dl-start-tr-select">Перевод</label>
+          <span class="ui-select ui-select--sm dl-chosen__tr-select">
+            <select id="dl-start-tr-select" aria-label="Перевод для скачивания" data-role="download-start-translation-select" disabled></select>
+          </span>
+          <small class="dl-chosen__tr-note" data-role="download-start-translation-note" hidden></small>
+        </div>
         <div class="dl-chosen__actions">
           <button type="submit" class="dl-go" data-role="download-start-submit">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
@@ -127,20 +134,33 @@
             {% if job.status == "needs_translation" %}
             {# The choice right here (the same /retry the job's own page posts to); the
                job resumes in place. #}
+            {% set tr_summary = translation_summaries.get(job.id) if translation_summaries is defined else none %}
             {% set variants = translation_variants.get(job.id, []) %}
-            <form class="dl-translation" method="post" action="/titles/{{ job.slug_url }}/download/{{ job.id }}/retry" data-role="download-translation-form">
+            {% set retry_url = active_job_retry_urls.get(job.id, '/titles/' ~ job.slug_url ~ '/download/' ~ job.id ~ '/retry') if active_job_retry_urls is defined else '/titles/' ~ job.slug_url ~ '/download/' ~ job.id ~ '/retry' %}
+            <form class="dl-translation" method="post" action="{{ retry_url }}" data-role="download-translation-form">
               <p class="dl-translation__text">У {{ job.ambiguous_chapters | length }} {{ plural(job.ambiguous_chapters | length, "главы", "глав", "глав") }} несколько переводов — какой скачать?</p>
               <fieldset class="dl-translation__variants" aria-label="Вариант перевода">
+                {% if tr_summary and tr_summary.has_complete %}
+                {% for opt in tr_summary.complete_options %}
+                <label class="dl-variant">
+                  <input type="radio" name="branch_id" value="{{ opt.branch_id }}"{% if loop.first %} checked{% endif %}>
+                  <span><b>{{ opt.label }}</b><small>все {{ opt.total_ambiguous }} {{ plural(opt.total_ambiguous, "глава", "главы", "глав") }}</small></span>
+                </label>
+                {% endfor %}
+                {% else %}
                 {% for variant in variants %}
                 <label class="dl-variant">
                   <input type="radio" name="translation_index" value="{{ variant.index }}"{% if loop.first %} checked{% endif %}>
                   <span><b>Вариант {{ variant.index + 1 }}</b>{% if variant.who %} — {{ variant.who }}{% endif %}<small>{{ variant.chapters }} {{ plural(variant.chapters, "глава", "главы", "глав") }}</small></span>
                 </label>
                 {% endfor %}
+                {% endif %}
               </fieldset>
               <div class="dl-translation__actions">
                 <button type="submit" class="dl-go">Скачать с этим переводом</button>
+                {% if not is_manga %}
                 <a class="dl-translation__more" href="/titles/{{ job.slug_url }}/download/{{ job.id }}">Какие главы</a>
+                {% endif %}
               </div>
             </form>
             {% endif %}

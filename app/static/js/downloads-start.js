@@ -17,7 +17,87 @@
   const coverEl = form.querySelector('[data-role="download-start-cover"]');
   const submit = form.querySelector('[data-role="download-start-submit"]');
   const error = form.querySelector('[data-role="download-start-error"]');
+  const trWrap = form.querySelector('[data-role="download-start-translation"]');
+  const trSelect = form.querySelector('[data-role="download-start-translation-select"]');
+  const trNote = form.querySelector('[data-role="download-start-translation-note"]');
   const DEFAULT_META = metaEl.textContent;
+  let translationReqSeq = 0;
+
+  function resetTranslations() {
+    translationReqSeq += 1;
+    if (!trWrap || !trSelect) return;
+    trWrap.hidden = true;
+    trSelect.replaceChildren();
+    trSelect.name = "";
+    trSelect.disabled = true;
+    if (trNote) {
+      trNote.textContent = "";
+      trNote.hidden = true;
+    }
+  }
+
+  async function loadTranslations(slug) {
+    if (!trWrap || !trSelect) return;
+    const seq = ++translationReqSeq;
+    trWrap.hidden = true;
+    trSelect.replaceChildren();
+    trSelect.name = "";
+    trSelect.disabled = true;
+    if (trNote) {
+      trNote.textContent = "";
+      trNote.hidden = true;
+    }
+    try {
+      const response = await fetch(`/titles/${encodeURIComponent(slug)}/translations`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok || seq !== translationReqSeq) return;
+      const data = await response.json();
+      if (seq !== translationReqSeq || !data || !data.ambiguous_count) return;
+
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Выберите перевод";
+      trSelect.append(placeholder);
+
+      if (data.has_complete && Array.isArray(data.options)) {
+        trSelect.name = "branch_id";
+        for (const opt of data.options) {
+          const el = document.createElement("option");
+          if (opt.covers_all) {
+            el.value = String(opt.branch_id);
+            el.textContent = `${opt.label} · все ${opt.total_ambiguous} гл.`;
+          } else {
+            el.value = "";
+            el.disabled = true;
+            el.textContent = `${opt.label} · ${opt.ambiguous_chapters} из ${opt.total_ambiguous} гл. (неполный)`;
+          }
+          trSelect.append(el);
+        }
+      } else if (Array.isArray(data.fallback_variants) && data.fallback_variants.length) {
+        trSelect.name = "translation_index";
+        for (const variant of data.fallback_variants) {
+          const el = document.createElement("option");
+          el.value = String(variant.index);
+          el.textContent = variant.who
+            ? `Вариант ${variant.index + 1} — ${variant.who}`
+            : `Вариант ${variant.index + 1}`;
+          trSelect.append(el);
+        }
+      } else {
+        return;
+      }
+
+      trSelect.disabled = false;
+      if (trNote) {
+        trNote.textContent = `У ${data.ambiguous_count} гл. несколько переводов — выберите один перед скачиванием.`;
+        trNote.hidden = false;
+      }
+      trWrap.hidden = false;
+    } catch {
+      // If fetching translations fails, the form still works and falls back to needs_translation.
+    }
+  }
 
   // --- the chosen title -----------------------------------------------------------------
   function choose({ slug, name, cover, meta, fmt }) {
@@ -33,11 +113,13 @@
     error.hidden = true;
     form.hidden = false;
     closeList();
+    loadTranslations(slug);
     root.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     submit.focus({ preventScroll: true });
   }
 
   form.querySelector('[data-role="download-start-reset"]').addEventListener("click", () => {
+    resetTranslations();
     form.hidden = true;
     query.focus();
   });
@@ -53,6 +135,12 @@
   // --- «Скачать» -------------------------------------------------------------------------
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (trWrap && !trWrap.hidden && trSelect && !trSelect.disabled && !trSelect.value) {
+      error.textContent = "Выберите перевод перед скачиванием.";
+      error.hidden = false;
+      trSelect.focus();
+      return;
+    }
     submit.disabled = true;
     submit.setAttribute("aria-busy", "true");
     error.hidden = true;

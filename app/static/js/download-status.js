@@ -53,11 +53,16 @@
     if (bar && data.total) {
       bar.style.width = `${Math.min(100, (data.completed / data.total) * 100)}%`;
     }
+    const isPaused = typeof data.retry_in_seconds === "number" && data.retry_in_seconds > 0;
     const label = RUNNING_LABELS[data.status];
-    if (label) text.textContent = label(data);
+    if (isPaused) {
+      text.textContent = `Пауза из-за ограничений источника · продолжим через ~${formatEta(data.retry_in_seconds)}`;
+    } else if (label) {
+      text.textContent = label(data);
+    }
     if (etaText) {
       etaText.textContent =
-        data.status === "running" && data.eta_seconds != null
+        !isPaused && data.status === "running" && data.eta_seconds != null
           ? `≈ ${formatEta(data.eta_seconds)}`
           : "";
     }

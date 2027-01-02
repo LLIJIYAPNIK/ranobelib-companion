@@ -137,7 +137,7 @@
       {% endif %}
 
       {% if export_formats %}
-      <form class="tp-dl" method="post" action="/titles/{{ title.slug_url }}/download">
+      <form class="tp-dl" id="tp-download-form" method="post" action="/titles/{{ title.slug_url }}/download">
         <button type="submit" class="tp-dl__go" aria-label="Скачать тайтл">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg><span class="tp-dl__word">Скачать тайтл</span>
         </button>
@@ -151,6 +151,33 @@
       </form>
       {% endif %}
     </div>
+
+    {% if export_formats and download_translations and download_translations.ambiguous_count %}
+    <div class="tp-dl-tr" data-role="title-download-translation">
+      <label class="tp-dl-tr__label" for="tp-download-translation">Перевод для скачивания</label>
+      <span class="ui-select ui-select--sm tp-dl-tr__select">
+        {% if download_translations.has_complete %}
+        <select id="tp-download-translation" form="tp-download-form" name="branch_id" class="toc__export-format" aria-label="Перевод для скачивания">
+          <option value="">Выберите перевод</option>
+          {% for opt in download_translations.options %}
+          {% if opt.covers_all %}
+          <option value="{{ opt.branch_id }}">{{ opt.label }} · все {{ opt.total_ambiguous }} гл.</option>
+          {% else %}
+          <option value="" disabled>{{ opt.label }} · {{ opt.ambiguous_chapters }} из {{ opt.total_ambiguous }} гл. (неполный)</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+        {% else %}
+        <select id="tp-download-translation" form="tp-download-form" name="translation_index" class="toc__export-format" aria-label="Перевод для скачивания">
+          <option value="">Выберите вариант перевода</option>
+          {% for variant in download_translations.fallback_variants %}
+          <option value="{{ variant.index }}"{% if default_translation_index == variant.index %} selected{% endif %}>Вариант {{ variant.index + 1 }}{% if variant.who %} — {{ variant.who }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+      </span>
+    </div>
+    {% endif %}
 
     {# PR 330: reading without a network - hidden until offline-download.js finds
        IndexedDB and Cache Storage. #}
