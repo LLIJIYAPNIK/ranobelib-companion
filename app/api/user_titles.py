@@ -71,8 +71,17 @@ from app.user_titles.service import (
 )
 from app.user_titles.storage import StorageNotFoundError, get_storage
 
-router = APIRouter(prefix="/my-titles")
-community_router = APIRouter(prefix="/community-titles")
+
+def _require_user_titles_enabled() -> None:
+    if not get_settings().user_titles_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+router = APIRouter(prefix="/my-titles", dependencies=[Depends(_require_user_titles_enabled)])
+community_router = APIRouter(
+    prefix="/community-titles",
+    dependencies=[Depends(_require_user_titles_enabled)],
+)
 
 COMMUNITY_PAGE_SIZE = 24
 _COMMUNITY_SORT_LABELS: dict[str, str] = {

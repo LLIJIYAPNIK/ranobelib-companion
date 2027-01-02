@@ -17,6 +17,7 @@ from ranobelib.models import Genre, Label
 
 from app.auth.dependencies import get_current_user, require_current_user
 from app.book_focus import BookFocus, book_focus
+from app.config import get_settings
 from app.db.anime_library import anime_library_aliases
 from app.db.connection import connection, get_connection
 from app.db.library import (
@@ -191,7 +192,9 @@ async def show_library(
     async with connection() as conn:
         ranobe_items = await library_items_for_user(user, conn)
         items = await merge_unified_library_items(ranobe_items, user, conn)
-        user_titles = await list_user_titles(conn, user.id)
+        user_titles = (
+            await list_user_titles(conn, user.id) if get_settings().user_titles_enabled else []
+        )
     # Each Ranobe book's place among its chapters (and so which shelf it stands on):
     # Manga and Anime items already carry their computed shelf & progress.
     ranobe_focus_items = [item for item in items if item.get("kind", "ranobe") == "ranobe"]

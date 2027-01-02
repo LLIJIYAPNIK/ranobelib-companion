@@ -35,6 +35,7 @@ from app.api.activity import (
 from app.api.library import library_items_for_user
 from app.api.library import library_items_for_user as _default_library_items_for_user
 from app.auth.dependencies import get_current_user
+from app.config import get_settings
 from app.db.activity import active_seconds_by_media_kind
 from app.db.anime_comments import count_anime_comments_by_user
 from app.db.comments import count_comments_by_user
@@ -203,7 +204,11 @@ async def _render_profile(
         # sections right below (computed unconditionally so the owner's own visit is
         # unaffected either way).
         friends = await list_friends(conn, profile_user.id)
-        published_user_titles = await list_published_titles_by_user(conn, profile_user.id)
+        published_user_titles = (
+            await list_published_titles_by_user(conn, profile_user.id)
+            if get_settings().user_titles_enabled
+            else []
+        )
 
         # PR 199: which of the "Добавить в друзья" button's states to show - only meaningful
         # for a logged-in visitor looking at someone else's profile; None otherwise.

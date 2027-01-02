@@ -80,6 +80,12 @@ logged and falls back to UTC rather than stopping the app over a display setting
 (365 by default); older ones are removed at startup and then daily. Anything but a
 positive whole number is logged and falls back to the default.
 
+``user_titles_enabled`` (from ``USER_TITLES_ENABLED``) toggles the user-uploaded EPUB
+sections ("Книги читателей" ``/community-titles`` and "Мои книги" ``/my-titles``) and
+their links in navigation, library, and profile. Defaults to ``False`` so the sections
+stay hidden until needed (e.g. for translators), while keeping the full implementation
+intact.
+
 ``user_titles_dir`` (issue 432) holds user-uploaded EPUB files and extracted covers/chapter
 images - private per-user data, kept outside ``app/static`` and never mounted publicly via
 ``StaticFiles``. Needs the same persistent-volume treatment in a container deployment as
@@ -174,6 +180,7 @@ class Settings:
     admin_session_ttl: float = _DEFAULT_ADMIN_SESSION_TTL_SECONDS
     admin_timezone: str = _DEFAULT_ADMIN_TIMEZONE
     admin_audit_retention_days: int = _DEFAULT_ADMIN_AUDIT_RETENTION_DAYS
+    user_titles_enabled: bool = False
     user_titles_dir: Path = Path(_DEFAULT_USER_TITLES_DIR)
     user_epub_max_size_bytes: int = _DEFAULT_USER_EPUB_MAX_SIZE_BYTES
     aniliberty_base_url: str | None = None
@@ -475,6 +482,7 @@ def get_settings() -> Settings:
         ),
         admin_timezone=_admin_timezone(),
         admin_audit_retention_days=_admin_audit_retention_days(),
+        user_titles_enabled=_bool_env("USER_TITLES_ENABLED", False),
         user_titles_dir=Path(os.environ.get("USER_TITLES_DIR", _DEFAULT_USER_TITLES_DIR)),
         user_epub_max_size_bytes=_user_epub_max_size_bytes(),
         aniliberty_base_url=os.environ.get("ANILIBERTY_BASE_URL", "").strip() or None,
